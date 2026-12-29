@@ -1,371 +1,221 @@
-import { useState, useMemo } from "react";
-import { Clock, Calendar, User, CheckCircle2, Circle, PlayCircle, AlertTriangle, Trash2, ChevronDown, Timer, Bell, Repeat, Tag, FileText } from "lucide-react";
-import { useLocation } from "wouter";
+import { useId, useMemo, useState, type ReactNode } from "react";
+import {
+  AlertTriangle, Calendar, CheckCircle2, ChevronDown, Circle, Clock, FileText, PlayCircle, Timer, Trash2, User,
+} from "lucide-react";
+import { Link } from "wouter";
+import type { ChoreDetails, Sent } from "@shared/schema";
 import { choreCategory } from "@/lib/categories";
 import { dueLabel } from "@/lib/dates";
+import { Confirm } from "./confirm";
 
-interface ChoresBoardProps {
-  chores: any[];
-  onUpdateChore: (id: string, updates: any) => void;
-  onDeleteChore: (id: string) => void;
+type ChoreRow = Sent<ChoreDetails>;
+type Status = ChoreRow["status"];
+
+interface ChoreBoardProps {
+  chores: ChoreRow[];
+  onChangeStatus: (change: { id: string; status: Status }) => void;
+  onDelete: (id: string) => void;
 }
 
-export default function ChoreBoard({ chores, onUpdateChore, onDeleteChore }: ChoresBoardProps) {
-  const [expandedChore, setExpandedChore] = useState<string | null>(null);
-  const [, setLocation] = useLocation();
-  
-  // Sort chores by priority and due date
-  const sortedChores = useMemo(() => {
-    const priorityOrder: { [key: string]: number } = { urgent: 4, high: 3, medium: 2, low: 1 };
-    
-    return [...chores].sort((a, b) => {
-      // Done chores go to the bottom
-      if (a.status === 'done' && b.status !== 'done') return 1;
-      if (a.status !== 'done' && b.status === 'done') return -1;
-      
-      // For non-done chores, sort by overdue status, then priority, then due date
-      if (a.status !== 'done' && b.status !== 'done') {
-        const aOverdue = a.dueDate && new Date(a.dueDate) < new Date();
-        const bOverdue = b.dueDate && new Date(b.dueDate) < new Date();
-        
-        if (aOverdue && !bOverdue) return -1;
-        if (!aOverdue && bOverdue) return 1;
-        
-        const aPriority = priorityOrder[a.priority?.toLowerCase()] || 1;
-        const bPriority = priorityOrder[b.priority?.toLowerCase()] || 1;
-        
-        if (aPriority !== bPriority) return bPriority - aPriority;
-        
-        if (a.dueDate && b.dueDate) {
-          return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-        }
-      }
-      
-      return 0;
-    });
-  }, [chores]);
+const priorityOrder = { urgent: 4, high: 3, medium: 2, low: 1 };
+const isLate = (chore: ChoreRow) => chore.status !== "done" && !!chore.dueDate && new Date(chore.dueDate) < new Date();
 
-  const getStatusConfig = (status: string) => {
-    switch (status) {
-      case 'todo': 
-        return { 
-          icon: Circle, 
-          color: '#6b7280',
-          bg: 'rgba(107, 114, 128, 0.08)'
-        };
-      case 'doing': 
-        return { 
-          icon: PlayCircle, 
-          color: '#3b82f6',
-          bg: 'rgba(59, 130, 246, 0.08)'
-        };
-      case 'done': 
-        return { 
-          icon: CheckCircle2, 
-          color: '#10b981',
-          bg: 'rgba(16, 185, 129, 0.08)'
-        };
-      default: 
-        return { 
-          icon: Circle, 
-          color: '#6b7280',
-          bg: 'rgba(107, 114, 128, 0.08)'
-        };
-    }
-  };
+function byUrgency(a: ChoreRow, b: ChoreRow) {
+  const aDone = a.status === "done";
+  const bDone = b.status === "done";
+  if (aDone || bDone) return Number(aDone) - Number(bDone);
+  if (isLate(a) !== isLate(b)) return isLate(a) ? -1 : 1;
+  const priority = priorityOrder[b.priority] - priorityOrder[a.priority];
+  if (priority !== 0 || !a.dueDate || !b.dueDate) return priority;
+  return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
+}
 
-  const formatTime = (dateString: string) => {
-    const date = new Date(dateString);
-    const hours = date.getHours();
-    const minutes = date.getMinutes();
-    
-    // Don't show time if it's 23:59 (default when no time is set)
-    if (hours === 23 && minutes === 59) return null;
-    
-    return date.toLocaleTimeString('en-US', { 
-      hour: 'numeric', 
-      minute: '2-digit',
-      hour12: true 
-    });
-  };
+// What one tap on the status does next.
+const statuses = {
+  todo: { Icon: Circle, look: "text-gray-600 dark:text-gray-300 bg-gray-500/10", next: "doing", say: (t: string) => `Start ${t}` },
+  doing: { Icon: PlayCircle, look: "text-blue-700 dark:text-blue-300 bg-blue-500/10", next: "done", say: (t: string) => `Mark ${t} as done` },
+  done: { Icon: CheckCircle2, look: "text-emerald-700 dark:text-emerald-300 bg-emerald-500/10", next: "todo", say: (t: string) => `Reopen ${t}` },
+} as const;
 
-  const ChoreCard = ({ chore }: { chore: any }) => {
-    const isExpanded = expandedChore === chore.id;
-    const isOverdue = chore.dueDate && new Date(chore.dueDate) < new Date() && chore.status !== 'done';
-    const statusConfig = getStatusConfig(chore.status);
-    const StatusIcon = statusConfig.icon;
-    
+export default function ChoreBoard({ chores, onChangeStatus, onDelete }: ChoreBoardProps) {
+  const sorted = useMemo(() => [...chores].sort(byUrgency), [chores]);
+
+  if (sorted.length === 0) {
     return (
-      <div 
-        className={`
-          relative overflow-hidden transition-all duration-300 cursor-pointer
-          ${isExpanded ? 'ring-2 ring-blue-500 dark:ring-blue-400' : ''}
-        `}
-        onClick={() => setExpandedChore(isExpanded ? null : chore.id)}
-        style={{
-          borderRadius: '20px',
-          background: 'var(--glass-card)',
-          backdropFilter: 'blur(20px)',
-          WebkitBackdropFilter: 'blur(20px)',
-          border: '1px solid var(--glass-border)',
-          boxShadow: '0 2px 12px rgba(0, 0, 0, 0.1), inset 0 1px 0 0 rgba(255, 255, 255, 0.05)'
-        }}
-      >
-        <div className="p-4">
-          {/* Header */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3 flex-1">
-              {/* Status icon button */}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  const nextStatus = chore.status === 'todo' ? 'doing' : chore.status === 'doing' ? 'done' : 'todo';
-                  onUpdateChore(chore.id, { status: nextStatus });
-                }}
-                aria-label={
-                  chore.status === 'todo' ? `Start ${chore.title}` : chore.status === 'doing' ? `Mark ${chore.title} as done` : `Reopen ${chore.title}`
-                }
-                className="p-2 rounded-xl flex-shrink-0 transition-all hover:scale-105 active:scale-95"
-                style={{
-                  background: statusConfig.bg,
-                  color: statusConfig.color
-                }}
+      <div className="text-center py-12">
+        <CheckCircle2 size={28} className="mx-auto mb-4" style={{ color: "var(--text-secondary)" }} aria-hidden />
+        <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-primary)" }}>No chores yet</h3>
+        <p className="mb-6" style={{ color: "var(--text-secondary)" }}>Start tracking household tasks and responsibilities</p>
+        <Link
+          href="/add-chore"
+          className="inline-block px-6 py-3 rounded-xl font-medium btn-animated text-white"
+          style={{ background: "var(--primary-fill)" }}
+        >
+          Create a Task
+        </Link>
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3">
+      {sorted.map((chore) => (
+        <ChoreCard key={chore.id} chore={chore} onChangeStatus={onChangeStatus} onDelete={onDelete} />
+      ))}
+    </div>
+  );
+}
+
+function ChoreCard({ chore, onChangeStatus, onDelete }: Omit<ChoreBoardProps, "chores"> & { chore: ChoreRow }) {
+  const [isExpanded, setIsExpanded] = useState(false);
+  const detailsId = useId();
+  const { Icon, look, next, say } = statuses[chore.status];
+  const isDone = chore.status === "done";
+  const late = isLate(chore);
+  const due = chore.dueDate ? new Date(chore.dueDate) : null;
+  // 23:59 stands for "that day, no time given".
+  const dueTime = due && !(due.getHours() === 23 && due.getMinutes() === 59)
+    ? due.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+    : null;
+
+  return (
+    <div
+      className="overflow-hidden rounded-[20px]"
+      style={{
+        background: "var(--surface-secondary)",
+        border: `1px solid ${isExpanded ? "var(--primary)" : "var(--border-strong)"}`,
+        boxShadow: "0 2px 12px rgba(0, 0, 0, 0.1)",
+      }}
+    >
+      <div className="flex items-start">
+        <button
+          type="button"
+          onClick={() => onChangeStatus({ id: chore.id, status: next })}
+          aria-label={say(chore.title)}
+          className={`m-3 mr-0 h-11 w-11 shrink-0 rounded-xl flex items-center justify-center ${look}`}
+        >
+          <Icon size={20} aria-hidden />
+        </button>
+        <h3 className="flex-1 min-w-0">
+          <button
+            type="button"
+            onClick={() => setIsExpanded(!isExpanded)}
+            aria-expanded={isExpanded}
+            aria-controls={detailsId}
+            className="focus-inset w-full min-h-[68px] p-3 flex items-start justify-between gap-3 text-left rounded-[20px]"
+          >
+            <span className="min-w-0">
+              <span
+                className={`block text-sm font-semibold break-words ${isDone ? "line-through" : ""}`}
+                style={{ color: isDone ? "var(--text-secondary)" : "var(--text-primary)" }}
               >
-                <StatusIcon size={20} />
-              </button>
-              
-              {/* Chore info */}
-              <div className="flex-1 min-w-0">
-                <h3 className={`text-sm font-semibold ${chore.status === 'done' ? 'line-through' : ''}`} style={{
-                  color: chore.status === 'done' ? 'var(--text-secondary)' : 'var(--text-primary)'
-                }}>
-                  {chore.title}
-                </h3>
-                
-                {/* Metadata line - only show in non-expanded view */}
-                {!isExpanded && (
-                  <div className="flex items-center gap-3 mt-1 text-xs text-gray-600 dark:text-gray-400">
-                    <div className="flex items-center gap-1">
-                      <User size={12} />
-                      <span>{chore.assignedUser?.firstName || 'Unassigned'}</span>
-                    </div>
-                    {chore.dueDate && (
-                      <div className={`flex items-center gap-1 ${isOverdue ? 'text-red-600 dark:text-red-400 font-medium' : ''}`}>
-                        <Calendar size={12} />
-                        <span>{isOverdue ? `Overdue: ${dueLabel(chore.dueDate)}` : dueLabel(chore.dueDate)}</span>
-                      </div>
-                    )}
-                  </div>
+                {chore.title}
+              </span>
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+                <span className="flex items-center gap-1">
+                  <User size={12} aria-hidden />
+                  {chore.assignedUser?.firstName ?? "Anyone"}
+                </span>
+                {due && (
+                  <span className="flex items-center gap-1" style={late ? { color: "var(--negative)", fontWeight: 500 } : undefined}>
+                    <Calendar size={12} aria-hidden />
+                    {late ? `Overdue: ${dueLabel(due)}` : dueLabel(due)}
+                  </span>
                 )}
-              </div>
-            </div>
-            
-            {/* Priority and category - simplified for non-expanded view */}
-            <div className="flex items-center gap-2">
-              {["high", "urgent"].includes(chore.priority) && chore.status !== "done" && (
+              </span>
+            </span>
+            <span className="flex items-center gap-2 shrink-0">
+              {(chore.priority === "high" || chore.priority === "urgent") && !isDone && (
                 <span className="flex items-center gap-1 text-xs font-medium text-orange-700 dark:text-orange-300">
                   <AlertTriangle size={14} aria-hidden />
                   {chore.priority === "urgent" ? "Urgent" : "High"}
                 </span>
               )}
-              
-              {/* Expandable arrow */}
-              <ChevronDown 
-                size={20} 
-                className={`text-gray-400 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`}
-              />
-            </div>
-          </div>
-          
+              <ChevronDown size={20} aria-hidden className={`text-gray-400 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`} />
+            </span>
+          </button>
+        </h3>
+      </div>
 
-          
-          {/* Expanded content */}
-          {isExpanded && (
-            <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700/50 animate-fade-in">
-              {chore.description && (
-                <p className="text-xs text-gray-600 dark:text-gray-400 mb-4">
-                  {chore.description}
-                </p>
-              )}
-              
-              {/* Details grid */}
-              <div className="grid grid-cols-2 gap-3 mb-4 text-xs">
-                {chore.assignedUser && (
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Assigned to</span>
-                    <p className="font-medium text-gray-900 dark:text-white flex items-center gap-1">
-                      <User size={12} className="text-gray-500" />
-                      {chore.assignedUser.firstName || 'Unassigned'}
-                    </p>
-                  </div>
-                )}
-                
-                {chore.dueDate && (
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Due date</span>
-                    <p className={`font-medium flex items-center gap-1 ${
-                      new Date(chore.dueDate) < new Date() && chore.status !== 'done' 
-                        ? 'text-red-600 dark:text-red-400' 
-                        : 'text-gray-900 dark:text-white'
-                    }`}>
-                      <Calendar size={12} className="text-gray-500" />
-                      {dueLabel(chore.dueDate)}
-                    </p>
-                  </div>
-                )}
-                
-                {chore.category && (
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Category</span>
-                    <p className="font-medium text-gray-900 dark:text-white">
-                      {choreCategory(chore.category).label}
-                    </p>
-                  </div>
-                )}
-                
-                {chore.priority && (
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Priority</span>
-                    <p className="font-medium text-gray-900 dark:text-white">
-                      {chore.priority.charAt(0).toUpperCase() + chore.priority.slice(1)}
-                    </p>
-                  </div>
-                )}
-                
-                {chore.dueDate && formatTime(chore.dueDate) && (
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Time</span>
-                    <p className="font-medium text-gray-900 dark:text-white flex items-center gap-1">
-                      <Clock size={12} className="text-gray-500" />
-                      {formatTime(chore.dueDate)}
-                    </p>
-                  </div>
-                )}
-                
-                {chore.recurrence && chore.recurrence !== 'none' && (
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Recurrence</span>
-                    <p className="font-medium text-gray-900 dark:text-white capitalize">{chore.recurrence}</p>
-                  </div>
-                )}
-                
-                {chore.reminder && chore.reminder !== 'none' && (
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Reminder</span>
-                    <p className="font-medium text-gray-900 dark:text-white">{chore.reminder}</p>
-                  </div>
-                )}
-                
-                {chore.estimatedDuration && (
-                  <div>
-                    <span className="text-gray-500 dark:text-gray-400">Duration</span>
-                    <p className="font-medium text-gray-900 dark:text-white flex items-center gap-1">
-                      <Timer size={12} className="text-gray-500" />
-                      {chore.estimatedDuration} minutes
-                    </p>
-                  </div>
-                )}
-              </div>
-              
-              {/* Subtasks - check if array exists and has items */}
-              {chore.subtasks && Array.isArray(chore.subtasks) && chore.subtasks.length > 0 && (
-                <div className="mb-4">
-                  <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
-                    Subtasks ({chore.subtasks.length})
-                  </h4>
-                  <div className="space-y-1">
-                    {chore.subtasks.map((subtask: string, idx: number) => (
-                      <div key={idx} className="flex items-center gap-2 text-xs text-gray-600 dark:text-gray-400">
-                        <Circle size={12} className="text-gray-400" />
-                        <span>{subtask}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-              
-              {/* Notes - check if exists and not empty */}
-              {chore.notes && chore.notes.trim() !== '' && (
-                <div className="mb-4">
-                  <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2 flex items-center gap-1">
-                    <FileText size={12} />
-                    Notes
-                  </h4>
-                  <p className="text-xs text-gray-600 dark:text-gray-400 leading-relaxed bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg">
-                    {chore.notes}
-                  </p>
-                </div>
-              )}
-              
-              {/* Actions */}
-              <div className="flex items-center justify-between">
-                {chore.status !== 'done' && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const nextStatus = chore.status === 'todo' ? 'doing' : 'done';
-                      onUpdateChore(chore.id, { status: nextStatus });
-                    }}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-white transition-all hover:scale-105 active:scale-95"
-                    style={{ background: chore.status === 'todo' ? '#3b82f6' : '#10b981' }}
-                  >
-                    {chore.status === 'todo' ? 'Start Task' : 'Mark Complete'}
-                  </button>
-                )}
-                
-                {chore.status === 'done' && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onUpdateChore(chore.id, { status: 'todo' });
-                    }}
-                    className="px-3 py-1.5 rounded-lg text-xs font-medium bg-gray-500 text-white hover:bg-gray-600 transition-all hover:scale-105 active:scale-95"
-                  >
-                    Reopen
-                  </button>
-                )}
-                
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteChore(chore.id);
-                  }}
-                  className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
+      {isExpanded && (
+        <div id={detailsId} className="mx-4 mb-4 pt-4 border-t border-gray-200 dark:border-gray-700/50 animate-fade-in">
+          {chore.description && (
+            <p className="text-xs break-words mb-4" style={{ color: "var(--text-secondary)" }}>{chore.description}</p>
+          )}
+          <dl className="grid grid-cols-2 gap-3 mb-4 text-xs">
+            <Detail label="Category">{choreCategory(chore.category).label}</Detail>
+            <Detail label="Priority"><span className="capitalize">{chore.priority}</span></Detail>
+            {dueTime && <Detail label="Time" Icon={Clock}>{dueTime}</Detail>}
+            {chore.recurrence && chore.recurrence !== "none" && (
+              <Detail label="Recurrence"><span className="capitalize">{chore.recurrence}</span></Detail>
+            )}
+            {chore.reminder && chore.reminder !== "none" && <Detail label="Reminder">{chore.reminder}</Detail>}
+            {chore.estimatedDuration && <Detail label="Duration" Icon={Timer}>{chore.estimatedDuration} minutes</Detail>}
+          </dl>
+
+          {!!chore.subtasks?.length && (
+            <div className="mb-4">
+              <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2">
+                Subtasks ({chore.subtasks.length})
+              </h4>
+              <ul className="list-disc pl-5 space-y-1 text-xs" style={{ color: "var(--text-secondary)" }}>
+                {chore.subtasks.map((subtask, index) => <li key={index}>{subtask}</li>)}
+              </ul>
             </div>
           )}
-        </div>
-      </div>
-    );
-  };
 
-  if (sortedChores.length === 0) {
-    return (
-      <div className="text-center py-12">
-        <div className="w-16 h-16 flex items-center justify-center mx-auto mb-4">
-          <CheckCircle2 size={28} style={{ color: 'var(--text-secondary)' }} />
-        </div>
-        <h4 className="text-lg font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>No chores yet</h4>
-        <p className="mb-6" style={{ color: 'var(--text-secondary)' }}>Start tracking household tasks and responsibilities</p>
-        <button
-          onClick={() => setLocation("/add-chore")}
-          className="px-6 py-3 rounded-xl font-medium btn-animated text-white hover:scale-[1.05] transition-all"
-          style={{ background: 'var(--primary)' }}
-        >
-          Create a Task
-        </button>
-      </div>
-    );
-  }
+          {chore.notes?.trim() && (
+            <div className="mb-4">
+              <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-2 flex items-center gap-1">
+                <FileText size={12} aria-hidden />
+                Notes
+              </h4>
+              <p className="text-xs break-words whitespace-pre-wrap leading-relaxed text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg">
+                {chore.notes}
+              </p>
+            </div>
+          )}
 
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => onChangeStatus({ id: chore.id, status: next })}
+              className={`min-h-11 px-4 rounded-lg text-xs font-semibold text-white ${
+                isDone ? "bg-gray-600" : chore.status === "doing" ? "bg-emerald-700" : "bg-blue-600"
+              }`}
+            >
+              {isDone ? "Reopen" : chore.status === "doing" ? "Mark Complete" : "Start Task"}
+            </button>
+            <Confirm
+              trigger={
+                <button
+                  type="button"
+                  aria-label={`Delete ${chore.title}`}
+                  className="h-11 w-11 flex items-center justify-center rounded-lg"
+                  style={{ color: "var(--negative)" }}
+                >
+                  <Trash2 size={18} aria-hidden />
+                </button>
+              }
+              title={`Delete “${chore.title}”?`}
+              description="It goes away for everyone in the household."
+              action="Delete chore"
+              onConfirm={() => onDelete(chore.id)}
+            />
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Detail({ label, Icon, children }: { label: string; Icon?: typeof Clock; children: ReactNode }) {
   return (
-    <div className="space-y-3">
-      {sortedChores.map((chore) => (
-        <ChoreCard key={chore.id} chore={chore} />
-      ))}
+    <div>
+      <dt style={{ color: "var(--text-secondary)" }}>{label}</dt>
+      <dd className="font-medium flex items-center gap-1" style={{ color: "var(--text-primary)" }}>
+        {Icon && <Icon size={12} aria-hidden />}
+        {children}
+      </dd>
     </div>
   );
 }

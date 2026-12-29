@@ -8,10 +8,10 @@ if (!process.env.DATABASE_URL) {
   throw new Error("DATABASE_URL must be set to a Postgres connection string");
 }
 
-export const pool = new Pool({
-  connectionString: process.env.DATABASE_URL,
-  ssl: process.env.NODE_ENV === "production" ? { rejectUnauthorized: false } : false,
-});
+// Encryption is up to the connection string, see .env.example.
+export const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+// An idle connection can drop at any time. The pool opens a new one, so this only needs a line in the log.
+pool.on("error", (err) => console.error("A database connection dropped:", err.message));
 export const db = drizzle(pool, { schema });
 
 export function createSessionStore(): session.Store {

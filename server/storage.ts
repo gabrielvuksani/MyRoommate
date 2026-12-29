@@ -1,4 +1,5 @@
 import {
+  MESSAGE_PAGE,
   users,
   households,
   householdMembers,
@@ -9,37 +10,46 @@ import {
   messages,
   shoppingItems,
   roommateListings,
+  listingPhotos,
   pushSubscriptions,
   type User,
   type NewUser,
-  type PublicUser,
-  type HouseholdUser,
   type UpdateUser,
   type Household,
   type InsertHousehold,
   type HouseholdMember,
+  type HouseholdDetails,
   type Chore,
+  type ChoreDetails,
   type InsertChore,
   type UpdateChore,
   type Expense,
   type InsertExpense,
   type ExpenseSplit,
+  type ExpenseDetails,
   type InsertExpenseSplit,
   type CalendarEvent,
+  type CalendarEventDetails,
   type InsertCalendarEvent,
-  type Message,
-  type ShoppingItem,
-  type InsertShoppingItem,
-  type UpdateShoppingItem,
+  type MessageDetails,
   type RoommateListing,
+  type ListingDetails,
   type InsertRoommateListing,
   type UpdateRoommateListing,
   type PushSubscriptionRow,
   type InsertPushSubscription,
 } from "@shared/schema";
-import { and, asc, desc, eq, getTableColumns, inArray, ne, sql } from "drizzle-orm";
+import { totalsFor } from "@shared/money";
+import { and, asc, desc, eq, getTableColumns, inArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+import { customAlphabet } from "nanoid";
 import { db } from "./db";
+import { HttpError } from "./errors";
+
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+// No 0/O or 1/I, because people read these out to each other.
+const newInviteCode = customAlphabet("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 8);
 
 // The only user columns that ever leave the server in someone else's response.
 const publicUser = (table: typeof users) => ({
@@ -50,6 +60,10 @@ const publicUser = (table: typeof users) => ({
   profileColor: table.profileColor,
 });
 const householdUser = (table: typeof users) => ({ ...publicUser(table), email: table.email });
+
+// A listing that is not active is only there for its owner.
+const visibleTo = (viewerId?: string) =>
+  or(eq(roommateListings.isActive, true), viewerId ? eq(roommateListings.createdBy, viewerId) : undefined);
 
 /**
  * Everything that belongs to a household takes the household id as well as the
@@ -67,8 +81,9 @@ export class DatabaseStorage {
     return user;
   }
 
-  async createUser(user: NewUser): Promise<User> {
-    const [created] = await db.insert(users).values(user).returning();
+  /** Undefined when the email already has an account. */
+  async createUser(user: NewUser): Promise<User | undefined> {
+    const [created] = await db.insert(users).values(user).onConflictDoNothing({ target: users.email }).returning();
     return created;
   }
 
@@ -90,51 +105,96 @@ export class DatabaseStorage {
     return user;
   }
 
-  async setUserKickedFlag(id: string, kicked: boolean): Promise<void> {
-    await db.update(users).set({ wasKickedFromHousehold: kicked, updatedAt: new Date() }).where(eq(users.id, id));
+  async clearKickedFlag(id: string): Promise<void> {
+    await db.update(users).set({ wasKickedFromHousehold: false }).where(eq(users.id, id));
   }
 
   // Households
-  async createHousehold(household: InsertHousehold, inviteCode: string, userId: string): Promise<Household> {
+  /**
+   * The one way out of a household: leaving, moving, being removed, and closing an
+   * account. Call it inside a transaction. Says which household people are still
+   * living in, or null when nobody is left behind.
+   */
+  private async moveOut(
+    tx: Transaction,
+    userId: string,
+    options: { from?: string; joining?: string; removed?: boolean; confirmDelete?: boolean } = {},
+  ): Promise<string | null> {
+    // Holding the person makes their own moves happen one after the other. Holding the
+    // households, always in the same order, keeps two people from getting in each other's way.
+    await tx.update(users).set({ wasKickedFromHousehold: !!options.removed }).where(eq(users.id, userId));
+    const [membership] = await tx.select().from(householdMembers).where(eq(householdMembers.userId, userId));
+    if (options.from && membership?.householdId !== options.from) throw new HttpError(404, "Member not found in household");
+    const ids = [membership?.householdId, options.joining].filter((id) => id !== undefined);
+    if (ids.length === 0) return null;
+    await tx.select({ id: households.id }).from(households).where(inArray(households.id, ids)).orderBy(households.id).for("update");
+
+    const members = await tx
+      .select()
+      .from(householdMembers)
+      .where(eq(householdMembers.householdId, ids[0]))
+      .orderBy(asc(householdMembers.joinedAt), asc(householdMembers.id));
+    const me = members.find((member) => member.userId === userId);
+    if (!me) return null;
+    if (me.householdId === options.joining) throw new HttpError(400, "You are already a member of this household");
+
+    const stay = members.filter((member) => member !== me);
+    if (stay.length === 0) {
+      if (!options.confirmDelete) {
+        throw new HttpError(409, "You are the last one here. Leaving deletes the household and everything in it.");
+      }
+      await this.wipeHousehold(tx, me.householdId);
+      return null;
+    }
+    await tx.delete(householdMembers).where(eq(householdMembers.id, me.id));
+    if (!stay.some((member) => member.role === "admin")) {
+      await tx.update(householdMembers).set({ role: "admin" }).where(eq(householdMembers.id, stay[0].id));
+    }
+    // A new code, so nobody walks back in with the old one.
+    await tx.update(households).set({ inviteCode: newInviteCode(), updatedAt: new Date() }).where(eq(households.id, me.householdId));
+    return me.householdId;
+  }
+
+  async createHousehold(household: InsertHousehold, userId: string, confirmDelete?: boolean) {
     return db.transaction(async (tx) => {
-      await tx.delete(householdMembers).where(eq(householdMembers.userId, userId));
+      const left = await this.moveOut(tx, userId, { confirmDelete });
       const [created] = await tx
         .insert(households)
-        .values({ ...household, inviteCode, createdBy: userId })
+        .values({ ...household, inviteCode: newInviteCode(), createdBy: userId })
         .returning();
       await tx.insert(householdMembers).values({ householdId: created.id, userId, role: "admin" });
-      return created;
+      return { household: created, left };
     });
   }
 
-  async getHouseholdByInviteCode(code: string): Promise<Household | undefined> {
-    const [household] = await db.select().from(households).where(eq(households.inviteCode, code));
-    return household;
-  }
-
-  async updateHousehold(id: string, updates: { name?: string; inviteCode?: string }): Promise<Household> {
-    const [household] = await db
-      .update(households)
-      .set({ ...updates, updatedAt: new Date() })
-      .where(eq(households.id, id))
-      .returning();
-    return household;
-  }
-
-  /** Someone lives in one household at a time, so joining leaves the previous one. */
-  async joinHousehold(householdId: string, userId: string): Promise<HouseholdMember> {
+  async joinHousehold(inviteCode: string, userId: string, confirmDelete?: boolean) {
     return db.transaction(async (tx) => {
-      await tx.delete(householdMembers).where(eq(householdMembers.userId, userId));
-      const [member] = await tx.insert(householdMembers).values({ householdId, userId, role: "member" }).returning();
-      return member;
+      const byCode = tx.select().from(households).where(eq(households.inviteCode, inviteCode));
+      const [target] = await byCode;
+      if (!target) throw new HttpError(404, "Invalid invite code");
+      const left = await this.moveOut(tx, userId, { joining: target.id, confirmDelete });
+      // The code may have changed while waiting for someone else to leave.
+      const [household] = await byCode;
+      if (!household) throw new HttpError(404, "Invalid invite code");
+      await tx.insert(householdMembers).values({ householdId: household.id, userId });
+      return { household, left };
     });
   }
 
-  async leaveHousehold(userId: string): Promise<void> {
-    await db.delete(householdMembers).where(eq(householdMembers.userId, userId));
+  async leaveHousehold(userId: string, confirmDelete?: boolean): Promise<string | null> {
+    return db.transaction((tx) => this.moveOut(tx, userId, { confirmDelete }));
   }
 
-  async getHouseholdMembers(householdId: string): Promise<(HouseholdMember & { user: HouseholdUser })[]> {
+  async removeMember(householdId: string, userId: string): Promise<void> {
+    await db.transaction((tx) => this.moveOut(tx, userId, { from: householdId, removed: true }));
+  }
+
+  async renameHousehold(id: string, name: string): Promise<Household> {
+    const [household] = await db.update(households).set({ name, updatedAt: new Date() }).where(eq(households.id, id)).returning();
+    return household;
+  }
+
+  async getHouseholdMembers(householdId: string): Promise<HouseholdDetails["members"]> {
     return db
       .select({ ...getTableColumns(householdMembers), user: householdUser(users) })
       .from(householdMembers)
@@ -164,26 +224,30 @@ export class DatabaseStorage {
   }
 
   async deleteHousehold(householdId: string): Promise<void> {
-    await db.transaction(async (tx) => {
-      const ids = tx.select({ id: expenses.id }).from(expenses).where(eq(expenses.householdId, householdId));
-      await tx.delete(expenseSplits).where(inArray(expenseSplits.expenseId, ids));
-      await tx.delete(messages).where(eq(messages.householdId, householdId));
-      await tx.delete(expenses).where(eq(expenses.householdId, householdId));
-      await tx.delete(chores).where(eq(chores.householdId, householdId));
-      await tx.delete(calendarEvents).where(eq(calendarEvents.householdId, householdId));
-      await tx.delete(shoppingItems).where(eq(shoppingItems.householdId, householdId));
-      await tx.delete(householdMembers).where(eq(householdMembers.householdId, householdId));
-      await tx.delete(households).where(eq(households.id, householdId));
-    });
+    await db.transaction((tx) => this.wipeHousehold(tx, householdId));
+  }
+
+  private async wipeHousehold(tx: Transaction, householdId: string): Promise<void> {
+    await tx.select({ id: households.id }).from(households).where(eq(households.id, householdId)).for("update");
+    const ids = tx.select({ id: expenses.id }).from(expenses).where(eq(expenses.householdId, householdId));
+    await tx.delete(expenseSplits).where(inArray(expenseSplits.expenseId, ids));
+    await tx.delete(messages).where(eq(messages.householdId, householdId));
+    await tx.delete(expenses).where(eq(expenses.householdId, householdId));
+    await tx.delete(chores).where(eq(chores.householdId, householdId));
+    await tx.delete(calendarEvents).where(eq(calendarEvents.householdId, householdId));
+    await tx.delete(shoppingItems).where(eq(shoppingItems.householdId, householdId));
+    await tx.delete(householdMembers).where(eq(householdMembers.householdId, householdId));
+    await tx.delete(households).where(eq(households.id, householdId));
   }
 
   // Chores
   async createChore(householdId: string, chore: InsertChore): Promise<Chore> {
-    const [created] = await db.insert(chores).values({ ...chore, householdId }).returning();
+    const completedAt = chore.status === "done" ? new Date() : null;
+    const [created] = await db.insert(chores).values({ ...chore, householdId, completedAt }).returning();
     return created;
   }
 
-  async getChores(householdId: string): Promise<(Chore & { assignedUser: HouseholdUser | null })[]> {
+  async getChores(householdId: string): Promise<ChoreDetails[]> {
     return db
       .select({ ...getTableColumns(chores), assignedUser: householdUser(users) })
       .from(chores)
@@ -193,9 +257,12 @@ export class DatabaseStorage {
   }
 
   async updateChore(householdId: string, id: string, updates: UpdateChore): Promise<Chore | undefined> {
+    // The moment it became done stays, even if it is marked done again.
+    const completedAt =
+      updates.status === undefined ? undefined : updates.status === "done" ? sql`coalesce(${chores.completedAt}, now())` : null;
     const [updated] = await db
       .update(chores)
-      .set({ ...updates, updatedAt: new Date() })
+      .set({ ...updates, completedAt, updatedAt: new Date() })
       .where(and(eq(chores.id, id), eq(chores.householdId, householdId)))
       .returning();
     return updated;
@@ -210,17 +277,50 @@ export class DatabaseStorage {
   }
 
   // Expenses
-  async createExpense(householdId: string, expense: InsertExpense, splits: InsertExpenseSplit[]): Promise<Expense> {
+  /** Saving the same bill again returns the first one, so a lost answer never bills people twice. */
+  async createExpense(
+    householdId: string,
+    userId: string,
+    expense: InsertExpense,
+    splits: InsertExpenseSplit[],
+  ): Promise<{ expense: Expense; isNew: boolean }> {
     return db.transaction(async (tx) => {
-      const [created] = await tx.insert(expenses).values({ ...expense, householdId }).returning();
+      // The new row refers to the household, so Postgres keeps anyone from joining or
+      // leaving (they lock it) until the shares are checked and saved.
+      const [created] = await tx
+        .insert(expenses)
+        .values({ ...expense, householdId, createdBy: userId })
+        .onConflictDoNothing({ target: expenses.id })
+        .returning();
+      if (!created) {
+        const [first] = await tx
+          .select()
+          .from(expenses)
+          .where(and(eq(expenses.id, expense.id), eq(expenses.householdId, householdId), eq(expenses.createdBy, userId)));
+        if (!first) throw new HttpError(409, "This bill could not be saved. Please go back and add it again.");
+        return { expense: first, isNew: false };
+      }
+
+      const rows = await tx
+        .select({ userId: householdMembers.userId })
+        .from(householdMembers)
+        .where(eq(householdMembers.householdId, householdId));
+      const members = new Set(rows.map((row) => row.userId));
+      const allLiveHere = splits.every((split) => members.has(split.userId));
+      if (expense.splitType === "equal" && !(allLiveHere && splits.length === members.size)) {
+        throw new HttpError(409, "Someone joined or left. Check the shares and save again.");
+      }
+      if (!allLiveHere || !members.has(expense.paidBy)) {
+        throw new HttpError(400, "Everyone involved must be in your household");
+      }
       await tx.insert(expenseSplits).values(splits.map((split) => ({ ...split, expenseId: created.id })));
-      return created;
+      return { expense: created, isNew: true };
     });
   }
 
   async getExpenses(
     householdId: string,
-  ): Promise<(Expense & { paidByUser: HouseholdUser; splits: (ExpenseSplit & { user: HouseholdUser })[] })[]> {
+  ): Promise<ExpenseDetails[]> {
     const rows = await db
       .select({ ...getTableColumns(expenses), paidByUser: householdUser(users) })
       .from(expenses)
@@ -260,23 +360,8 @@ export class DatabaseStorage {
     });
   }
 
-  async getUserBalance(householdId: string, userId: string): Promise<{ totalOwed: number; totalOwing: number }> {
-    const unsettled = async (paidByUser: boolean) => {
-      const [row] = await db
-        .select({ total: sql<string>`COALESCE(SUM(${expenseSplits.amount}), 0)` })
-        .from(expenseSplits)
-        .innerJoin(expenses, eq(expenseSplits.expenseId, expenses.id))
-        .where(
-          and(
-            eq(expenses.householdId, householdId),
-            eq(expenseSplits.settled, false),
-            paidByUser ? eq(expenses.paidBy, userId) : ne(expenses.paidBy, userId),
-            paidByUser ? ne(expenseSplits.userId, userId) : eq(expenseSplits.userId, userId),
-          ),
-        );
-      return Number(row.total);
-    };
-    return { totalOwed: await unsettled(true), totalOwing: await unsettled(false) };
+  async getUserBalance(householdId: string, userId: string) {
+    return totalsFor(await this.getExpenses(householdId), userId);
   }
 
   // Calendar
@@ -285,7 +370,7 @@ export class DatabaseStorage {
     return created;
   }
 
-  async getCalendarEvents(householdId: string): Promise<(CalendarEvent & { creator: HouseholdUser })[]> {
+  async getCalendarEvents(householdId: string): Promise<CalendarEventDetails[]> {
     return db
       .select({ ...getTableColumns(calendarEvents), creator: householdUser(users) })
       .from(calendarEvents)
@@ -303,111 +388,84 @@ export class DatabaseStorage {
   }
 
   // Messages
-  async createMessage(householdId: string, userId: string, content: string): Promise<Message & { user: HouseholdUser }> {
+  async createMessage(householdId: string, userId: string, content: string): Promise<MessageDetails> {
     const [created] = await db.insert(messages).values({ content, householdId, userId }).returning();
     const [user] = await db.select(householdUser(users)).from(users).where(eq(users.id, userId));
     return { ...created, user };
   }
 
-  async getMessages(householdId: string, limit: number): Promise<(Message & { user: HouseholdUser })[]> {
+  /** One page, oldest first: the latest, or the ones just before a message already shown. */
+  async getMessages(householdId: string, before?: string): Promise<MessageDetails[]> {
+    const known = alias(messages, "known");
+    const cursor = before
+      ? sql`(${messages.createdAt}, ${messages.id}) < (${db
+          .select({ createdAt: known.createdAt, id: known.id })
+          .from(known)
+          .where(and(eq(known.id, before), eq(known.householdId, householdId)))})`
+      : undefined;
     const latest = await db
       .select({ ...getTableColumns(messages), user: householdUser(users) })
       .from(messages)
       .innerJoin(users, eq(messages.userId, users.id))
-      .where(eq(messages.householdId, householdId))
-      .orderBy(desc(messages.createdAt))
-      .limit(limit);
+      .where(and(eq(messages.householdId, householdId), cursor))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(MESSAGE_PAGE);
     return latest.reverse();
   }
 
-  // Shopping list
-  async createShoppingItem(householdId: string, userId: string, item: InsertShoppingItem): Promise<ShoppingItem> {
-    const [created] = await db.insert(shoppingItems).values({ ...item, householdId, createdBy: userId }).returning();
-    return created;
-  }
-
-  async getShoppingItems(
-    householdId: string,
-  ): Promise<(ShoppingItem & { creator: HouseholdUser; completedByUser: HouseholdUser | null })[]> {
-    const creator = alias(users, "creator") as unknown as typeof users;
-    const completer = alias(users, "completer") as unknown as typeof users;
-    return db
-      .select({
-        ...getTableColumns(shoppingItems),
-        creator: householdUser(creator),
-        completedByUser: householdUser(completer),
-      })
-      .from(shoppingItems)
-      .innerJoin(creator, eq(shoppingItems.createdBy, creator.id))
-      .leftJoin(completer, eq(shoppingItems.completedBy, completer.id))
-      .where(eq(shoppingItems.householdId, householdId))
-      .orderBy(asc(shoppingItems.completed), desc(shoppingItems.createdAt)) as any;
-  }
-
-  async updateShoppingItem(
-    householdId: string,
-    userId: string,
-    id: string,
-    updates: UpdateShoppingItem,
-  ): Promise<ShoppingItem | undefined> {
-    const completion =
-      updates.completed == null
-        ? {}
-        : { completedBy: updates.completed ? userId : null, completedAt: updates.completed ? new Date() : null };
-    const [updated] = await db
-      .update(shoppingItems)
-      .set({ ...updates, ...completion })
-      .where(and(eq(shoppingItems.id, id), eq(shoppingItems.householdId, householdId)))
-      .returning();
-    return updated;
-  }
-
   // Roommate listings. Anyone can read these without signing in.
-  async createRoommateListing(userId: string, listing: InsertRoommateListing): Promise<RoommateListing> {
+  async createRoommateListing(userId: string, listing: InsertRoommateListing, photos: Buffer[]): Promise<string> {
     return db.transaction(async (tx) => {
       // The newest listing is the featured one.
       await tx.update(roommateListings).set({ featured: false }).where(eq(roommateListings.featured, true));
-      const [created] = await tx
+      const [{ id }] = await tx
         .insert(roommateListings)
         .values({ ...listing, createdBy: userId, featured: true })
-        .returning();
-      return created;
+        .returning({ id: roommateListings.id });
+      if (photos.length > 0) {
+        await tx.insert(listingPhotos).values(photos.map((data, position) => ({ listingId: id, position, data })));
+      }
+      return id;
     });
   }
 
-  async getRoommateListings(
-    city?: string,
-    featured?: boolean,
-  ): Promise<(RoommateListing & { creator: PublicUser | null })[]> {
+  private listings(...conditions: (SQL | undefined)[]): Promise<ListingDetails[]> {
+    const images = sql<string[]>`array(
+      select '/api/listing-photos/' || ${listingPhotos.id} from ${listingPhotos}
+      where ${listingPhotos.listingId} = ${roommateListings.id} order by ${listingPhotos.position}
+    )`;
     return db
-      .select({ ...getTableColumns(roommateListings), creator: publicUser(users) })
+      .select({ ...getTableColumns(roommateListings), creator: publicUser(users), images })
       .from(roommateListings)
       .leftJoin(users, eq(roommateListings.createdBy, users.id))
-      .where(
-        and(
-          eq(roommateListings.isActive, true),
-          city ? eq(roommateListings.city, city) : undefined,
-          featured === undefined ? undefined : eq(roommateListings.featured, featured),
-        ),
-      )
+      .where(and(...conditions))
       .orderBy(desc(roommateListings.featured), desc(roommateListings.createdAt));
   }
 
-  async getRoommateListing(id: string): Promise<(RoommateListing & { creator: PublicUser | null }) | undefined> {
-    const [listing] = await db
-      .select({ ...getTableColumns(roommateListings), creator: publicUser(users) })
-      .from(roommateListings)
-      .leftJoin(users, eq(roommateListings.createdBy, users.id))
-      .where(eq(roommateListings.id, id));
+  getRoommateListings(city?: string, featured?: boolean): Promise<ListingDetails[]> {
+    return this.listings(
+      eq(roommateListings.isActive, true),
+      city ? eq(roommateListings.city, city) : undefined,
+      featured === undefined ? undefined : eq(roommateListings.featured, featured),
+    );
+  }
+
+  async getRoommateListing(id: string, viewerId?: string): Promise<ListingDetails | undefined> {
+    const [listing] = await this.listings(eq(roommateListings.id, id), visibleTo(viewerId));
     return listing;
   }
 
-  async getUserRoommateListings(userId: string): Promise<RoommateListing[]> {
-    return db
-      .select()
-      .from(roommateListings)
-      .where(eq(roommateListings.createdBy, userId))
-      .orderBy(desc(roommateListings.createdAt));
+  getUserRoommateListings(userId: string): Promise<ListingDetails[]> {
+    return this.listings(eq(roommateListings.createdBy, userId));
+  }
+
+  async getListingPhoto(id: string, viewerId?: string): Promise<Buffer | undefined> {
+    const [photo] = await db
+      .select({ data: listingPhotos.data })
+      .from(listingPhotos)
+      .innerJoin(roommateListings, eq(listingPhotos.listingId, roommateListings.id))
+      .where(and(eq(listingPhotos.id, id), visibleTo(viewerId)));
+    return photo?.data;
   }
 
   async updateRoommateListing(
@@ -424,28 +482,37 @@ export class DatabaseStorage {
   }
 
   async deleteRoommateListing(userId: string, id: string): Promise<boolean> {
-    const deleted = await db
-      .delete(roommateListings)
-      .where(and(eq(roommateListings.id, id), eq(roommateListings.createdBy, userId)))
-      .returning({ id: roommateListings.id });
-    return deleted.length > 0;
+    return db.transaction(async (tx) => {
+      const [deleted] = await tx
+        .delete(roommateListings)
+        .where(and(eq(roommateListings.id, id), eq(roommateListings.createdBy, userId)))
+        .returning({ featured: roommateListings.featured });
+      if (deleted?.featured) {
+        const newest = tx
+          .select({ id: roommateListings.id })
+          .from(roommateListings)
+          .where(eq(roommateListings.isActive, true))
+          .orderBy(desc(roommateListings.createdAt))
+          .limit(1);
+        await tx.update(roommateListings).set({ featured: true }).where(eq(roommateListings.id, newest));
+      }
+      return !!deleted;
+    });
   }
 
   // Push subscriptions
-  async savePushSubscription(userId: string, { endpoint, keys }: InsertPushSubscription): Promise<void> {
-    const device = { userId, p256dhKey: keys.p256dh, authKey: keys.auth, isActive: true };
+  async savePushSubscription(userId: string, { endpoint, keys, kinds }: InsertPushSubscription): Promise<void> {
+    const device = { userId, p256dhKey: keys.p256dh, authKey: keys.auth, kinds, isActive: true };
     await db
       .insert(pushSubscriptions)
       .values({ endpoint, ...device })
       .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: device });
   }
 
-  async deletePushSubscriptions(userId: string, endpoint?: string): Promise<void> {
+  async deletePushSubscription(userId: string, endpoint: string): Promise<void> {
     await db
       .delete(pushSubscriptions)
-      .where(
-        and(eq(pushSubscriptions.userId, userId), endpoint ? eq(pushSubscriptions.endpoint, endpoint) : undefined),
-      );
+      .where(and(eq(pushSubscriptions.userId, userId), eq(pushSubscriptions.endpoint, endpoint)));
   }
 
   async deactivatePushSubscription(endpoint: string): Promise<void> {

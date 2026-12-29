@@ -1,7 +1,8 @@
 import type { Server } from "http";
 import webpush from "web-push";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { connect, newHousehold, settle, signUp, startApp } from "./helpers";
+import type { Test } from "supertest";
+import { bill, connect, newHousehold, settle, signUp, startApp } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -41,6 +42,42 @@ describe("live updates", () => {
     cleo.socket.close();
   });
 
+  it("tells the household about every change, and nobody else", async () => {
+    const { admin, member } = await newHousehold(url, "Eve", "Finn");
+    const finn = connect(port, { Cookie: member.cookie });
+    const cleo = connect(port, { Cookie: theirs.admin.cookie });
+    await Promise.all([finn.opened, cleo.opened]);
+    const { agent } = admin;
+    const change = async (what: string, request: Test) => {
+      await settle(30);
+      finn.received.length = 0;
+      const { body } = await request.expect(200);
+      await settle(30);
+      expect(finn.received, `${request.method} ${request.url}`).toEqual([{ type: "changed", what }]);
+      return body;
+    };
+
+    const chore = await change("chores", agent.post("/api/chores").send({ title: "Bins" }));
+    await change("chores", agent.patch(`/api/chores/${chore.id}`).send({ status: "done" }));
+    await change("chores", agent.delete(`/api/chores/${chore.id}`));
+    const saved = await change("bills", agent.post("/api/expenses").send(bill(admin.id, { [member.id]: 5 })));
+    const [{ splits }] = (await agent.get("/api/expenses")).body;
+    await change("bills", agent.patch(`/api/expense-splits/${splits[0].id}`).send({ settled: true }));
+    await change("bills", agent.delete(`/api/expenses/${saved.id}`));
+    const event = await change("events", agent.post("/api/calendar").send({ title: "Dinner", startDate: "2027-01-05T18:00:00Z" }));
+    await change("events", agent.delete(`/api/calendar-events/${event.id}`));
+    await change("members", agent.patch("/api/households/current").send({ name: "Elm Street" }));
+    await change("members", agent.patch("/api/user").send({ firstName: "Evelyn" }));
+    const { inviteCode } = (await agent.get("/api/households/current")).body;
+    const gil = await signUp(url, "Gil");
+    await change("members", gil.agent.post("/api/households/join").send({ inviteCode }));
+    await change("members", agent.delete(`/api/households/members/${gil.id}`));
+
+    expect(cleo.received).toEqual([{ type: "connection_confirmed" }]);
+    finn.socket.close();
+    cleo.socket.close();
+  });
+
   it("uses the real name for typing, not the one in the message", async () => {
     const ana = connect(port, { Cookie: ours.admin.cookie });
     const ben = connect(port, { Cookie: ours.member.cookie });
@@ -59,7 +96,6 @@ describe("live updates", () => {
     await finn.opened;
     await home.admin.agent.delete(`/api/households/members/${home.member.id}`).expect(200);
     expect(await finn.closed).toBe(4001);
-    expect(finn.received.some((m) => m.type === "user_kicked")).toBe(true);
   });
 });
 
@@ -82,6 +118,13 @@ describe("push notifications", () => {
     expect(JSON.parse(send.mock.calls[0][1] as string)).toMatchObject({ title: "Ana", body: "Pizza?", url: "/messages" });
   });
 
+  it("never names a day, which would be the server's day", async () => {
+    await ours.member.agent.post("/api/push/subscribe").send(device(2)).expect(200);
+    await ours.admin.agent.post("/api/calendar").send({ title: "Dinner", startDate: "2026-12-30T01:00:00Z" }).expect(200);
+    await settle();
+    expect(JSON.parse(send.mock.calls[0][1] as string)).toMatchObject({ title: "New event", body: "Dinner" });
+  });
+
   it("follows whoever signed in on the device last", async () => {
     await ours.member.agent.post("/api/push/subscribe").send(device(3)).expect(200);
     await theirs.member.agent.post("/api/push/subscribe").send(device(3)).expect(200);
@@ -90,13 +133,50 @@ describe("push notifications", () => {
     expect(send.mock.calls.map(([s]) => s.endpoint)).not.toContain(device(3).endpoint);
   });
 
-  it("stops using a subscription the browser has dropped", async () => {
+  it("only sends the kinds each device asked for, and keeps them for a day", async () => {
+    const { admin, member } = await newHousehold(url, "Eve", "Finn");
+    const kinds = ["chore", "expense"];
+    await member.agent.post("/api/push/subscribe").send({ ...device(5), kinds }).expect(200);
+    await member.agent.post("/api/push/subscribe").send({ ...device(6), kinds: ["message"] }).expect(200);
+    const sentTo = async (request: Test) => {
+      send.mockClear();
+      await request.expect(200);
+      await settle();
+      return send.mock.calls.map(([subscription]) => subscription.endpoint);
+    };
+    const { agent } = admin;
+    expect(await sentTo(agent.post("/api/messages").send({ content: "Hi" }))).toEqual([device(6).endpoint]);
+    expect(send.mock.calls[0][2]).toMatchObject({ TTL: 24 * 60 * 60 });
+    expect(await sentTo(agent.post("/api/chores").send({ title: "Bins", assignedTo: member.id }))).toEqual([device(5).endpoint]);
+    expect(await sentTo(agent.post("/api/expenses").send(bill(admin.id, { [member.id]: 5 })))).toEqual([device(5).endpoint]);
+    expect(await sentTo(agent.post("/api/calendar").send({ title: "Dinner", startDate: "2027-01-05T18:00:00Z" }))).toEqual([]);
+    expect(await sentTo(agent.delete(`/api/households/members/${member.id}`))).toEqual([]);
+    await member.agent.post("/api/push/subscribe").send({ ...device(5), kinds: ["everything"] }).expect(400);
+  });
+
+  it("forgets one device when it is turned off or signed out, not the others", async () => {
+    const me = await signUp(url, "Hugo");
+    for (const n of [7, 8, 9]) await me.agent.post("/api/push/subscribe").send(device(n)).expect(200);
+    const works = (n: number) => me.agent.post("/api/push/test").send({ endpoint: device(n).endpoint }).then((res) => res.status);
+    await ours.admin.agent.delete("/api/push/unsubscribe").send({ endpoint: device(7).endpoint }).expect(200);
+    expect(await works(7)).toBe(200);
+    await me.agent.delete("/api/push/unsubscribe").send({ endpoint: device(7).endpoint }).expect(200);
+    await me.agent.delete("/api/push/unsubscribe").send({}).expect(400);
+    expect([await works(7), await works(8), await works(9)]).toEqual([404, 200, 200]);
+
+    await me.agent.post("/api/logout").send({ endpoint: device(8).endpoint }).expect(200);
+    await me.agent.post("/api/login").send({ email: me.email, password: "correct-horse" }).expect(200);
+    expect([await works(8), await works(9)]).toEqual([404, 200]);
+  });
+
+  it("says which part of a test failed, and stops using a device the browser has dropped", async () => {
     const me = await signUp(url, "Gil");
     await me.agent.post("/api/push/subscribe").send(device(4)).expect(200);
+    const test = () => me.agent.post("/api/push/test").send({ endpoint: device(4).endpoint });
     send.mockRejectedValueOnce(Object.assign(new Error("gone"), { statusCode: 410 }));
-    await me.agent.post("/api/push/test").expect(400);
+    expect((await test().expect(502)).body.message).toMatch(/did not accept/);
     send.mockClear();
-    await me.agent.post("/api/push/test").expect(400);
+    expect((await test().expect(404)).body.message).toMatch(/not signed up/);
     expect(send).not.toHaveBeenCalled();
   });
 });

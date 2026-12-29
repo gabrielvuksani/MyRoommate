@@ -1,13 +1,8 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { ZodError } from "zod";
 import type { Household, HouseholdMember } from "@shared/schema";
+import { HttpError } from "./errors";
 import { storage } from "./storage";
-
-export class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
-    super(message);
-  }
-}
 
 /** Wraps an async route so every failure reaches the one error handler. */
 export function route(handler: (req: Request, res: Response) => Promise<unknown>): RequestHandler {
@@ -19,7 +14,7 @@ export function route(handler: (req: Request, res: Response) => Promise<unknown>
 }
 
 export const isAuthenticated: RequestHandler = (req, res, next) => {
-  if (!req.isAuthenticated()) return res.status(401).json({ message: "Unauthorized" });
+  if (!req.isAuthenticated()) return res.status(401).json({ message: "Please sign in again" });
   next();
 };
 

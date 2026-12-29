@@ -1,366 +1,135 @@
-import React, { useState } from 'react';
-import { Avatar, AvatarImage, AvatarFallback } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
-import { Camera, X, Upload, Palette, Check, AlertCircle } from 'lucide-react';
-import { getProfileInitials } from '@/lib/nameUtils';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { apiRequest } from '@/lib/queryClient';
-import { ProfileColorPicker } from './ProfileColorPicker';
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Camera, Palette, Upload, X } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { getProfileInitials } from "@/lib/nameUtils";
+import { apiRequest } from "@/lib/queryClient";
+import { avatarColor, checkPhoto, photoTypes } from "@/lib/avatars";
+import { Confirm } from "./confirm";
+import { ProfileColorPicker } from "./ProfileColorPicker";
 
-interface User {
-  id: string;
+interface AvatarUser {
   firstName: string | null;
   lastName: string | null;
-  email: string;
+  email?: string | null;
   profileImageUrl: string | null;
-  profileColor?: string | null;
+  profileColor: string | null;
 }
 
-interface ProfileAvatarProps {
-  user: User;
-  size?: 'sm' | 'md' | 'lg' | 'xl';
-  editable?: boolean;
+interface QuickAvatarProps {
+  /** Missing when the person's details are not known. */
+  user?: AvatarUser | null;
+  size?: keyof typeof sizeClasses;
   className?: string;
-  gradientType?: 'blue' | 'emerald' | 'purple' | 'orange' | 'indigo' | 'green' | 'pink' | 'teal';
 }
 
 const sizeClasses = {
-  sm: 'w-8 h-8 text-xs',
-  md: 'w-10 h-10 text-sm',
-  lg: 'w-16 h-16 text-lg',
-  xl: 'w-20 h-20 text-2xl'
+  sm: "w-8 h-8 text-xs",
+  md: "w-10 h-10 text-sm",
+  lg: "w-16 h-16 text-lg",
+  xl: "w-20 h-20 text-2xl",
 };
 
-const gradientClasses = {
-  blue: 'from-blue-400 to-blue-600',
-  emerald: 'from-emerald-400 to-cyan-400',
-  purple: 'from-purple-400 to-pink-600',
-  orange: 'from-orange-400 to-red-500',
-  indigo: 'from-indigo-400 to-purple-600',
-  green: 'from-green-400 to-emerald-600',
-  pink: 'from-pink-400 to-rose-600',
-  teal: 'from-teal-400 to-cyan-600'
-};
-
-export function ProfileAvatar({ 
-  user, 
-  size = 'md', 
-  editable = false, 
-  className = '',
-  gradientType = 'blue'
-}: ProfileAvatarProps) {
-  const [uploading, setUploading] = useState(false);
-  const [showUploadOptions, setShowUploadOptions] = useState(false);
-  const [showColorPicker, setShowColorPicker] = useState(false);
-  const [localImageUrl, setLocalImageUrl] = useState<string | null>(null);
-  const [imageRemoved, setImageRemoved] = useState(false);
-  const queryClient = useQueryClient();
-
-  const deleteMutation = useMutation({
-    mutationFn: async () => {
-      const response = await fetch('/api/user/profile-image', {
-        method: 'DELETE',
-        credentials: 'include'
-      });
-      
-      if (!response.ok) {
-        throw new Error(`Delete failed: ${response.statusText}`);
-      }
-      
-      return response.json();
-    },
-    onSuccess: () => {
-      // Invalidate all user-related queries for real-time updates everywhere
-      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/households/current'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
-      setShowUploadOptions(false);
-      setImageRemoved(false); // Reset after successful deletion
-    },
-    onError: (error) => {
-      console.error('Profile image removal failed:', error);
-      setImageRemoved(false); // Reset on error
-    }
-  });
-
-  const uploadMutation = useMutation({
-    mutationFn: async (file: File) => {
-      const formData = new FormData();
-      formData.append('profileImage', file);
-      
-      const response = await fetch('/api/user/profile-image', {
-        method: 'POST',
-        body: formData,
-        credentials: 'include'
-      });
-      
-      if (!response.ok) {
-        throw new Error(`Upload failed: ${response.statusText}`);
-      }
-      
-      return response.json();
-    },
-    onSuccess: () => {
-      // Invalidate all user-related queries for real-time updates everywhere
-      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/households/current'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
-      setShowUploadOptions(false);
-      setUploading(false);
-      setLocalImageUrl(null); // Clear local preview after successful upload
-      setImageRemoved(false);
-    },
-    onError: (error) => {
-      console.error('Profile image upload failed:', error);
-      setUploading(false);
-      setLocalImageUrl(null); // Clear local preview on error
-    },
-    onSettled: () => {
-      setUploading(false);
-    }
-  });
-
-  // Reset success states after a delay
-  React.useEffect(() => {
-    if (uploadMutation.isSuccess || deleteMutation.isSuccess) {
-      const timer = setTimeout(() => {
-        uploadMutation.reset();
-        deleteMutation.reset();
-      }, 2000);
-      return () => clearTimeout(timer);
-    }
-  }, [uploadMutation.isSuccess, deleteMutation.isSuccess, uploadMutation.reset, deleteMutation.reset]);
-
-  const updateColorMutation = useMutation({
-    mutationFn: async (color: string) => {
-      return apiRequest('PATCH', '/api/user', { profileColor: color });
-    },
-    onSuccess: () => {
-      // Invalidate all user-related queries for real-time updates everywhere
-      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/households/current'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
-      setShowColorPicker(false);
-      // Reset success state after 2 seconds
-      setTimeout(() => {
-        queryClient.invalidateQueries({ queryKey: ['/api/user'] });
-        queryClient.invalidateQueries({ queryKey: ['/api/households/current'] });
-      }, 2000);
-    },
-    onError: (error) => {
-      console.error('Profile color update failed:', error);
-    }
-  });
-
-  const handleFileSelect = (event: React.ChangeEvent<HTMLInputElement>) => {
-    event.preventDefault();
-    const file = event.target.files?.[0];
-    if (file) {
-      // Validate file type and size
-      if (!file.type.startsWith('image/')) {
-        alert('Please select an image file');
-        return;
-      }
-      if (file.size > 5 * 1024 * 1024) { // 5MB limit
-        alert('Image must be smaller than 5MB');
-        return;
-      }
-      
-      setUploading(true);
-      // Create local preview for immediate feedback
-      const previewUrl = URL.createObjectURL(file);
-      setLocalImageUrl(previewUrl);
-      setImageRemoved(false);
-      uploadMutation.mutate(file);
-    }
-    // Reset the input value to allow selecting the same file again
-    event.target.value = '';
-  };
-
-  const handleRemoveImage = () => {
-    // Immediately show fallback for real-time feedback
-    setImageRemoved(true);
-    setLocalImageUrl(null);
-    // Call the delete mutation to update the server
-    deleteMutation.mutate();
-  };
-
-  const handleColorChange = (color: string) => {
-    updateColorMutation.mutate(color);
-  };
-
-  const initials = getProfileInitials(user.firstName, user.lastName, user.email);
-  
-  // Use user's profileColor if available, otherwise fallback to gradientType
-  const colorKey = (user.profileColor && gradientClasses[user.profileColor as keyof typeof gradientClasses]) 
-    ? user.profileColor as keyof typeof gradientClasses
-    : gradientType;
-
-  // Determine what image to show based on local state and user data
-  const displayImageUrl = localImageUrl || (!imageRemoved ? user.profileImageUrl : null);
-  const shouldShowImage = displayImageUrl && !imageRemoved;
-
+/** Someone's photo, or their initials. Their name is always written beside it. */
+export function QuickAvatar({ user, size = "md", className = "" }: QuickAvatarProps) {
   return (
-    <div className="relative inline-block">
-      <Avatar className={`${sizeClasses[size]} ${className}`}>
-        {shouldShowImage ? (
-          <AvatarImage 
-            src={displayImageUrl} 
-            alt={`${user.firstName || user.email}'s profile`}
-            className="object-cover"
-            onError={() => {
-              // If image fails to load, show fallback
-              setImageRemoved(true);
-              setLocalImageUrl(null);
-            }}
-          />
-        ) : (
-          <AvatarFallback className={`bg-gradient-to-br ${gradientClasses[colorKey]} text-white font-bold border-0`}>
-            {initials}
-          </AvatarFallback>
-        )}
-      </Avatar>
-
-      {editable && (
-        <>
-          <Button
-            variant="outline"
-            size="sm"
-            className="absolute -bottom-2 -right-2 w-8 h-8 rounded-full p-0 bg-white dark:bg-gray-800 border-2 border-white dark:border-gray-800 shadow-lg hover:scale-110 transition-transform hover:bg-gray-50 dark:hover:bg-gray-700"
-            onClick={() => setShowUploadOptions(!showUploadOptions)}
-            disabled={uploading || uploadMutation.isPending || deleteMutation.isPending}
-          >
-            {uploading || uploadMutation.isPending || deleteMutation.isPending || updateColorMutation.isPending ? (
-              <div className="w-3 h-3 border border-gray-300 border-t-blue-500 rounded-full animate-spin" />
-            ) : uploadMutation.isSuccess || deleteMutation.isSuccess || updateColorMutation.isSuccess ? (
-              <Check className="w-3 h-3 text-green-500" />
-            ) : uploadMutation.isError || deleteMutation.isError || updateColorMutation.isError ? (
-              <AlertCircle className="w-3 h-3 text-red-500" />
-            ) : (
-              <Camera className="w-3 h-3" />
-            )}
-          </Button>
-
-          {showUploadOptions && (
-            <div 
-              className="absolute top-full left-0 mt-2 rounded-2xl shadow-lg border p-3 z-50 min-w-48"
-              style={{
-                background: 'var(--surface)',
-                borderColor: 'var(--border)',
-                backdropFilter: 'blur(30px)',
-                WebkitBackdropFilter: 'blur(30px)',
-                backgroundColor: 'rgba(var(--surface-rgb), 0.85)'
-              }}
-            >
-              <div className="space-y-2">
-                <label className="block cursor-pointer">
-                  <input
-                    type="file"
-                    accept="image/*"
-                    onChange={handleFileSelect}
-                    className="hidden"
-                  />
-                  <div className="w-full flex items-center justify-start px-3 py-2.5 rounded-xl text-sm font-medium transition-all hover:scale-[1.02] cursor-pointer"
-                    style={{
-                      background: 'var(--surface-secondary)',
-                      color: 'var(--text-primary)',
-                      border: '1px solid var(--border)'
-                    }}
-                  >
-                    <Upload className="w-4 h-4 mr-2" />
-                    Upload Photo
-                  </div>
-                </label>
-                
-                {user.profileImageUrl && (
-                  <button 
-                    className="w-full flex items-center justify-start px-3 py-2.5 rounded-xl text-sm font-medium transition-all hover:scale-[1.02] text-red-500 hover:text-red-600"
-                    onClick={handleRemoveImage}
-                    style={{
-                      background: 'var(--surface-secondary)',
-                      border: '1px solid var(--border)'
-                    }}
-                  >
-                    <X className="w-4 h-4 mr-2" />
-                    Remove Photo
-                  </button>
-                )}
-                
-                <button 
-                  className="w-full flex items-center justify-start px-3 py-2.5 rounded-xl text-sm font-medium transition-all hover:scale-[1.02]"
-                  onClick={() => {
-                    setShowUploadOptions(false);
-                    setShowColorPicker(true);
-                  }}
-                  style={{
-                    background: 'var(--surface-secondary)',
-                    color: 'var(--text-primary)',
-                    border: '1px solid var(--border)'
-                  }}
-                >
-                  <Palette className="w-4 h-4 mr-2" />
-                  Change Color
-                </button>
-              </div>
-            </div>
-          )}
-
-          {showColorPicker && (
-            <div 
-              className="absolute top-full left-0 mt-2 rounded-2xl shadow-lg border p-4 z-50 min-w-64"
-              style={{
-                background: 'var(--surface)',
-                borderColor: 'var(--border)',
-                backdropFilter: 'blur(20px)',
-                WebkitBackdropFilter: 'blur(20px)',
-                backgroundColor: 'rgba(var(--surface-rgb), 0.9)'
-              }}
-            >
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h4 className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                    Avatar Color
-                  </h4>
-                  <button
-                    onClick={() => setShowColorPicker(false)}
-                    className="w-6 h-6 rounded-full flex items-center justify-center transition-colors"
-                    style={{
-                      background: 'var(--surface-secondary)',
-                      color: 'var(--text-secondary)'
-                    }}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-                
-                <ProfileColorPicker
-                  selectedColor={user.profileColor || 'blue'}
-                  onColorChange={handleColorChange}
-                  size="md"
-                />
-              </div>
-            </div>
-          )}
-        </>
-      )}
-    </div>
+    <Avatar aria-hidden className={`${sizeClasses[size]} ${className}`}>
+      {user?.profileImageUrl && <AvatarImage src={user.profileImageUrl} alt="" />}
+      <AvatarFallback className={`bg-gradient-to-br ${avatarColor(user?.profileColor)} text-white font-bold border-0`}>
+        {getProfileInitials(user?.firstName ?? null, user?.lastName ?? null, user?.email)}
+      </AvatarFallback>
+    </Avatar>
   );
 }
 
-// Quick avatar component for use throughout the app without editing functionality
-export function QuickAvatar({ 
-  user, 
-  size = 'md', 
-  className = '',
-  gradientType = 'blue'
-}: Omit<ProfileAvatarProps, 'editable'>) {
+const menuItem = "file-pick w-full min-h-11 flex items-center px-3 rounded-xl text-sm font-medium cursor-pointer";
+const menuItemStyle = { background: "var(--surface-secondary)", border: "1px solid var(--border)", color: "var(--text-primary)" };
+
+/** Your own avatar, with a menu to change the photo or colour. */
+export function ProfileAvatar({ user }: { user: AvatarUser }) {
+  const [menu, setMenu] = useState<"closed" | "options" | "colors">("closed");
+  const queryClient = useQueryClient();
+
+  const change = useMutation({
+    mutationFn: async (next: { photo: File | null } | { color: string }) => {
+      if ("color" in next) return apiRequest("PATCH", "/api/user", { profileColor: next.color });
+      if (!next.photo) return apiRequest("DELETE", "/api/user/profile-image");
+      const form = new FormData();
+      form.append("profileImage", checkPhoto(next.photo));
+      return apiRequest("POST", "/api/user/profile-image", form);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/user"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/households/current"] });
+      setMenu("closed");
+    },
+  });
+
   return (
-    <ProfileAvatar 
-      user={user} 
-      size={size} 
-      className={className} 
-      gradientType={gradientType} 
-      editable={false} 
-    />
+    <div className="relative inline-block">
+      <QuickAvatar user={user} size="xl" className="rounded-3xl" />
+      <button
+        type="button"
+        aria-label="Change photo or colour"
+        aria-expanded={menu !== "closed"}
+        disabled={change.isPending}
+        onClick={() => setMenu(menu === "closed" ? "options" : "closed")}
+        className="absolute -bottom-3 -right-3 w-11 h-11 flex items-center justify-center rounded-full"
+      >
+        <span className="w-8 h-8 rounded-full flex items-center justify-center bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 shadow-lg">
+          {change.isPending ? (
+            <span className="w-3 h-3 border border-gray-300 border-t-blue-500 rounded-full animate-spin" />
+          ) : (
+            <Camera size={14} aria-hidden />
+          )}
+        </span>
+      </button>
+
+      {menu !== "closed" && (
+        <div
+          className="absolute top-full left-0 mt-3 rounded-2xl shadow-lg p-3 z-50 min-w-56 space-y-2"
+          style={{ background: "var(--popover-surface)", border: "1px solid var(--border-strong)" }}
+        >
+          {menu === "options" ? (
+            <>
+              <label className={menuItem} style={menuItemStyle}>
+                <input
+                  type="file"
+                  accept={photoTypes}
+                  className="sr-only"
+                  onChange={(event) => {
+                    const photo = event.target.files?.[0];
+                    event.target.value = "";
+                    if (photo) change.mutate({ photo });
+                  }}
+                />
+                <Upload className="w-4 h-4 mr-2" aria-hidden />
+                Upload Photo
+              </label>
+              {user.profileImageUrl && (
+                <Confirm
+                  trigger={
+                    <button type="button" className={menuItem} style={{ ...menuItemStyle, color: "var(--negative)" }}>
+                      <X className="w-4 h-4 mr-2" aria-hidden />
+                      Remove Photo
+                    </button>
+                  }
+                  title="Remove your photo?"
+                  description="Your initials show instead."
+                  action="Remove photo"
+                  onConfirm={() => change.mutate({ photo: null })}
+                />
+              )}
+              <button type="button" className={menuItem} style={menuItemStyle} onClick={() => setMenu("colors")}>
+                <Palette className="w-4 h-4 mr-2" aria-hidden />
+                Change Color
+              </button>
+            </>
+          ) : (
+            <ProfileColorPicker selectedColor={user.profileColor} onColorChange={(color) => change.mutate({ color })} />
+          )}
+        </div>
+      )}
+    </div>
   );
 }

@@ -1,14 +1,27 @@
-/**
- * Divide an amount into shares that always add back up to the total. Leftover
- * cents go to the first shares, one each, so $100 between three people becomes
- * 33.34, 33.33 and 33.33 rather than losing a cent.
- */
-export function splitByWeight(total: number, weights: number[]): string[] {
-  const cents = Math.round(total * 100);
-  const sum = weights.reduce((a, b) => a + b, 0);
-  if (sum <= 0) return weights.map(() => "0.00");
+// Everything here is in whole cents, and percentages in whole hundredths, so no
+// rounding error can move a cent. "12.50" is only how an amount is written down.
 
-  const shares = weights.map((weight) => Math.floor((cents * weight) / sum));
+/** Reads "12", "12.5" or "12.50" as 1250. Null for anything negative, finer than that, or not a number. */
+export function parseHundredths(text: string): number | null {
+  const value = text.trim();
+  return /^(?=\.?\d)\d{0,8}(\.\d{0,2})?$/.test(value) ? Math.round(Number(value) * 100) : null;
+}
+
+/** For amounts that have been checked already, such as those from the server. */
+export function toCents(amount: string): number {
+  return Math.round(Number(amount) * 100);
+}
+
+export function formatCents(cents: number): string {
+  return (cents / 100).toFixed(2);
+}
+
+/** Divides an amount by whole-number weights. Leftover cents go to the first shares, one each. */
+export function splitByWeight(cents: number, weights: number[]): number[] {
+  const sum = weights.reduce((a, b) => a + b, 0);
+  if (sum === 0) return weights.map(() => 0);
+
+  const shares = weights.map((weight) => (cents * weight - ((cents * weight) % sum)) / sum);
   let left = cents - shares.reduce((a, b) => a + b, 0);
   for (let i = 0; left > 0; i = (i + 1) % shares.length) {
     if (weights[i] > 0) {
@@ -16,9 +29,64 @@ export function splitByWeight(total: number, weights: number[]): string[] {
       left -= 1;
     }
   }
-  return shares.map((share) => (share / 100).toFixed(2));
+  return shares;
 }
 
-export function splitEvenly(total: number, people: number): string[] {
-  return splitByWeight(total, Array(people).fill(1));
+export function splitEvenly(cents: number, people: number): number[] {
+  return splitByWeight(cents, Array(people).fill(1));
+}
+
+export const splitTypes = ["equal", "custom", "percentage"] as const;
+export type SplitType = (typeof splitTypes)[number];
+
+/** Each person's share, or null while what was typed for them does not add up to the bill. */
+export function sharesFor(type: SplitType, cents: number, typed: (number | null)[]): number[] | null {
+  if (type === "equal") return splitEvenly(cents, typed.length);
+  const entries = typed.filter((entry) => entry !== null);
+  if (entries.length !== typed.length) return null;
+  const sum = entries.reduce((a, b) => a + b, 0);
+  if (type === "percentage") return sum === 100_00 ? splitByWeight(cents, entries) : null;
+  return sum === cents ? entries : null;
+}
+
+interface Share {
+  userId: string;
+  amount: string;
+  settled: boolean;
+}
+interface Bill {
+  paidBy: string;
+  splits: Share[];
+}
+
+/** The one rule for what is still owed. The payer never owes themselves. */
+export function isOwed(share: Share, paidBy: string): boolean {
+  return !share.settled && share.userId !== paidBy && toCents(share.amount) > 0;
+}
+
+export function isSettled({ paidBy, splits }: Bill): boolean {
+  return !splits.some((share) => isOwed(share, paidBy));
+}
+
+/** What is still open between one person and each of the others, in both directions. */
+export function debtsFor(bills: Bill[], userId: string) {
+  const debts = new Map<string, { userId: string; owesYou: number; youOwe: number }>();
+  for (const { paidBy, splits } of bills) {
+    for (const share of splits) {
+      if (!isOwed(share, paidBy) || (paidBy !== userId && share.userId !== userId)) continue;
+      const other = paidBy === userId ? share.userId : paidBy;
+      const debt = debts.get(other) ?? { userId: other, owesYou: 0, youOwe: 0 };
+      debt[paidBy === userId ? "owesYou" : "youOwe"] += toCents(share.amount);
+      debts.set(other, debt);
+    }
+  }
+  return Array.from(debts.values());
+}
+
+export function totalsFor(bills: Bill[], userId: string) {
+  const debts = debtsFor(bills, userId);
+  return {
+    owedToYouCents: debts.reduce((sum, debt) => sum + debt.owesYou, 0),
+    youOweCents: debts.reduce((sum, debt) => sum + debt.youOwe, 0),
+  };
 }

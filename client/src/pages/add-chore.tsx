@@ -1,146 +1,96 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Bell, CalendarDays, CheckSquare, FileText, ListTodo, User } from "lucide-react";
 import { useLocation } from "wouter";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Card, CardContent } from "@/components/ui/card";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Switch } from "@/components/ui/switch";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { 
-  ListTodo, 
-  Clock, 
-  CalendarDays, 
-  AlertCircle, 
-  CheckSquare,
-  User,
-  Tag,
-  Bell,
-  Repeat,
-  FileText,
-  Timer
-} from "lucide-react";
-import { apiRequest } from "@/lib/queryClient";
-import BackButton from "@/components/back-button";
+import { useHousehold } from "@/hooks/use-household";
 import { choreCategories, priorities } from "@/lib/categories";
 import { localMoment, todayForInput } from "@/lib/dates";
+import { refresh } from "@/lib/live";
+import { formatShortName } from "@/lib/nameUtils";
+import { apiRequest } from "@/lib/queryClient";
+import BackButton from "@/components/back-button";
+import { Choice } from "@/components/choice";
+import { Field, focusFirstProblem, inputClass } from "@/components/field";
+import { FormSection } from "@/components/form-section";
+import { SubmitBar } from "@/components/submit-bar";
 
-interface NewChore {
-  title: string;
-  description: string;
-  assignedTo: string;
-  dueDate: string;
-  dueTime: string;
-  priority: string;
-  recurrence: string;
-  category: string;
-  estimatedDuration: string;
-  reminder: string;
-  notes: string;
-  subtasks: string[];
-}
+const durations: [string, string][] = [
+  ["15", "15 minutes"], ["30", "30 minutes"], ["45", "45 minutes"], ["60", "1 hour"],
+  ["90", "1.5 hours"], ["120", "2 hours"], ["180", "3 hours"], ["240", "4 hours"],
+];
+const recurrences: [string, string][] = [
+  ["none", "One-time task"], ["daily", "Daily"], ["weekly", "Weekly"], ["biweekly", "Bi-weekly"], ["monthly", "Monthly"],
+];
+const reminders: [string, string][] = [
+  ["none", "No reminder"], ["5min", "5 minutes before"], ["15min", "15 minutes before"], ["30min", "30 minutes before"],
+  ["1hour", "1 hour before"], ["2hours", "2 hours before"], ["1day", "1 day before"],
+];
+const longText = "w-full min-h-[100px] p-4 rounded-xl resize-none text-base";
 
 export function AddChore() {
-  const [, navigate] = useLocation();
-  const queryClient = useQueryClient();
+  const [, setLocation] = useLocation();
+  const members = useHousehold().data?.members ?? [];
   const [headerScrolled, setHeaderScrolled] = useState(false);
-  const today = todayForInput();
-  
-  const [newChore, setNewChore] = useState<NewChore>({
+  const [triedToSave, setTriedToSave] = useState(false);
+  const [subtask, setSubtask] = useState("");
+  const [chore, setChore] = useState({
     title: "",
     description: "",
     assignedTo: "",
-    dueDate: today,
+    dueDate: todayForInput(),
     dueTime: "",
     priority: "medium",
-    recurrence: "",
+    recurrence: "none",
     category: "general",
     estimatedDuration: "30",
     reminder: "none",
     notes: "",
-    subtasks: []
+    subtasks: [] as string[],
   });
-
-  const [currentSubtask, setCurrentSubtask] = useState("");
+  const update = (changes: Partial<typeof chore>) => setChore((current) => ({ ...current, ...changes }));
 
   useEffect(() => {
-    const handleScroll = () => {
-      setHeaderScrolled(window.scrollY > 10);
-    };
+    window.scrollTo(0, 0);
+    const handleScroll = () => setHeaderScrolled(window.scrollY > 10);
     window.addEventListener("scroll", handleScroll);
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  const { data: household } = useQuery({
-    queryKey: ["/api/households/current"],
-  });
-
-  const householdMembers = (household as any)?.members || [];
-
-  const createChoreMutation = useMutation({
-    mutationFn: async (choreData: any) => {
-      const response = await apiRequest("POST", "/api/chores", choreData);
-      return response.json();
-    },
+  const createMutation = useMutation({
+    mutationFn: () =>
+      apiRequest("POST", "/api/chores", {
+        title: chore.title,
+        description: chore.description.trim(),
+        assignedTo: chore.assignedTo,
+        dueDate: localMoment(chore.dueDate, chore.dueTime || "23:59"),
+        priority: chore.priority,
+        recurrence: chore.recurrence,
+        category: chore.category,
+        estimatedDuration: Number(chore.estimatedDuration),
+        reminder: chore.reminder,
+        notes: chore.notes.trim(),
+        // One that was typed but not added yet still counts.
+        subtasks: [...chore.subtasks, subtask.trim()].filter(Boolean),
+      }),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/chores"] });
-      navigate("/chores");
+      refresh("chores");
+      setLocation("/chores");
     },
   });
-
-  const handleCreateChore = () => {
-    if (!canCreateChore) return;
-
-    const choreData = {
-      title: newChore.title.trim(),
-      description: newChore.description.trim(),
-      assignedTo: newChore.assignedTo,
-      dueDate: localMoment(newChore.dueDate, newChore.dueTime || "23:59"),
-      priority: newChore.priority,
-      recurrence: newChore.recurrence || null,
-      status: "todo",
-      category: newChore.category,
-      estimatedDuration: parseInt(newChore.estimatedDuration),
-      reminder: newChore.reminder,
-      notes: newChore.notes.trim(),
-      subtasks: newChore.subtasks.filter(task => task.trim())
-    };
-
-    createChoreMutation.mutate(choreData);
+  const save = () => {
+    setTriedToSave(true);
+    if (chore.title.trim() && chore.assignedTo && chore.dueDate) createMutation.mutate();
+    else focusFirstProblem();
   };
-
-  const canCreateChore =
-    newChore.title.trim().length > 0 &&
-    newChore.assignedTo.length > 0 &&
-    newChore.dueDate.length > 0;
-
   const addSubtask = () => {
-    if (currentSubtask.trim()) {
-      setNewChore({
-        ...newChore,
-        subtasks: [...newChore.subtasks, currentSubtask.trim()]
-      });
-      setCurrentSubtask("");
-    }
+    if (!subtask.trim()) return;
+    update({ subtasks: [...chore.subtasks, subtask.trim()] });
+    setSubtask("");
   };
-
-  const removeSubtask = (index: number) => {
-    setNewChore({
-      ...newChore,
-      subtasks: newChore.subtasks.filter((_, i) => i !== index)
-    });
-  };
-
 
   return (
     <div className="page-container page-transition">
-      {/* visionOS Header */}
-      <div className={`floating-header ${headerScrolled ? 'scrolled' : ''}`}>
+      <div className={`floating-header ${headerScrolled ? "scrolled" : ""}`}>
         <div className="page-header">
           <div className="flex items-center space-x-3">
             <BackButton to="/chores" />
@@ -152,380 +102,123 @@ export function AddChore() {
         </div>
       </div>
 
-      <div className="content-with-header-compact px-6 space-y-6 pb-32">
-        
-        {/* Basic Details */}
-        <Card className="glass-card">
-          <CardContent className="p-6 space-y-4">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-12 h-12 rounded-xl flex items-center justify-center" style={{ background: 'var(--primary)' }}>
-                <ListTodo size={24} className="text-white" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>Chore Details</h2>
-                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>What needs to be done?</p>
-              </div>
-            </div>
-
-            <input
-              placeholder="What's the task?"
-              value={newChore.title}
-              onChange={(e) => setNewChore({ ...newChore, title: e.target.value })}
-              className="w-full h-14 px-4 rounded-xl text-lg font-medium transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-              style={{ 
-                background: 'var(--surface-secondary)', 
-                border: '1px solid var(--border-color)',
-                color: 'var(--text-primary)'
-              }}
-            />
-
-            <Textarea
-              placeholder="Add more details (optional)"
-              value={newChore.description}
-              onChange={(e) => setNewChore({ ...newChore, description: e.target.value })}
-              className="w-full min-h-[100px] p-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
-              style={{ 
-                background: 'var(--surface-secondary)', 
-                border: '1px solid var(--border-color)',
-                color: 'var(--text-primary)'
-              }}
-            />
-
-            <Select
-              value={newChore.category}
-              onValueChange={(value) => setNewChore({ ...newChore, category: value })}
-            >
-              <SelectTrigger className="w-full h-14 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20" style={{
-                background: 'var(--surface-secondary)',
-                border: '1px solid var(--border-color)',
-                color: 'var(--text-primary)'
-              }}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {choreCategories.map((cat) => (
-                  <SelectItem key={cat.value} value={cat.value}>{cat.label}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </CardContent>
-        </Card>
-
-        {/* Assignment & Priority */}
-        <Card className="glass-card">
-          <CardContent className="p-6 space-y-4">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-purple-500 to-pink-500 flex items-center justify-center">
-                <User size={20} className="text-white" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>Assignment</h2>
-                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Who's responsible?</p>
-              </div>
-            </div>
-
-            <Select
-              value={newChore.assignedTo}
-              onValueChange={(value) => setNewChore({ ...newChore, assignedTo: value })}
-            >
-              <SelectTrigger className="w-full h-14 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20" style={{
-                background: 'var(--surface-secondary)',
-                border: '1px solid var(--border-color)',
-                color: 'var(--text-primary)'
-              }}>
-                <SelectValue placeholder="Select household member..." />
-              </SelectTrigger>
-              <SelectContent>
-                {householdMembers.map((member: any) => (
-                  <SelectItem key={member.userId} value={member.userId}>
-                    {member.user.firstName || member.user.email?.split('@')[0]}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-
-            <Select
-              value={newChore.priority}
-              onValueChange={(value) => setNewChore({ ...newChore, priority: value })}
-            >
-              <SelectTrigger className="w-full h-14 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20" style={{
-                background: 'var(--surface-secondary)',
-                border: '1px solid var(--border-color)',
-                color: 'var(--text-primary)'
-              }}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {priorities.map((priority) => (
-                  <SelectItem key={priority.value} value={priority.value}>{priority.label} priority</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </CardContent>
-        </Card>
-
-        {/* Schedule */}
-        <Card className="glass-card">
-          <CardContent className="p-6 space-y-4">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-blue-500 to-cyan-500 flex items-center justify-center">
-                <CalendarDays size={20} className="text-white" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>Schedule</h2>
-                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>When is it due?</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
-                  Due Date
-                </label>
-                <input
-                  type="date"
-                  value={newChore.dueDate}
-                  onChange={(e) => setNewChore({ ...newChore, dueDate: e.target.value })}
-                  className="w-full h-14 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  style={{ 
-                    background: 'var(--surface-secondary)', 
-                    border: '1px solid var(--border-color)',
-                    color: 'var(--text-primary)',
-                    fontSize: '16px'
-                  }}
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
-                  Due Time (Optional)
-                </label>
-                <input
-                  type="time"
-                  value={newChore.dueTime}
-                  onChange={(e) => setNewChore({ ...newChore, dueTime: e.target.value })}
-                  className="w-full h-14 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                  style={{ 
-                    background: 'var(--surface-secondary)', 
-                    border: '1px solid var(--border-color)',
-                    color: 'var(--text-primary)',
-                    fontSize: '16px'
-                  }}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
-                Estimated Duration
-              </label>
-              <Select
-                value={newChore.estimatedDuration}
-                onValueChange={(value) => setNewChore({ ...newChore, estimatedDuration: value })}
-              >
-                <SelectTrigger className="w-full h-14 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20" style={{
-                  background: 'var(--surface-secondary)',
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-primary)'
-                }}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="15">15 minutes</SelectItem>
-                  <SelectItem value="30">30 minutes</SelectItem>
-                  <SelectItem value="45">45 minutes</SelectItem>
-                  <SelectItem value="60">1 hour</SelectItem>
-                  <SelectItem value="90">1.5 hours</SelectItem>
-                  <SelectItem value="120">2 hours</SelectItem>
-                  <SelectItem value="180">3 hours</SelectItem>
-                  <SelectItem value="240">4 hours</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div>
-              <label className="block text-sm font-medium mb-2" style={{ color: 'var(--text-secondary)' }}>
-                Recurrence
-              </label>
-              <Select
-                value={newChore.recurrence}
-                onValueChange={(value) => setNewChore({ ...newChore, recurrence: value })}
-              >
-                <SelectTrigger className="w-full h-14 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20" style={{
-                  background: 'var(--surface-secondary)',
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-primary)'
-                }}>
-                  <SelectValue placeholder="One-time task" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">One-time task</SelectItem>
-                  <SelectItem value="daily">Daily</SelectItem>
-                  <SelectItem value="weekly">Weekly</SelectItem>
-                  <SelectItem value="biweekly">Bi-weekly</SelectItem>
-                  <SelectItem value="monthly">Monthly</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Reminders & Notifications */}
-        <Card className="glass-card">
-          <CardContent className="p-6 space-y-4">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 flex items-center justify-center">
-                <Bell size={20} className="text-white" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>Reminders</h2>
-                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Get notified before it's due</p>
-              </div>
-            </div>
-
-            <Select
-              value={newChore.reminder}
-              onValueChange={(value) => setNewChore({ ...newChore, reminder: value })}
-            >
-              <SelectTrigger className="w-full h-14 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20" style={{
-                background: 'var(--surface-secondary)',
-                border: '1px solid var(--border-color)',
-                color: 'var(--text-primary)'
-              }}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">No reminder</SelectItem>
-                <SelectItem value="5min">5 minutes before</SelectItem>
-                <SelectItem value="15min">15 minutes before</SelectItem>
-                <SelectItem value="30min">30 minutes before</SelectItem>
-                <SelectItem value="1hour">1 hour before</SelectItem>
-                <SelectItem value="2hours">2 hours before</SelectItem>
-                <SelectItem value="1day">1 day before</SelectItem>
-              </SelectContent>
-            </Select>
-          </CardContent>
-        </Card>
-
-        {/* Subtasks */}
-        <Card className="glass-card">
-          <CardContent className="p-6 space-y-4">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-green-500 to-teal-500 flex items-center justify-center">
-                <CheckSquare size={20} className="text-white" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>Subtasks</h2>
-                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Break it down into smaller steps</p>
-              </div>
-            </div>
-
-            <div className="flex space-x-2">
+      <div className="content-with-header px-6 space-y-6 pb-32">
+        <FormSection Icon={ListTodo} color="from-blue-500 to-blue-600" title="Chore Details" text="What needs to be done?">
+          <Field label="What's the task?" hideLabel error={triedToSave && !chore.title.trim() && "Give the chore a name"}>
+            {(field) => (
               <input
-                placeholder="Add a subtask"
-                value={currentSubtask}
-                onChange={(e) => setCurrentSubtask(e.target.value)}
-                onKeyPress={(e) => e.key === 'Enter' && addSubtask()}
-                className="flex-1 h-12 px-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20"
-                style={{ 
-                  background: 'var(--surface-secondary)', 
-                  border: '1px solid var(--border-color)',
-                  color: 'var(--text-primary)'
-                }}
+                {...field}
+                placeholder="What's the task?"
+                maxLength={255}
+                value={chore.title}
+                onChange={(e) => update({ title: e.target.value })}
+                className={`${inputClass} text-lg font-medium`}
               />
-              <button
-                onClick={addSubtask}
-                disabled={!currentSubtask.trim()}
-                className="px-4 h-12 rounded-xl font-medium transition-all hover:scale-105"
-                style={{
-                  background: currentSubtask.trim() ? 'var(--primary)' : 'var(--surface-secondary)',
-                  color: currentSubtask.trim() ? 'white' : 'var(--text-secondary)',
-                  opacity: currentSubtask.trim() ? 1 : 0.5
-                }}
-              >
-                Add
-              </button>
-            </div>
-
-            {newChore.subtasks.length > 0 && (
-              <div className="space-y-2">
-                {newChore.subtasks.map((task, index) => (
-                  <div key={index} className="flex items-center justify-between p-3 rounded-xl" style={{
-                    background: 'var(--surface-secondary)',
-                    border: '1px solid var(--border-color)'
-                  }}>
-                    <span style={{ color: 'var(--text-primary)' }}>{task}</span>
-                    <button
-                      onClick={() => removeSubtask(index)}
-                      className="text-red-500 hover:text-red-600 transition-colors"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                ))}
-              </div>
             )}
-          </CardContent>
-        </Card>
+          </Field>
+          <Field label="More details" hideLabel>
+            {(field) => (
+              <textarea {...field} placeholder="Add more details (optional)" value={chore.description} onChange={(e) => update({ description: e.target.value })} className={longText} />
+            )}
+          </Field>
+          <Choice label="Category" hideLabel value={chore.category} onChange={(category) => update({ category })} options={choreCategories.map((c) => [c.value, c.label])} />
+        </FormSection>
 
-        {/* Additional Notes */}
-        <Card className="glass-card">
-          <CardContent className="p-6 space-y-4">
-            <div className="flex items-center space-x-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-indigo-500 to-purple-500 flex items-center justify-center">
-                <FileText size={20} className="text-white" />
-              </div>
-              <div>
-                <h2 className="text-lg font-semibold" style={{ color: 'var(--text-primary)' }}>Notes</h2>
-                <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Any additional information</p>
-              </div>
-            </div>
+        <FormSection Icon={User} color="from-purple-500 to-pink-500" title="Assignment" text="Who's responsible?">
+          <Choice
+            label="Who does it"
+            hideLabel
+            placeholder="Select household member..."
+            error={triedToSave && !chore.assignedTo && "Choose who does it"}
+            value={chore.assignedTo}
+            onChange={(assignedTo) => update({ assignedTo })}
+            options={members.map((member) => [member.userId, formatShortName(member.user.firstName, null, member.user.email)])}
+          />
+          <Choice label="Priority" hideLabel value={chore.priority} onChange={(priority) => update({ priority })} options={priorities.map((p) => [p.value, `${p.label} priority`])} />
+        </FormSection>
 
-            <Textarea
-              placeholder="Add notes, instructions, or special requirements..."
-              value={newChore.notes}
-              onChange={(e) => setNewChore({ ...newChore, notes: e.target.value })}
-              className="w-full min-h-[120px] p-4 rounded-xl transition-all focus:outline-none focus:ring-2 focus:ring-blue-500/20 resize-none"
-              style={{ 
-                background: 'var(--surface-secondary)', 
-                border: '1px solid var(--border-color)',
-                color: 'var(--text-primary)'
-              }}
-            />
-          </CardContent>
-        </Card>
+        <FormSection Icon={CalendarDays} color="from-blue-500 to-cyan-500" title="Schedule" text="When is it due?">
+          <Field label="Due Date" error={triedToSave && !chore.dueDate && "Choose a date"}>
+            {(field) => <input {...field} type="date" value={chore.dueDate} onChange={(e) => update({ dueDate: e.target.value })} className={inputClass} />}
+          </Field>
+          <Field label="Due Time (Optional)">
+            {(field) => <input {...field} type="time" value={chore.dueTime} onChange={(e) => update({ dueTime: e.target.value })} className={inputClass} />}
+          </Field>
+          <Choice label="Estimated Duration" value={chore.estimatedDuration} onChange={(estimatedDuration) => update({ estimatedDuration })} options={durations} />
+          <Choice label="Recurrence" value={chore.recurrence} onChange={(recurrence) => update({ recurrence })} options={recurrences} />
+        </FormSection>
+
+        <FormSection Icon={Bell} color="from-orange-500 to-red-500" title="Reminders" text="Get notified before it's due">
+          <Choice label="Reminder" hideLabel value={chore.reminder} onChange={(reminder) => update({ reminder })} options={reminders} />
+        </FormSection>
+
+        <FormSection Icon={CheckSquare} color="from-green-500 to-teal-500" title="Subtasks" text="Break it down into smaller steps">
+          <div className="flex gap-2">
+            <Field label="Subtask" hideLabel className="flex-1">
+              {(field) => (
+                <input
+                  {...field}
+                  placeholder="Add a subtask"
+                  value={subtask}
+                  onChange={(e) => setSubtask(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+                    e.preventDefault();
+                    addSubtask();
+                  }}
+                  className="w-full h-12 px-4 rounded-xl text-base"
+                />
+              )}
+            </Field>
+            <button
+              type="button"
+              onClick={addSubtask}
+              className="px-4 h-12 rounded-xl font-medium text-white"
+              style={{ background: "var(--primary-fill)" }}
+            >
+              Add
+            </button>
+          </div>
+          {chore.subtasks.length > 0 && (
+            <ul className="space-y-2">
+              {chore.subtasks.map((task, index) => (
+                <li
+                  key={index}
+                  className="flex items-center justify-between gap-3 pl-3 rounded-xl"
+                  style={{ background: "var(--surface-secondary)", border: "1px solid var(--border)", color: "var(--text-primary)" }}
+                >
+                  <span className="min-w-0 break-words">{task}</span>
+                  <button
+                    type="button"
+                    aria-label={`Remove ${task}`}
+                    onClick={() => update({ subtasks: chore.subtasks.filter((_, i) => i !== index) })}
+                    className="min-h-11 px-3 text-sm font-medium"
+                    style={{ color: "var(--negative)" }}
+                  >
+                    Remove
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </FormSection>
+
+        <FormSection Icon={FileText} color="from-indigo-500 to-purple-500" title="Notes" text="Any additional information">
+          <Field label="Notes" hideLabel>
+            {(field) => (
+              <textarea
+                {...field}
+                placeholder="Add notes, instructions, or special requirements..."
+                value={chore.notes}
+                onChange={(e) => update({ notes: e.target.value })}
+                className={longText}
+              />
+            )}
+          </Field>
+        </FormSection>
       </div>
 
-      {/* Pinned Create Button Above Bottom Navigation */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 pointer-events-none">
-        <div className="max-w-[430px] mx-auto px-4 pb-28">
-          <button
-            onClick={handleCreateChore}
-            disabled={!canCreateChore || createChoreMutation.isPending}
-            className={`w-full py-4 rounded-2xl font-semibold text-base transition-all duration-300 pointer-events-auto transform ${
-              canCreateChore && !createChoreMutation.isPending
-                ? 'hover:scale-[1.02] active:scale-[0.98]'
-                : 'opacity-60 cursor-not-allowed'
-            }`}
-            style={{
-              background: canCreateChore && !createChoreMutation.isPending
-                ? 'linear-gradient(135deg, var(--primary) 0%, #6366f1 100%)'
-                : 'var(--surface-secondary)',
-              color: canCreateChore && !createChoreMutation.isPending
-                ? 'white'
-                : 'var(--text-secondary)',
-              backdropFilter: 'blur(20px) saturate(180%)',
-              WebkitBackdropFilter: 'blur(20px) saturate(180%)',
-              border: '1px solid rgba(255, 255, 255, 0.2)',
-              boxShadow: canCreateChore && !createChoreMutation.isPending
-                ? '0 8px 32px rgba(59, 130, 246, 0.3), inset 0 2px 12px rgba(255, 255, 255, 0.2)'
-                : '0 4px 16px rgba(0, 0, 0, 0.08), inset 0 2px 8px rgba(255, 255, 255, 0.1)'
-            }}
-          >
-            {createChoreMutation.isPending ? "Creating..." : "Create Chore"}
-          </button>
-        </div>
-      </div>
+      <SubmitBar label="Create Chore" pendingLabel="Creating…" isPending={createMutation.isPending} onSubmit={save} />
     </div>
   );
 }

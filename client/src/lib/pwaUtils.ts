@@ -55,11 +55,7 @@ export function shouldSkipLanding(): boolean {
   return isPWA() || isMobileApp();
 }
 
-/**
- * Gets the app context type for analytics or debugging
- */
-export function getAppContext(): 'web' | 'pwa' | 'mobile' {
-  if (isMobileApp()) return 'mobile';
-  if (isPWA()) return 'pwa';
-  return 'web';
+/** Safari on an iPhone or iPad, where adding to the Home Screen is done by hand. */
+export function isIOSSafari(): boolean {
+  return /iPad|iPhone|iPod/.test(navigator.userAgent) && /Safari/.test(navigator.userAgent) && !/CriOS|FxiOS|OPiOS/.test(navigator.userAgent);
 }

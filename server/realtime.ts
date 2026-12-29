@@ -2,10 +2,12 @@ import type { IncomingMessage, Server } from "http";
 import type { Duplex } from "stream";
 import type { RequestHandler } from "express";
 import { WebSocketServer, WebSocket } from "ws";
+import type { Changed, LiveMessage } from "@shared/live";
 import { storage } from "./storage";
 
 interface Client {
   userId: string;
+  sessionId: string;
   householdId: string;
   name: string;
   alive: boolean;
@@ -13,25 +15,36 @@ interface Client {
 
 const clients = new Map<WebSocket, Client>();
 
-function send(socket: WebSocket, data: unknown) {
+function send(socket: WebSocket, data: LiveMessage) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
 }
 
-export function broadcast(householdId: string, data: object, exceptUserId?: string) {
+export function broadcast(householdId: string, data: LiveMessage, exceptUserId?: string) {
   clients.forEach((client, socket) => {
     if (client.householdId === householdId && client.userId !== exceptUserId) send(socket, data);
   });
 }
 
-/** Ends someone's live connections once they are no longer in the household. */
-export function disconnectUser(userId: string, lastMessage?: object) {
+/** Has everyone at home fetch the latest of something. */
+export function announce(householdId: string, what: Changed) {
+  broadcast(householdId, { type: "changed", what });
+}
+
+/** Tells the app to check again who is signed in and where they live. */
+const CHECK_AGAIN = 4001;
+
+function disconnect(matches: (client: Client) => boolean) {
   clients.forEach((client, socket) => {
-    if (client.userId !== userId) return;
+    if (!matches(client)) return;
     clients.delete(socket);
-    if (lastMessage) send(socket, lastMessage);
-    socket.close(4001, "No longer in this household");
+    socket.close(CHECK_AGAIN);
   });
 }
+
+/** Once someone is no longer in the household. */
+export const disconnectUser = (userId: string) => disconnect((client) => client.userId === userId);
+/** Once someone has signed out on one device. */
+export const disconnectSession = (sessionId: string) => disconnect((client) => client.sessionId === sessionId);
 
 function sameOrigin(req: IncomingMessage): boolean {
   if (!req.headers.origin) return true; // Not a browser, so there is no cookie to abuse.
@@ -67,6 +80,7 @@ export function setupRealtime(server: Server, sessionMiddleware: RequestHandler)
         wss.handleUpgrade(req, socket, head, (ws) => {
           clients.set(ws, {
             userId: user.id,
+            sessionId: (req as any).sessionID,
             householdId: membership.household.id,
             name: user.firstName || "Someone",
             alive: true,

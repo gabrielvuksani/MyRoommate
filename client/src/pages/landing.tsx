@@ -1,4 +1,3 @@
-import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import {
   CheckCircle,
@@ -8,20 +7,10 @@ import {
   Users,
   Calendar,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { PersistentLoading } from "@/lib/persistentLoading";
-import { IOSInstallBanner } from "@/components/ios-install-banner";
-
+import { useEffect } from "react";
+import { Link } from "wouter";
 
 export default function Landing() {
-  const [isLoading, setIsLoading] = useState(false);
-  
-  const handleLogin = () => {
-    setIsLoading(true);
-    PersistentLoading.show("Loading...");
-    window.location.href = "/auth";
-  };
-
   // Scroll to top on page load
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -57,7 +46,7 @@ export default function Landing() {
     {
       icon: Users,
       title: "Household Management",
-      description: "Invite people with a code and choose who is an admin",
+      description: "Invite people with a code. The admin can remove someone",
       gradient: "from-violet-400 to-indigo-400",
     },
     {
@@ -70,7 +59,6 @@ export default function Landing() {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900">
-      <IOSInstallBanner />
       {/* Hero Section */}
       <div className="relative overflow-hidden">
         <div className="absolute inset-0 bg-gradient-to-r from-blue-600/5 to-purple-600/5 dark:from-blue-600/10 dark:to-purple-600/10"></div>
@@ -90,22 +78,22 @@ export default function Landing() {
           </div>
 
           {/* Main CTA */}
-          <Button
-            onClick={handleLogin}
-            disabled={isLoading}
-            className="w-full max-w-sm mx-auto h-14 bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-600 hover:to-cyan-600 text-white font-semibold rounded-2xl shadow-xl shadow-emerald-500/25 transition-all duration-200 hover:scale-[1.02] mb-12 disabled:opacity-50 disabled:cursor-not-allowed"
+          <Link
+            href="/auth"
+            className="flex items-center justify-center w-full max-w-sm mx-auto h-14 bg-gradient-to-r from-emerald-700 to-cyan-700 text-white font-semibold rounded-2xl shadow-xl shadow-emerald-500/25 mb-4"
           >
-            {isLoading ? (
-              <span>Loading...</span>
-            ) : (
-              <>
-                Get Started for Free
-              </>
-            )}
-          </Button>
+            Get Started for Free
+          </Link>
+          <Link
+            href="/roommates"
+            className="flex items-center justify-center w-full max-w-sm mx-auto h-14 font-semibold rounded-2xl mb-10"
+            style={{ background: "var(--surface-overlay)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
+          >
+            Browse Rooms
+          </Link>
 
           {/* Trust Indicators */}
-          <div className="flex items-center justify-center space-x-6 text-sm text-gray-500 dark:text-gray-400">
+          <div className="flex items-center justify-center space-x-6 text-sm text-gray-600 dark:text-gray-300">
             <div className="flex items-center space-x-2">
               <div className="w-2 h-2 bg-emerald-400 rounded-full"></div>
               <span>Free to use</span>
@@ -165,13 +153,12 @@ export default function Landing() {
           <p className="text-gray-600 dark:text-gray-300 mb-8">
             Create one, or join with an invite code from a roommate.
           </p>
-          <Button
-            onClick={handleLogin}
-            disabled={isLoading}
-            className="h-12 px-8 bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-600 hover:to-cyan-600 text-white font-semibold rounded-xl shadow-lg shadow-emerald-500/25 transition-all duration-200 hover:scale-[1.02] disabled:opacity-50 disabled:cursor-not-allowed"
+          <Link
+            href="/auth"
+            className="inline-flex items-center justify-center h-12 px-8 bg-gradient-to-r from-emerald-700 to-cyan-700 text-white font-semibold rounded-xl shadow-lg shadow-emerald-500/25"
           >
-            {isLoading ? "Loading..." : "Get Started"}
-          </Button>
+            Get Started
+          </Link>
         </div>
       </div>
     </div>

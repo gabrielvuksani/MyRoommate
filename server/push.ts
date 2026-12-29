@@ -1,9 +1,12 @@
 import webpush from "web-push";
-import type { PushSubscriptionRow } from "@shared/schema";
+import type { PushKind, PushSubscriptionRow } from "@shared/schema";
 import { config } from "./config";
+import { HttpError } from "./errors";
 import { storage } from "./storage";
 
 export interface PushPayload {
+  /** Which of a device's choices this falls under. */
+  kind: PushKind;
   title: string;
   body: string;
   tag: string;
@@ -24,7 +27,7 @@ async function send(subscription: PushSubscriptionRow, payload: PushPayload): Pr
         keys: { p256dh: subscription.p256dhKey, auth: subscription.authKey },
       },
       JSON.stringify(payload),
-      { urgency: "high", TTL: 300, topic: payload.tag },
+      { urgency: "high", TTL: 24 * 60 * 60, topic: payload.tag },
     );
     return true;
   } catch (error: any) {
@@ -38,29 +41,39 @@ async function send(subscription: PushSubscriptionRow, payload: PushPayload): Pr
   }
 }
 
-async function sendAll(subscriptions: PushSubscriptionRow[], payload: PushPayload): Promise<number> {
-  const results = await Promise.all(subscriptions.map((subscription) => send(subscription, payload)));
-  return results.filter(Boolean).length;
-}
-
-/** Returns how many devices were reached. Never throws: a push problem must not fail the request. */
-export async function pushToUser(userId: string, payload: PushPayload): Promise<number> {
-  if (!config.vapid) return 0;
+/** Sends to the devices that want this kind. Never throws: a push problem must not fail the request. */
+async function sendAll(find: () => Promise<PushSubscriptionRow[]>, payload: PushPayload): Promise<void> {
+  if (!config.vapid) return;
   try {
-    return await sendAll(await storage.getUserPushSubscriptions(userId), payload);
+    const wanted = (await find()).filter((subscription) => subscription.kinds.includes(payload.kind));
+    await Promise.all(wanted.map((subscription) => send(subscription, payload)));
   } catch (error) {
     console.error("Could not send push:", error);
-    return 0;
   }
 }
 
-export async function pushToHousehold(householdId: string, exceptUserId: string, payload: PushPayload): Promise<number> {
-  if (!config.vapid) return 0;
-  try {
-    const subscriptions = await storage.getHouseholdPushSubscriptions(householdId);
-    return await sendAll(subscriptions.filter((s) => s.userId !== exceptUserId), payload);
-  } catch (error) {
-    console.error("Could not send push:", error);
-    return 0;
-  }
+export function pushToUser(userId: string, payload: PushPayload): Promise<void> {
+  return sendAll(() => storage.getUserPushSubscriptions(userId), payload);
+}
+
+export function pushToHousehold(householdId: string, exceptUserId: string, payload: PushPayload): Promise<void> {
+  return sendAll(
+    async () => (await storage.getHouseholdPushSubscriptions(householdId)).filter((s) => s.userId !== exceptUserId),
+    payload,
+  );
+}
+
+/** Tries one device, whatever kinds it wants, and says which part did not work. */
+export async function testDevice(userId: string, endpoint: string): Promise<void> {
+  if (!config.vapid) throw new HttpError(503, "This server does not send notifications.");
+  const device = (await storage.getUserPushSubscriptions(userId)).find((s) => s.endpoint === endpoint);
+  if (!device) throw new HttpError(404, "This device is not signed up. Turn notifications off and on again.");
+  const accepted = await send(device, {
+    kind: "household",
+    title: "Test notification",
+    body: "This is what a notification looks like.",
+    tag: "test-notification",
+    url: "/profile",
+  });
+  if (!accepted) throw new HttpError(502, "Your browser's push service did not accept it. Turn notifications off and on again.");
 }

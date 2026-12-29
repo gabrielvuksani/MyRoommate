@@ -2,47 +2,16 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Portrait mode restriction */
-@media (orientation: landscape) and (max-width: 1024px) {
-  #root {
-    display: none !important;
-  }
-  
-  body::before {
-    content: "";
-    position: fixed;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    background: var(--background);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    z-index: 999999;
-  }
-  
-  body::after {
-    content: "Please rotate your device to portrait mode";
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    color: var(--text-primary);
-    font-size: 18px;
-    font-weight: 600;
-    text-align: center;
-    padding: 0 40px;
-    z-index: 999999;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  }
-}
-
 /* Hide scrollbars throughout the app */
 * {
   scrollbar-width: none; /* Firefox */
   -ms-overflow-style: none;  /* Internet Explorer 10+ */
   transition: background-color 0.2s ease, background 0.2s ease, color 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, backdrop-filter 0.2s ease;
+}
+
+/* What gets the focus is never left behind the header, the save button or the bottom bar. */
+html {
+  scroll-padding-block: 170px 190px;
 }
 
 *::-webkit-scrollbar { 
@@ -65,50 +34,15 @@
   animation: slide-up 0.3s ease-out forwards;
 }
 
-/* Portrait mode restriction - temporarily disabled for testing */
-/* @media screen and (orientation: landscape) and (max-height: 900px) {
-  body {
-    overflow: hidden;
-  }
-  
-  #root {
-    display: none;
-  }
-  
-  body::before {
-    content: '';
-    position: fixed;
-    top: 0;
-    left: 0;
-    width: 100%;
-    height: 100%;
-    background: var(--background);
-    z-index: 10000;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-  }
-  
-  body::after {
-    content: 'Please rotate your device to portrait mode';
-    position: fixed;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 10001;
-    color: var(--text-primary);
-    font-size: 18px;
-    text-align: center;
-    font-weight: 600;
-    padding: 20px;
-    max-width: 300px;
-    line-height: 1.5;
-  }
-} */
-
 /* visionOS-inspired Design System - Light Mode */
 :root {
-  --primary: #007AFF;
+  --primary: #0066D6;
+  --primary-fill: #0066D6; /* behind white text */
+  --positive: #047857;
+  --caution: #b45309;
+  --negative: #b91c1c;
+  --error-surface: #fef2f2;
+  --popover-surface: #ffffff;
   --primary-light: #4DA3FF;
   --secondary: #5856D6;
   --accent: #30D158;
@@ -145,7 +79,14 @@
 
 /* visionOS-inspired Design System - Dark Mode */
 .dark {
-  --primary: #0A84FF;
+  color-scheme: dark; /* date pickers and other built-in controls */
+  --primary: #409CFF;
+  --primary-fill: #0066D6;
+  --positive: #34d399;
+  --caution: #fbbf24;
+  --negative: #f87171;
+  --error-surface: #3b1111;
+  --popover-surface: #1c1c1e;
   --primary-light: #409CFF;
   --secondary: #5E5CE6;
   --accent: #30D158;
@@ -161,7 +102,7 @@
   
   --text-primary: #FFFFFF;
   --text-secondary: #EBEBF5;
-  --text-tertiary: #8E8E93;
+  --text-tertiary: #A1A1A6;
   --text-inverse: #1C1C1E;
   
   --border: rgba(255, 255, 255, 0.08);
@@ -182,6 +123,7 @@
 
 /* Shared Variables (Both Light & Dark) */
 :root, .dark {
+  --radius: 12px; /* rounded-lg, and a little less for rounded-md and rounded-sm */
   --radius-xs: 8px;
   --radius-sm: 12px;
   --radius-md: 16px;
@@ -271,10 +213,8 @@
 
 /* visionOS Liquid Glass Header System */
 .floating-header {
-  position: fixed;
+  position: sticky;
   top: 0;
-  left: 0;
-  right: 0;
   z-index: 100;
   background: transparent;
   transition: all 0.3s cubic-bezier(0.25, 0.1, 0.25, 1);
@@ -303,17 +243,8 @@
   padding-top: calc(48px + env(safe-area-inset-top, 0px));
 }
 
-/* Content spacing that accounts for floating headers and safe areas */
 .content-with-header {
-  padding-top: calc(176px + env(safe-area-inset-top, 0px)); /* 11rem = 176px - home page */
-}
-
-.content-with-header-roommates {
-  padding-top: calc(184px + env(safe-area-inset-top, 0px)); /* 11.5rem = 184px - roommates page */
-}
-
-.content-with-header-compact {
-  padding-top: calc(144px + env(safe-area-inset-top, 0px)); /* 9rem = 144px - other pages */
+  padding-top: 28px;
 }
 
 .messages-content {
@@ -506,6 +437,8 @@
   bottom: 20px;
   left: 16px;
   right: 16px;
+  max-width: 398px; /* the page is 430px wide */
+  margin: 0 auto;
   z-index: 40;
   pointer-events: none;
 }
@@ -687,7 +620,6 @@
 .nav-tab {
   border: none;
   background: transparent;
-  outline: none;
   cursor: pointer;
   padding: 0;
   margin: 0;
@@ -882,7 +814,7 @@
   position: relative;
   max-width: 430px;
   margin: 0 auto;
-  overflow-x: hidden;
+  overflow-x: clip; /* hidden would stop the header from staying on top */
 }
 
 .page-content {
@@ -891,10 +823,8 @@
 
 /* visionOS Liquid Glass Header System */
 .floating-header {
-  position: fixed;
+  position: sticky;
   top: 0;
-  left: 0;
-  right: 0;
   z-index: 50;
   background: transparent;
   backdrop-filter: blur(0px);
@@ -1432,4 +1362,26 @@ label {
   background: var(--surface) !important;
   color: var(--text-primary) !important;
   box-shadow: var(--shadow-soft) !important;
+}
+
+/* Keyboard focus is always visible, whatever a component says. */
+:focus-visible {
+  outline: 3px solid var(--primary) !important;
+  outline-offset: 2px !important;
+}
+
+/* Inside a card that clips what sticks out. */
+.focus-inset:focus-visible {
+  outline-offset: -3px !important;
+}
+
+/* The box draws the ring for the field inside it. */
+textarea.message-input:focus-visible {
+  outline: none !important;
+}
+
+.file-pick:focus-within,
+.message-box:focus-within {
+  outline: 3px solid var(--primary);
+  outline-offset: 2px;
 }

@@ -1,162 +1,117 @@
-import { Switch, Route, useLocation } from "wouter";
-import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { Redirect, Route, Switch, useLocation, useSearch } from "wouter";
 
-import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/ThemeProvider";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
-import Landing from "@/pages/landing";
-import { useQuery } from "@tanstack/react-query";
-import { getUserFlags } from "@/lib/userUtils";
+import { useHousehold } from "@/hooks/use-household";
 import { useKeyboardHeight } from "@/hooks/useKeyboardHeight";
-import { PersistentLoading } from "@/lib/persistentLoading";
+import { LiveProvider } from "@/lib/live";
+import { queryClient } from "@/lib/queryClient";
 import { shouldSkipLanding } from "@/lib/pwaUtils";
-import { AuthTransition } from "@/lib/authTransition";
-import NotFound from "@/pages/not-found";
-import AuthPage from "@/pages/auth-page";
-import Home from "@/pages/home";
-import Chores from "@/pages/chores";
-import Expenses from "@/pages/expenses";
-import Calendar from "@/pages/calendar";
-import Messages from "@/pages/messages";
-import Profile from "@/pages/profile";
-import Onboarding from "@/pages/onboarding";
-import Dashboard from "@/pages/dashboard";
-import Roommates from "@/pages/roommates";
-import ListingDetail from "@/pages/listing-detail";
-import AddListing from "@/pages/add-listing";
-import AddExpense from "@/pages/add-expense";
+import { returnTo, signInPath } from "@/lib/return-to";
+import BottomNavigation from "@/components/bottom-navigation";
+import { ErrorBoundary } from "@/components/error-boundary";
+import { Notice } from "@/components/error-note";
+import { IOSInstallBanner } from "@/components/ios-install-banner";
+import { waitingFor } from "@/components/load-state";
 import { AddChore } from "@/pages/add-chore";
 import { AddEvent } from "@/pages/add-event";
-import BottomNavigation from "@/components/bottom-navigation";
-import { IOSInstallBanner } from "@/components/ios-install-banner";
-import { useWebSocket } from "@/hooks/useWebSocket";
+import AddExpense from "@/pages/add-expense";
+import AddListing from "@/pages/add-listing";
+import AuthPage from "@/pages/auth-page";
+import Calendar from "@/pages/calendar";
+import Chores from "@/pages/chores";
+import Dashboard from "@/pages/dashboard";
+import Expenses from "@/pages/expenses";
+import Home from "@/pages/home";
+import Landing from "@/pages/landing";
+import ListingDetail from "@/pages/listing-detail";
+import Messages from "@/pages/messages";
+import NotFound from "@/pages/not-found";
+import Onboarding from "@/pages/onboarding";
+import Profile from "@/pages/profile";
+import Roommates from "@/pages/roommates";
 
-function Router() {
-  const { user, isLoading } = useAuth();
-  const [location, setLocation] = useLocation();
+const accountPages = {
+  "/onboarding": Onboarding,
+  "/profile": Profile,
+  "/settings": Profile,
+  "/add-listing": AddListing,
+};
+
+// Without a household these show Home, which offers to create or join one.
+const householdPages = {
+  "/chores": Chores,
+  "/expenses": Expenses,
+  "/calendar": Calendar,
+  "/messages": Messages,
+  "/dashboard": Dashboard,
+  "/add-expense": AddExpense,
+  "/add-chore": AddChore,
+  "/add-event": AddEvent,
+};
+
+function SignInFirst() {
+  const [location] = useLocation();
+  const search = useSearch();
+  return <Redirect to={signInPath(search ? `${location}?${search}` : location)} replace />;
+}
+
+function Pages({ signedIn, hasHousehold }: { signedIn: boolean; hasHousehold: boolean }) {
+  return (
+    <Switch>
+      <Route path="/roommates" component={Roommates} />
+      <Route path="/listings/:id" component={ListingDetail} />
+      <Route path="/auth">{signedIn ? <Redirect to={returnTo("/")} replace /> : <AuthPage />}</Route>
+      <Route path="/">{signedIn ? <Home /> : shouldSkipLanding() ? <AuthPage /> : <Landing />}</Route>
+      {Object.entries(accountPages).map(([path, Page]) => (
+        <Route key={path} path={path} component={signedIn ? Page : SignInFirst} />
+      ))}
+      {Object.entries(householdPages).map(([path, Page]) => (
+        <Route key={path} path={path} component={!signedIn ? SignInFirst : hasHousehold ? Page : Home} />
+      ))}
+      <Route component={NotFound} />
+    </Switch>
+  );
+}
+
+function Shell() {
+  const { user, userQuery } = useAuth();
+  const householdQuery = useHousehold();
+  const [location] = useLocation();
   const { isKeyboardVisible } = useKeyboardHeight();
 
-  // Check for persistent loading on page load
-  useEffect(() => {
-    PersistentLoading.checkAndShow();
-    // Clear auth transition and loading when component mounts with a user
-    if (user && AuthTransition.isInProgress()) {
-      AuthTransition.clear();
-      // Hide loading after a short delay to ensure smooth transition
-      setTimeout(() => {
-        PersistentLoading.hide();
-      }, 500);
-    }
-  }, [user]);
-  
-  const { data: household } = useQuery({
-    queryKey: ["/api/households/current"],
-    enabled: !!user,
-  }) as { data: any };
-
-  // Handle real-time kick events
-  useWebSocket({
-    userId: user?.id,
-    householdId: household?.id,
-    onMessage: (data) => {
-      if (data.type === 'user_kicked') {
-        // User has been kicked - clear household cache and redirect
-        queryClient.invalidateQueries({ queryKey: ["/api/households/current"] });
-        queryClient.setQueryData(["/api/user/kicked-status"], { wasKicked: true });
-        // Force redirect to home page
-        setLocation('/');
-        // Force a page refresh to ensure all state is cleared
-        setTimeout(() => {
-          window.location.reload();
-        }, 100);
-      } else if (data.type === 'member_removed') {
-        // Another member was removed - refresh household data
-        queryClient.invalidateQueries({ queryKey: ["/api/households/current"] });
-      }
-    }
-  });
-
-  // Show loading state during auth transition or initial load
-  if (isLoading || AuthTransition.isInProgress()) {
-    return (
-      <div className="min-h-screen flex items-center justify-center" style={{ background: 'var(--background)' }}>
-        <div className="w-8 h-8 border-2 border-ios-blue border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
-
-  // Get comprehensive user flags using centralized logic
-  const userFlags = getUserFlags(user, household, !!user, location);
-  const { needsOnboarding, hasHousehold } = userFlags;
-  
-  // Check if we should skip landing page for PWA/native apps
-  const skipLanding = shouldSkipLanding();
+  const hasHousehold = !!user && !!householdQuery.data;
+  const waiting = waitingFor("your account", userQuery) ?? (user && waitingFor("your household", householdQuery));
 
   return (
-    <div className="max-w-md mx-auto min-h-screen relative" style={{ background: 'var(--background)' }}>
-      <Switch>
-        {!user ? (
-          <>
-            <Route path="/landing" component={Landing} />
-            <Route path="/auth" component={AuthPage} />
-            <Route path="/" component={skipLanding ? AuthPage : Landing} />
-          </>
-        ) : needsOnboarding ? (
-          <>
-            <Route path="/onboarding" component={Onboarding} />
-            <Route path="/roommates" component={Roommates} />
-            <Route path="/listings/:id" component={ListingDetail} />
-            <Route path="/" component={Onboarding} />
-          </>
-        ) : (
-          <>
-            <Route path="/onboarding" component={Onboarding} />
-            <Route path="/" component={Home} />
-            <Route path="/chores" component={hasHousehold ? Chores : Home} />
-            <Route path="/expenses" component={hasHousehold ? Expenses : Home} />
-            <Route path="/calendar" component={hasHousehold ? Calendar : Home} />
-            <Route path="/messages" component={hasHousehold ? Messages : Home} />
-    
-            <Route path="/profile" component={Profile} />
-            <Route path="/settings" component={Profile} />
-            <Route path="/dashboard" component={hasHousehold ? Dashboard : Home} />
-
-            <Route path="/roommates" component={Roommates} />
-            <Route path="/listings/:id" component={ListingDetail} />
-            <Route path="/add-listing" component={AddListing} />
-            <Route path="/add-expense" component={hasHousehold ? AddExpense : Home} />
-            <Route path="/add-chore" component={hasHousehold ? AddChore : Home} />
-            <Route path="/add-event" component={hasHousehold ? AddEvent : Home} />
-          </>
-        )}
-        <Route component={NotFound} />
-      </Switch>
-      
-      {/* Navigation - Only show for users with households */}
-      {user && hasHousehold && !needsOnboarding && !isKeyboardVisible && (
-        <BottomNavigation />
+    <div className="max-w-md mx-auto min-h-screen relative" style={{ background: "var(--background)" }}>
+      {waiting ? (
+        <main className="min-h-screen flex flex-col justify-center p-6">{waiting}</main>
+      ) : (
+        <main>
+          <ErrorBoundary key={location}>
+            <Pages signedIn={!!user} hasHousehold={hasHousehold} />
+          </ErrorBoundary>
+        </main>
       )}
-      
-      {/* iOS Install Banner */}
+      {!waiting && hasHousehold && !isKeyboardVisible && <BottomNavigation />}
       <IOSInstallBanner />
+      <Notice />
     </div>
   );
 }
 
-function App() {
+export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
-        <ThemeProvider>
-          <TooltipProvider>
-            <Router />
-          </TooltipProvider>
-        </ThemeProvider>
+        <LiveProvider>
+          <ThemeProvider>
+            <Shell />
+          </ThemeProvider>
+        </LiveProvider>
       </AuthProvider>
     </QueryClientProvider>
   );
 }
-
-export default App;

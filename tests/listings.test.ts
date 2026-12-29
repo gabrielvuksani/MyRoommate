@@ -1,0 +1,125 @@
+import type { Server } from "http";
+import { eq } from "drizzle-orm";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { db } from "../server/db";
+import { listingPhotos, roommateListings } from "../shared/schema";
+import { signUp, startApp, type Person } from "./helpers";
+
+let server: Server;
+let url: string;
+let ana: Person;
+let ben: Person;
+
+const listing = {
+  title: "Sunny room",
+  rent: 900,
+  location: "1 Main St",
+  city: "Toronto",
+  availableFrom: "2027-01-01",
+  roomType: "private",
+  housingType: "apartment",
+  contactInfo: "host@example.com",
+};
+const jpeg = (size = 200) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(size, 1)]);
+
+function post(person: Person, changes: object = {}, photos: Buffer[] = []) {
+  const call = person.agent.post("/api/roommate-listings").field("listing", JSON.stringify({ ...listing, ...changes }));
+  photos.forEach((photo, i) => call.attach("photos", photo, { filename: `${i}.jpg`, contentType: "image/jpeg" }));
+  return call;
+}
+const list = async (query = "") => (await request(url).get(`/api/roommate-listings${query}`).expect(200)).body;
+
+beforeAll(async () => {
+  ({ server, url } = await startApp());
+  [ana, ben] = await Promise.all([signUp(url, "Ana"), signUp(url, "Ben")]);
+});
+afterAll(() => server.close());
+
+describe("reading listings", () => {
+  it("is open to everyone, without the host's private details", async () => {
+    const { id } = (await post(ana).expect(200)).body;
+    const everywhere = [
+      (await list()).find((l: any) => l.id === id),
+      (await request(url).get(`/api/roommate-listings/${id}`).expect(200)).body,
+      (await ana.agent.get("/api/roommate-listings/my").expect(200)).body[0],
+    ];
+    for (const { creator } of everywhere) {
+      expect(Object.keys(creator).sort()).toEqual(["firstName", "id", "lastName", "profileColor", "profileImageUrl"]);
+    }
+  });
+
+  it("hides one that is not active from everyone but its owner, photos too", async () => {
+    const { id, images } = (await post(ana, {}, [jpeg()]).expect(200)).body;
+    await db.update(roommateListings).set({ isActive: false }).where(eq(roommateListings.id, id));
+    for (const path of [`/api/roommate-listings/${id}`, images[0]]) {
+      await request(url).get(path).expect(404);
+      await ben.agent.get(path).expect(404);
+      await ana.agent.get(path).expect(200);
+    }
+    expect((await list()).some((l: any) => l.id === id)).toBe(false);
+  });
+});
+
+describe("changing listings", () => {
+  it("is for whoever posted them", async () => {
+    const { id } = (await post(ben).expect(200)).body;
+    await ana.agent.patch(`/api/roommate-listings/${id}`).send({ title: "Mine now" }).expect(404);
+    await ana.agent.delete(`/api/roommate-listings/${id}`).expect(404);
+    await ben.agent.patch(`/api/roommate-listings/${id}`).send({ title: "Sunnier room" }).expect(200);
+    await ben.agent.delete(`/api/roommate-listings/${id}`).expect(200);
+    await request(url).get(`/api/roommate-listings/${id}`).expect(404);
+  });
+
+  it("takes the photos away too, and features the next newest one", async () => {
+    const first = (await post(ana, { title: "First" }).expect(200)).body;
+    const second = (await post(ana, { title: "Second" }, [jpeg()]).expect(200)).body;
+    expect((await list("?featured=true")).map((l: any) => l.id)).toEqual([second.id]);
+    await ana.agent.delete(`/api/roommate-listings/${second.id}`).expect(200);
+    expect((await list("?featured=true")).map((l: any) => l.id)).toEqual([first.id]);
+    await ana.agent.get(second.images[0]).expect(404);
+    expect(await db.select().from(listingPhotos).where(eq(listingPhotos.listingId, second.id))).toEqual([]);
+  });
+
+  it("cannot set what only the server decides, or hide a listing", async () => {
+    for (const field of [{ verified: true }, { featured: true }, { isActive: false }, { images: ["x"] }]) {
+      await post(ana, field).expect(400);
+    }
+    await ana.agent.patch(`/api/roommate-listings/${(await list())[0].id}`).send({ isActive: false }).expect(400);
+  });
+
+  it("needs whole dollars, a rent above zero and an email", async () => {
+    for (const wrong of [{ rent: 0 }, { rent: -500 }, { rent: 935.75 }, { utilities: -1 }, { utilities: 10.5 }, { contactInfo: "416-555-0199" }]) {
+      await post(ana, wrong).expect(400);
+    }
+    expect((await post(ana, { utilities: 0 }).expect(200)).body.utilities).toBe(0);
+  });
+});
+
+describe("listing photos", () => {
+  it("are sent as addresses, and each one is served on its own", async () => {
+    const photos = [jpeg(300), jpeg(100), jpeg(200)];
+    const { id, images } = (await post(ana, {}, photos).expect(200)).body;
+    expect(images).toHaveLength(3);
+    expect((await list()).find((l: any) => l.id === id).images).toEqual(images);
+    for (const [i, address] of images.entries()) {
+      const res = await request(url).get(address).expect(200);
+      expect(res.headers).toMatchObject({ "content-type": "image/jpeg", "cache-control": "private, max-age=31536000, immutable" });
+      expect(Buffer.compare(res.body, photos[i])).toBe(0);
+    }
+  });
+
+  it("are at most ten JPEGs of a megabyte each", async () => {
+    await post(ana, {}, Array(10).fill(jpeg())).expect(200);
+    await post(ana, {}, Array(11).fill(jpeg())).expect(400);
+    await post(ana, {}, [jpeg(1024 * 1024)]).expect(400);
+    // Named as a JPEG, but it is not one.
+    await post(ana, {}, [Buffer.from("<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>")]).expect(400);
+  });
+
+  it("need a sign-in to send, and nothing else takes a large body", async () => {
+    await request(url).post("/api/roommate-listings").field("listing", JSON.stringify(listing)).expect(401);
+    const large = { title: "x".repeat(300_000) };
+    for (const path of ["/api/chores", "/api/roommate-listings"]) await ana.agent.post(path).send(large).expect(413);
+  });
+});

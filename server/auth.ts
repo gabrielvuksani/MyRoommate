@@ -7,9 +7,12 @@ import session from "express-session";
 import { nanoid } from "nanoid";
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
+import { z } from "zod";
 import { loginSchema, registerSchema, updateUserSchema, type SessionUser, type User } from "@shared/schema";
 import { config } from "./config";
-import { found, HttpError, isAuthenticated, route } from "./http";
+import { HttpError } from "./errors";
+import { found, isAuthenticated, route } from "./http";
+import { announce, disconnectSession } from "./realtime";
 import { storage } from "./storage";
 import { deleteImageByUrl, uploadImage } from "./supabase";
 import { imageUpload } from "./uploads";
@@ -40,6 +43,12 @@ function toSessionUser(user: User): SessionUser {
   return rest;
 }
 
+/** Lets roommates see a new name, photo or colour. */
+async function announceMe(userId: string) {
+  const membership = await storage.getUserHousehold(userId);
+  if (membership) announce(membership.householdId, "members");
+}
+
 const signInLimit = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: 20,
@@ -52,6 +61,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
   const sessionMiddleware = session({
     secret: config.sessionSecret,
     resave: false,
+    rolling: true, // The week starts again each time they use the app.
     saveUninitialized: false,
     store,
     name: "sessionId",
@@ -91,7 +101,6 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
 
   app.post("/api/register", signInLimit, route(async (req, res) => {
     const data = registerSchema.parse(req.body);
-    if (await storage.getUserByEmail(data.email)) throw new HttpError(400, "Email already registered");
     const user = await storage.createUser({
       id: nanoid(),
       email: data.email,
@@ -100,8 +109,10 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
       lastName: data.lastName,
       phoneNumber: data.phoneNumber || null,
       dateOfBirth: data.dateOfBirth || null,
+      profileColor: data.profileColor,
       verified: true, // There is no email check yet.
     });
+    if (!user) throw new HttpError(400, "Email already registered");
     const sessionUser = toSessionUser(user);
     await new Promise<void>((resolve, reject) => req.login(sessionUser, (err) => (err ? reject(err) : resolve())));
     res.status(201).json(sessionUser);
@@ -110,6 +121,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
   app.post("/api/login", signInLimit, (req, res, next) => {
     const input = loginSchema.safeParse(req.body);
     if (!input.success) return next(new HttpError(400, input.error.issues[0].message));
+    req.body = input.data;
     passport.authenticate("local", (err: unknown, user: SessionUser | false, info?: { message: string }) => {
       if (err) return next(err);
       if (!user) return next(new HttpError(401, info?.message || "Invalid email or password"));
@@ -117,16 +129,24 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     })(req, res, next);
   });
 
-  app.post("/api/logout", (req, res, next) => {
-    req.logout((err) => (err ? next(err) : res.json({ message: "Logged out successfully" })));
-  });
+  app.post("/api/logout", route(async (req, res) => {
+    // The next person on this device must not get your notifications.
+    const { endpoint } = z.object({ endpoint: z.string().optional() }).parse(req.body ?? {});
+    if (req.user && endpoint) await storage.deletePushSubscription(req.user.id, endpoint);
+    const { sessionID } = req; // Signing out replaces it.
+    await new Promise<void>((resolve, reject) => req.logout((err) => (err ? reject(err) : resolve())));
+    disconnectSession(sessionID);
+    res.json({ success: true });
+  }));
 
   app.get("/api/user", isAuthenticated, (req, res) => res.json(req.user));
 
   app.patch("/api/user", isAuthenticated, route(async (req, res) => {
     const updates = updateUserSchema.parse(req.body);
     if (Object.keys(updates).length === 0) throw new HttpError(400, "No valid fields to update");
-    res.json(toSessionUser(found(await storage.updateUser(req.user!.id, updates), "User")));
+    const updated = found(await storage.updateUser(req.user!.id, updates), "User");
+    await announceMe(updated.id);
+    res.json(toSessionUser(updated));
   }));
 
   app.post("/api/user/profile-image", isAuthenticated, imageUpload.single("profileImage"), route(async (req, res) => {
@@ -137,6 +157,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
 
     const updated = found(await storage.updateUserProfileImage(req.user!.id, url), "User");
     if (req.user!.profileImageUrl) await deleteImageByUrl(req.user!.profileImageUrl);
+    await announceMe(updated.id);
     res.json(toSessionUser(updated));
   }));
 
@@ -145,16 +166,13 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     if (!previous) throw new HttpError(400, "No profile image to remove");
     const updated = found(await storage.updateUserProfileImage(req.user!.id, null), "User");
     await deleteImageByUrl(previous);
+    await announceMe(updated.id);
     res.json(toSessionUser(updated));
   }));
 
-  app.get("/api/user/kicked-status", isAuthenticated, (req, res) =>
-    res.json({ wasKicked: req.user!.wasKickedFromHousehold ?? false }),
-  );
-
   app.post("/api/user/clear-kicked-flag", isAuthenticated, route(async (req, res) => {
-    await storage.setUserKickedFlag(req.user!.id, false);
-    res.json({ message: "Kicked flag cleared" });
+    await storage.clearKickedFlag(req.user!.id);
+    res.json({ success: true });
   }));
 
   return sessionMiddleware;

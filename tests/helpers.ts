@@ -16,6 +16,7 @@ let count = 0;
 export async function signUp(url: string, firstName: string) {
   const agent = request.agent(url);
   const email = `${firstName.toLowerCase()}${++count}@example.com`;
+  agent.set("X-Forwarded-For", `198.51.100.${count}`); // The limits on tries count each address.
   const res = await agent
     .post("/api/register")
     .send({ email, password: "correct-horse", firstName, lastName: "Tester", phoneNumber: "555-0100", dateOfBirth: "1999-01-02" })
@@ -26,12 +27,16 @@ export async function signUp(url: string, firstName: string) {
 
 export type Person = Awaited<ReturnType<typeof signUp>>;
 
+/** Moves two people into a new home, wherever they lived before. */
+export async function moveIn(admin: Person, member: Person): Promise<{ id: string; inviteCode: string }> {
+  const { body } = await admin.agent.post("/api/households").send({ name: "Maple Street", confirmDelete: true }).expect(200);
+  await member.agent.post("/api/households/join").send({ inviteCode: body.inviteCode, confirmDelete: true }).expect(200);
+  return body;
+}
+
 export async function newHousehold(url: string, adminName: string, memberName: string) {
-  const admin = await signUp(url, adminName);
-  const member = await signUp(url, memberName);
-  const household = (await admin.agent.post("/api/households").send({ name: `${adminName}'s place` }).expect(200)).body;
-  await member.agent.post("/api/households/join").send({ inviteCode: household.inviteCode }).expect(200);
-  return { admin, member, household };
+  const [admin, member] = await Promise.all([signUp(url, adminName), signUp(url, memberName)]);
+  return { admin, member, household: await moveIn(admin, member) };
 }
 
 /** Opens a live connection and collects what arrives. Resolves with an error status if refused. */
@@ -49,3 +54,12 @@ export function connect(port: number, headers: Record<string, string>) {
 }
 
 export const settle = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A bill as the form sends it. Split by hand unless told otherwise. */
+export function bill(paidBy: string, shares: Record<string, number | string>, expense: object = {}) {
+  const amount = Object.values(shares).reduce((sum: number, share) => sum + Math.round(Number(share) * 100), 0) / 100;
+  return {
+    expense: { id: crypto.randomUUID(), title: "Gas", amount, paidBy, date: "2026-12-29", splitType: "custom", ...expense },
+    splits: Object.entries(shares).map(([userId, share]) => ({ userId, amount: share })),
+  };
+}

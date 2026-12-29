@@ -43,14 +43,13 @@ const DialogContent = React.forwardRef<
         className
       )}
       style={{
-        background: 'var(--surface)',
-        border: '1px solid var(--border-color)'
+        background: 'var(--popover-surface)',
+        border: '1px solid var(--border-strong)'
       }}
       {...props}
     >
       {children}
-      <DialogPrimitive.Close className="absolute right-4 top-4 rounded-full p-2 transition-all z-[102] shadow-lg" style={{
-        background: 'var(--bg-secondary)',
+      <DialogPrimitive.Close className="absolute right-3 top-3 w-11 h-11 rounded-full flex items-center justify-center z-[102]" style={{
         color: 'var(--text-secondary)'
       }}>
         <X className="h-4 w-4" />

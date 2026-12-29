@@ -2,6 +2,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { createServer } from "http";
 import type session from "express-session";
 import { setupAuth } from "./auth";
+import { HttpError } from "./errors";
 import { setupRealtime } from "./realtime";
 import { registerRoutes } from "./routes";
 
@@ -9,9 +10,11 @@ export function createApp(options: { sessionStore: session.Store }) {
   const app = express();
   app.set("trust proxy", 1);
   app.disable("x-powered-by");
+  app.use((_req, res, next) => {
+    res.set({ "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "same-origin" });
+    next();
+  });
 
-  // Listings carry their photos inline. Nothing else needs a large body.
-  app.use("/api/roommate-listings", express.json({ limit: "50mb" }));
   app.use(express.json({ limit: "200kb" }));
 
   app.use("/api", (req, res, next) => {
@@ -35,6 +38,11 @@ export function createApp(options: { sessionStore: session.Store }) {
 
 function handleErrors(err: any, _req: Request, res: Response, next: NextFunction) {
   if (res.headersSent) return next(err);
+  if (err instanceof HttpError) return res.status(err.status).json({ message: err.message });
+  // Class 22 is Postgres refusing a value, such as a date before the year 1.
+  if (err.cause?.code?.startsWith("22")) {
+    return res.status(400).json({ message: "Something you entered cannot be saved. Please check it and try again." });
+  }
   const status = err.status || err.statusCode || (err.name === "MulterError" ? 400 : 500);
   if (status >= 500) console.error(err);
   res.status(status).json({ message: status >= 500 ? "Something went wrong. Please try again." : err.message });

@@ -1,1203 +1,387 @@
-import { daysFromToday, dueLabel } from "@/lib/dates";
-import { useQuery } from "@tanstack/react-query";
-import { useAuth } from "@/hooks/use-auth";
+import { useEffect, useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  CheckSquare,
-  DollarSign,
-  Calendar,
-  MessageCircle,
-  ArrowRight,
-  Home as HomeIcon,
-  Target,
-  BarChart3,
-  Award,
-  TrendingUp,
-  Users,
-  Search,
-  Star,
-  Plus,
-  AlertCircle,
-  X,
-  Zap,
-  Receipt,
+  AlertCircle, ArrowRight, Award, BarChart3, Calendar, CheckSquare, DollarSign, Home as HomeIcon, MessageCircle, Plus,
+  Search, Target, TrendingUp, Users, type LucideIcon,
 } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { useLocation } from "wouter";
-import { useState, useEffect } from "react";
-import { getProfileInitials } from "@/lib/nameUtils";
-import RoommateListingCard from "@/components/roommate-listing-card";
+import { Link } from "wouter";
+import { formatCents } from "@shared/money";
+import type { CalendarEventDetails, ChoreDetails, HouseholdDetails, Sent } from "@shared/schema";
+import { useAuth } from "@/hooks/use-auth";
+import { useHousehold } from "@/hooks/use-household";
+import { daysFromToday, dueLabel, eventTime, happensOn } from "@/lib/dates";
+import { listingPaths, type Listing } from "@/lib/listings";
+import { formatShortName } from "@/lib/nameUtils";
+import { apiRequest } from "@/lib/queryClient";
+import { waitingFor } from "@/components/load-state";
 import { QuickAvatar } from "@/components/ProfileAvatar";
+import RoommateListingCard from "@/components/roommate-listing-card";
+import { Card, CardContent } from "@/components/ui/card";
+
+const primaryText = { color: "var(--text-primary)" };
+const secondaryText = { color: "var(--text-secondary)" };
 
 export default function Home() {
-  const { user } = useAuth();
-  const [, setLocation] = useLocation();
+  const user = useAuth().user!;
+  const household = useHousehold().data;
   const [headerScrolled, setHeaderScrolled] = useState(false);
-  const [showKickedNotice, setShowKickedNotice] = useState(false);
-
-  const { data: household } = useQuery({
-    queryKey: ["/api/households/current"],
-  });
-
-  const { data: chores = [] } = useQuery({
-    queryKey: ["/api/chores"],
-  });
-
-  const { data: messages = [] } = useQuery({
-    queryKey: ["/api/messages"],
-  });
-
-  const { data: calendarEvents = [] } = useQuery({
-    queryKey: ["/api/calendar"],
-  });
-
-  const { data: balance } = useQuery({
-    queryKey: ["/api/balance"],
-  });
-
-  const { data: expenses = [] } = useQuery({
-    queryKey: ["/api/expenses"],
-  });
-
-  // Fetch featured roommate listings for all users
-  const { data: featuredListings = [] } = useQuery({
-    queryKey: ["/api/roommate-listings", { featured: true }],
-    queryFn: () =>
-      fetch("/api/roommate-listings?featured=true").then((res) => res.json()),
-  });
-
-  const { data: myListings = [] } = useQuery({
-    queryKey: ["/api/roommate-listings/my"],
-    enabled: !!user, // Fetch when user is logged in
-  });
 
   useEffect(() => {
-    // Scroll to top when page loads with timeout for initial load
     window.scrollTo(0, 0);
-
-    // Additional timeout to ensure proper scrolling after onboarding
-    setTimeout(() => {
-      window.scrollTo({ top: 0, behavior: "smooth" });
-    }, 500);
-
-    const handleScroll = () => {
-      setHeaderScrolled(window.scrollY > 10);
-    };
-
-    // Check if user was kicked from household
-    const checkKickedStatus = async () => {
-      try {
-        const response = await fetch('/api/user/kicked-status');
-        if (response.ok) {
-          const data = await response.json();
-          if (data.wasKicked && !household) {
-            setShowKickedNotice(true);
-          }
-        }
-      } catch (error) {
-        console.error('Failed to check kicked status:', error);
-      }
-    };
-    
-    if (!household) {
-      checkKickedStatus();
-    }
-
+    const handleScroll = () => setHeaderScrolled(window.scrollY > 10);
     window.addEventListener("scroll", handleScroll);
     return () => window.removeEventListener("scroll", handleScroll);
-  }, [household]);
+  }, []);
 
-  // Consolidated variables for both household and non-household users
-  const activeChores =
-    (chores as any[])?.filter((chore: any) => chore.status !== "done") || [];
-  const recentMessages =
-    (messages as any[])?.slice().reverse().slice(0, 3) || [];
-  const netBalance =
-    ((balance as any)?.totalOwed || 0) - ((balance as any)?.totalOwing || 0);
-  const firstName =
-    (user as any)?.firstName || (user as any)?.email?.split("@")[0] || "there";
-
-  const currentHour = new Date().getHours();
-  const greeting =
-    currentHour < 12
-      ? "Good morning"
-      : currentHour < 17
-        ? "Afternoon"
-        : "Good evening";
-
-  const nextChore = activeChores.sort((a: any, b: any) => {
-    if (!a.dueDate && !b.dueDate) return 0;
-    if (!a.dueDate) return 1;
-    if (!b.dueDate) return -1;
-    return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-  })[0];
-
-  const todayEvents =
-    (calendarEvents as any[])?.filter((event: any) => {
-      const eventDate = new Date(event.startDate).toDateString();
-      const today = new Date().toDateString();
-      return eventDate === today;
-    }) || [];
-
-  if (!household) {
-    return (
-      <div className="page-container page-transition">
-        {/* Unified Header */}
-        <div className={`floating-header ${headerScrolled ? "scrolled" : ""}`}>
-          <div className="page-header">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex-1 min-w-0">
-                <h1 className="page-title">
-                  Welcome back, <span className="truncate">{firstName}</span>
-                </h1>
-                <p className="page-subtitle truncate">
-                  Find a room or a household
-                </p>
-              </div>
-              <button
-                onClick={() => setLocation("/profile")}
-                className="flex-shrink-0 shadow-lg btn-animated transition-all hover:scale-[1.05] animate-fade-in"
-              >
-                <QuickAvatar
-                  user={user as any}
-                  size="lg"
-                  gradientType="emerald"
-                  className="rounded"
-                />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <div className="content-with-header px-6 space-y-6">
-          {/* Kicked Notice */}
-          {showKickedNotice && (
-            <Card className="glass-card border-orange-200 dark:border-orange-800">
-              <CardContent className="p-6">
-                <div className="flex items-start justify-between">
-                  <div className="flex items-start space-x-3">
-                    <div className="w-10 h-10 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 flex items-center justify-center shadow-lg">
-                      <AlertCircle size={20} className="text-white" />
-                    </div>
-                    <div className="flex-1">
-                      <h4 className="font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                        Removed from Household
-                      </h4>
-                      <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                        The household administrator has removed you from your previous household. You can join a new household or find roommates below.
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    onClick={async () => {
-                      setShowKickedNotice(false);
-                      try {
-                        await fetch('/api/user/clear-kicked-flag', {
-                          method: 'POST',
-                          headers: { 'Content-Type': 'application/json' }
-                        });
-                      } catch (error) {
-                        console.error('Failed to clear kicked flag:', error);
-                      }
-                    }}
-                    className="p-1.5 rounded-lg hover:scale-110 transition-all"
-                    style={{
-                      background: 'var(--surface-secondary)',
-                      border: 'none'
-                    }}
-                  >
-                    <X size={16} style={{ color: 'var(--text-secondary)' }} />
-                  </Button>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Quick Stats */}
-          {(myListings as any[])?.length > 0 && (
-            <Card className="glass-card">
-              <CardContent className="p-6">
-                <h4
-                  className="font-semibold mb-4"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Your Activity
-                </h4>
-                <div className="grid grid-cols-2 gap-4 text-center">
-                  <div>
-                    <p
-                      className="text-2xl font-bold"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {Array.isArray(myListings) ? myListings.length : 0}
-                    </p>
-                    <p
-                      className="text-sm"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Active Listings
-                    </p>
-                  </div>
-                  <div>
-                    <p
-                      className="text-2xl font-bold"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      {Array.isArray(featuredListings)
-                        ? featuredListings.length
-                        : 0}
-                    </p>
-                    <p
-                      className="text-sm"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Available Matches
-                    </p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          )}
-          {/* My Activity Section */}
-          {(myListings as any[])?.length > 0 && (
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <h3
-                  className="text-lg font-semibold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Your Listings
-                </h3>
-                <button
-                  onClick={() => setLocation("/roommates")}
-                  className="flex items-center space-x-2 px-4 py-2 rounded-xl transition-all btn-animated"
-                  style={{
-                    background: "var(--surface-secondary)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <span className="text-sm font-medium">View All</span>
-                  <ArrowRight size={14} />
-                </button>
-              </div>
-
-              <div className="space-y-4">
-                {(myListings as any[]).slice(0, 2).map((listing: any) => (
-                  <RoommateListingCard
-                    key={listing.id}
-                    listing={listing}
-                    compact={true}
-                    onContact={() => setLocation("/roommates")}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Featured Listings Section */}
-          {(myListings as any[])?.length === 0 && (
-            <div
-              className="space-y-4 pb-6"
-              style={{ borderBottom: '1px solid var(--border)' }}
-            >
-              <div className="flex items-center justify-between">
-                <h3
-                  className="text-lg font-semibold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Featured Listings
-                </h3>
-                <button
-                  onClick={() => setLocation("/roommates")}
-                  className="flex items-center space-x-2 px-4 py-2 rounded-xl transition-all btn-animated"
-                  style={{
-                    background: "var(--surface-secondary)",
-                    color: "var(--text-secondary)",
-                  }}
-                >
-                  <span className="text-sm font-medium">View All</span>
-                  <ArrowRight size={14} />
-                </button>
-              </div>
-
-              {featuredListings && featuredListings.length > 0 ? (
-                <div className="space-y-4">
-                  {featuredListings.slice(0, 3).map((listing: any) => (
-                    <RoommateListingCard
-                      key={listing.id}
-                      listing={listing}
-                      compact={true}
-                      onContact={() => setLocation("/roommates")}
-                    />
-                  ))}
-                </div>
-              ) : (
-                <Card className="glass-card">
-                  <CardContent className="p-8 text-center">
-                    <div
-                      className="w-16 h-16 bg-gray-100 rounded-2xl flex items-center justify-center mx-auto mb-4"
-                      style={{ backgroundColor: "var(--surface-secondary)" }}
-                    >
-                      <Search
-                        size={24}
-                        style={{ color: "var(--text-secondary)" }}
-                      />
-                    </div>
-                    <h4
-                      className="font-medium mb-2"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      No listings yet
-                    </h4>
-                    <p
-                      className="text-sm mb-4"
-                      style={{ color: "var(--text-secondary)" }}
-                    >
-                      Be the first to post a listing in your area
-                    </p>
-                  </CardContent>
-                </Card>
-              )}
-            </div>
-          )}
-
-          {/* Quick Actions */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <Card className="glass-card">
-              <CardContent className="p-6 text-center animate-fade-in">
-                <button
-                  onClick={() => setLocation("/onboarding")}
-                  className="w-full transition-all"
-                >
-                  <div className="w-14 h-14 bg-gradient-to-br from-emerald-400 to-cyan-500 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                    <HomeIcon className="text-white" size={20} />
-                  </div>
-                  <p
-                    className="text-lg font-semibold mb-2"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    Create or Join Household
-                  </p>
-                  <p
-                    className="text-sm"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    Start managing shared living
-                  </p>
-                </button>
-              </CardContent>
-            </Card>
-
-            <Card className="glass-card">
-              <CardContent
-                className="p-6 text-center animate-fade-in"
-                style={{ animationDelay: "100ms" }}
-              >
-                <button
-                  onClick={() => setLocation("/roommates")}
-                  className="w-full transition-all"
-                >
-                  <div className="w-14 h-14 bg-gradient-to-br from-purple-500 to-pink-500 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                    <Plus className="text-white" size={20} />
-                  </div>
-                  <p
-                    className="text-lg font-semibold mb-2"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    Post Your Listing
-                  </p>
-                  <p
-                    className="text-sm"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    Find roommates nearby
-                  </p>
-                </button>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
   return (
     <div className="page-container page-transition">
-      {/* Unified Header */}
       <div className={`floating-header ${headerScrolled ? "scrolled" : ""}`}>
         <div className="page-header">
           <div className="flex items-center justify-between gap-3">
             <div className="flex-1 min-w-0">
-              <h1 className="page-title">
-                {greeting}, <span className="truncate">{firstName}</span>
+              <h1 className="page-title break-words">
+                {household ? greeting : "Welcome back"}, {formatShortName(user.firstName, null, user.email)}
               </h1>
-              <p className="page-subtitle truncate">
-                {(household as any)?.name}
-              </p>
+              <p className="page-subtitle truncate">{household ? household.name : "Find a room or a household"}</p>
             </div>
-            <button
-              onClick={() => setLocation("/profile")}
-              className="flex-shrink-0"
-            >
-              <QuickAvatar
-                user={user as any}
-                size="lg"
-                gradientType="emerald"
-                className="shadow-lg btn-animated transition-all hover:scale-[1.05] animate-fade-in rounded-2xl"
-              />
-            </button>
+            <Link href="/profile" className="flex-shrink-0 rounded-2xl shadow-lg btn-animated">
+              <span className="sr-only">Settings</span>
+              <span aria-hidden>
+                <QuickAvatar user={user} size="lg" className="rounded-2xl" />
+              </span>
+            </Link>
           </div>
         </div>
       </div>
       <div className="content-with-header px-6 space-y-6">
-        {/* Hero Stats */}
-        <div className="grid grid-cols-2 gap-4">
-          <Card className="glass-card">
-            <CardContent className="p-6 text-center animate-fade-in">
-              <button
-                onClick={() => setLocation("/chores")}
-                className="w-full transition-all"
-              >
-                <div className="w-14 h-14 bg-gradient-to-br from-green-400 to-green-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <CheckSquare className="text-white" size={20} />
-                </div>
-                <p
-                  className="text-2xl font-bold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {activeChores.length}
-                </p>
-                <p
-                  className="text-sm"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Active chores
-                </p>
-              </button>
-            </CardContent>
-          </Card>
+        {household ? <Overview household={household} /> : <NoHousehold wasRemoved={!!user.wasKickedFromHousehold} />}
+      </div>
+    </div>
+  );
+}
 
-          <Card className="glass-card">
-            <CardContent
-              className="p-6 text-center animate-fade-in"
-              style={{ animationDelay: "100ms" }}
-            >
-              <button
-                onClick={() => setLocation("/expenses")}
-                className="w-full transition-all"
-              >
-                <div className="w-14 h-14 bg-gradient-to-br from-orange-400 to-orange-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <DollarSign className="text-white" size={20} />
-                </div>
-                <p
-                  className="text-2xl font-bold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  ${Math.abs(netBalance).toFixed(2)}
-                </p>
-                <p
-                  className="text-sm"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  {netBalance > 0
-                    ? "Owed to you"
-                    : netBalance < 0
-                      ? "You owe"
-                      : "All settled"}
-                </p>
-              </button>
-            </CardContent>
-          </Card>
+function ViewAll({ href, what }: { href: string; what: string }) {
+  return (
+    <Link
+      href={href}
+      aria-label={`View all ${what}`}
+      className="shrink-0 min-h-11 flex items-center space-x-2 px-4 rounded-xl btn-animated text-sm font-medium"
+      style={{ background: "var(--surface-secondary)", color: "var(--text-secondary)" }}
+    >
+      <span>View All</span>
+      <ArrowRight size={14} aria-hidden />
+    </Link>
+  );
+}
 
-          {/* Additional stats for larger screens */}
-          <Card className="glass-card">
-            <CardContent
-              className="p-6 text-center animate-fade-in"
-              style={{ animationDelay: "200ms" }}
-            >
-              <button
-                onClick={() => setLocation("/calendar")}
-                className="w-full transition-all"
-              >
-                <div className="w-14 h-14 bg-gradient-to-br from-purple-400 to-purple-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <Calendar className="text-white" size={20} />
-                </div>
-                <p
-                  className="text-2xl font-bold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {todayEvents.length}
-                </p>
-                <p
-                  className="text-sm"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Today's events
-                </p>
-              </button>
-            </CardContent>
-          </Card>
+function Listings({ query, limit }: { query: "featured" | "mine"; limit: number }) {
+  const listingsQuery = useQuery<Listing[]>({ queryKey: [listingPaths[query]] });
+  const waiting = waitingFor("the listings", listingsQuery);
+  if (waiting) return waiting;
+  if (listingsQuery.data!.length === 0) {
+    return (
+      <Card className="glass-card">
+        <CardContent className="p-8 text-center">
+          <Search size={24} className="mx-auto mb-4" style={secondaryText} aria-hidden />
+          <h3 className="font-medium mb-2" style={primaryText}>No listings yet</h3>
+          <p className="text-sm mb-4" style={secondaryText}>Be the first to post a room in your area</p>
+          <Link href="/add-listing" className="inline-block px-6 py-3 rounded-2xl font-semibold text-white bg-gradient-to-br from-purple-600 to-pink-600 btn-animated">
+            <Plus className="w-4 h-4 mr-2 inline" aria-hidden />
+            Post Listing
+          </Link>
+        </CardContent>
+      </Card>
+    );
+  }
+  return (
+    <div className="space-y-4">
+      {listingsQuery.data!.slice(0, limit).map((listing) => <RoommateListingCard key={listing.id} listing={listing} compact />)}
+    </div>
+  );
+}
 
-          <Card className="glass-card">
-            <CardContent
-              className="p-6 text-center animate-fade-in"
-              style={{ animationDelay: "300ms" }}
-            >
-              <button
-                onClick={() => setLocation("/messages")}
-                className="w-full transition-all"
-              >
-                <div className="w-14 h-14 bg-gradient-to-br from-blue-400 to-blue-600 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <MessageCircle className="text-white" size={20} />
-                </div>
-                <p
-                  className="text-2xl font-bold"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  {recentMessages.length}
-                </p>
-                <p
-                  className="text-sm"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  New messages
-                </p>
-              </button>
-            </CardContent>
-          </Card>
-        </div>
+function NoHousehold({ wasRemoved }: { wasRemoved: boolean }) {
+  const queryClient = useQueryClient();
+  const mineQuery = useQuery<Listing[]>({ queryKey: [listingPaths.mine] });
+  const hasListings = !!mineQuery.data?.length;
+  const noticeMutation = useMutation({
+    mutationFn: () => apiRequest("POST", "/api/user/clear-kicked-flag"),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["/api/user"] }),
+  });
 
-        {/* Quick Stats */}
-        {(myListings as any[])?.length > 0 && (
-          <Card className="glass-card">
-            <CardContent className="p-6">
-              <h4
-                className="font-semibold mb-4"
-                style={{ color: "var(--text-primary)" }}
-              >
-                Your Activity
-              </h4>
-              <div className="grid grid-cols-2 gap-4 text-center">
-                <div>
-                  <p
-                    className="text-2xl font-bold"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {Array.isArray(myListings) ? myListings.length : 0}
-                  </p>
-                  <p
-                    className="text-sm"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    Active Listings
-                  </p>
-                </div>
-                <div>
-                  <p
-                    className="text-2xl font-bold"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    {Array.isArray(featuredListings)
-                      ? featuredListings.length
-                      : 0}
-                  </p>
-                  <p
-                    className="text-sm"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    Available Matches
-                  </p>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        )}
-
-        {/* Today */}
-        <div className="mb-8">
-          <h2
-            className="text-xl font-bold mb-4 flex items-center"
-            style={{ color: "var(--text-primary)" }}
-          >
-            <Target className="w-5 h-5 mr-2 text-primary" />
-            Today
-          </h2>
-          <Card className="glass-card border-l-4 border-l-primary">
-            <CardContent className="p-4">
-              <div className="space-y-4">
-                {/* Summary */}
-                <div
-                  className="rounded-xl p-4"
-                  style={{ background: "var(--surface-overlay)" }}
-                >
-                  <h3
-                    className="font-semibold mb-2 flex items-center"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    Summary
-                  </h3>
-                  <p
-                    className="text-sm"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    {(() => {
-                      const today = new Date();
-                      const todayEvents =
-                        (calendarEvents as any[])?.filter((event: any) => {
-                          const eventDate = new Date(event.startDate);
-                          return (
-                            eventDate.toDateString() === today.toDateString()
-                          );
-                        }) || [];
-                      const urgentChores = (chores as any[])?.filter(
-                        (chore: any) => {
-                          if (chore.status === "done" || !chore.dueDate)
-                            return false;
-                          return daysFromToday(chore.dueDate) <= 0;
-                        },
-                      );
-
-                      if (todayEvents.length > 0 && urgentChores.length > 0) {
-                        return `You have ${todayEvents.length} event${todayEvents.length > 1 ? "s" : ""} and ${urgentChores.length} chore${urgentChores.length > 1 ? "s" : ""} due.`;
-                      } else if (todayEvents.length > 0) {
-                        return `You have ${todayEvents.length} event${todayEvents.length > 1 ? "s" : ""} today.`;
-                      } else if (urgentChores.length > 0) {
-                        return `${urgentChores.length} chore${urgentChores.length > 1 ? "s are" : " is"} due today or overdue.`;
-                      } else if (activeChores.length > 0) {
-                        return "Nothing is due today.";
-                      } else {
-                        return "You're all caught up.";
-                      }
-                    })()}
-                  </p>
-                </div>
-
-                {/* Today's Schedule */}
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* Today's Events */}
-                  <button
-                    onClick={() => setLocation("/calendar")}
-                    className="rounded-xl p-4 w-full text-left transition-colors btn-animated"
-                    style={{
-                      background: "var(--surface-secondary)",
-                      borderColor: "var(--border)",
-                    }}
-                  >
-                    <h4
-                      className="font-semibold mb-3 flex items-center"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <Calendar className="w-4 h-4 mr-2 text-blue-600" />
-                      Today's Events
-                    </h4>
-                    <div className="space-y-2">
-                      {(() => {
-                        const today = new Date();
-                        const todayEvents = (calendarEvents as any[])
-                          ?.filter((event: any) => {
-                            const eventDate = new Date(event.startDate);
-                            return (
-                              eventDate.toDateString() === today.toDateString()
-                            );
-                          })
-                          .slice(0, 3);
-
-                        return todayEvents.length > 0 ? (
-                          todayEvents.map((event: any) => (
-                            <div
-                              key={event.id}
-                              className="flex items-center space-x-3"
-                            >
-                              <div
-                                className="w-3 h-3 rounded-full"
-                                style={{
-                                  backgroundColor: event.color || "#3B82F6",
-                                }}
-                              ></div>
-                              <div className="flex-1">
-                                <p
-                                  className="text-sm font-medium"
-                                  style={{ color: "var(--text-primary)" }}
-                                >
-                                  {event.title}
-                                </p>
-                                <p
-                                  className="text-xs"
-                                  style={{ color: "var(--text-secondary)" }}
-                                >
-                                  {new Date(event.startDate).toLocaleTimeString(
-                                    [],
-                                    { hour: "2-digit", minute: "2-digit" },
-                                  )}
-                                </p>
-                              </div>
-                            </div>
-                          ))
-                        ) : (
-                          <p
-                            className="text-sm"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            No events scheduled
-                          </p>
-                        );
-                      })()}
-                    </div>
-                  </button>
-
-                  {/* Priority Chores */}
-                  <button
-                    onClick={() => setLocation("/chores")}
-                    className="rounded-xl p-4 w-full text-left transition-colors btn-animated"
-                    style={{
-                      background: "var(--surface-secondary)",
-                      borderColor: "var(--border)",
-                    }}
-                  >
-                    <h4
-                      className="font-semibold mb-3 flex items-center"
-                      style={{ color: "var(--text-primary)" }}
-                    >
-                      <CheckSquare className="w-4 h-4 mr-2 text-emerald-600" />
-                      Priority Chores
-                    </h4>
-                    <div className="space-y-2">
-                      {(() => {
-                        const today = new Date();
-                        const priorityChores = (chores as any[])
-                          ?.filter((chore: any) => chore.status !== "done")
-                          .sort((a: any, b: any) => {
-                            const aUrgent = a.dueDate
-                              ? new Date(a.dueDate).getTime() - today.getTime()
-                              : Infinity;
-                            const bUrgent = b.dueDate
-                              ? new Date(b.dueDate).getTime() - today.getTime()
-                              : Infinity;
-                            return aUrgent - bUrgent;
-                          })
-                          .slice(0, 3);
-
-                        return priorityChores.length > 0 ? (
-                          priorityChores.map((chore: any) => (
-                            <div
-                              key={chore.id}
-                              className="flex items-center space-x-3"
-                            >
-                              <div className="w-3 h-3 bg-emerald-500 rounded-full"></div>
-                              <div className="flex-1">
-                                <p
-                                  className="text-sm font-medium"
-                                  style={{ color: "var(--text-primary)" }}
-                                >
-                                  {chore.title}
-                                </p>
-                                <p
-                                  className="text-xs"
-                                  style={{ color: "var(--text-secondary)" }}
-                                >
-                                  {chore.dueDate
-                                    ? `Due ${dueLabel(chore.dueDate).toLowerCase()}`
-                                    : "No due date"}
-                                </p>
-                              </div>
-                            </div>
-                          ))
-                        ) : (
-                          <p
-                            className="text-sm"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            No pending chores
-                          </p>
-                        );
-                      })()}
-                    </div>
-                  </button>
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        {/* Household Insights */}
-        <div className="mb-8">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2
-                className="text-xl font-bold flex items-center"
-                style={{ color: "var(--text-primary)" }}
-              >
-                <BarChart3 className="w-5 h-5 mr-2 text-primary" />
-                Dashboard
-              </h2>
-              <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
-                How your household is doing
-              </p>
+  return (
+    <>
+      {wasRemoved && (
+        <Card className="glass-card">
+          <CardContent className="p-6 flex items-start gap-3">
+            <div className="w-10 h-10 shrink-0 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 flex items-center justify-center shadow-lg">
+              <AlertCircle size={20} className="text-white" aria-hidden />
             </div>
-            <button
-              onClick={() => setLocation("/dashboard")}
-              className="flex items-center space-x-2 px-4 py-2 rounded-xl transition-all btn-animated"
-              style={{
-                background: "var(--surface-secondary)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <span className="text-sm font-medium">View All</span>
-              <ArrowRight size={14} />
-            </button>
-          </div>
-          {(chores as any[])?.length === 0 &&
-          (!balance ||
-            ((balance as any).totalOwed === 0 &&
-              (balance as any).totalOwing === 0)) ? (
+            <div>
+              <h2 className="font-semibold mb-1" style={primaryText}>Removed from Household</h2>
+              <p className="text-sm" style={secondaryText}>
+                The admin removed you from your last household. You can join another one or look for a room below.
+              </p>
+              <button
+                type="button"
+                onClick={() => noticeMutation.mutate()}
+                disabled={noticeMutation.isPending}
+                className="min-h-11 -ml-3 px-3 text-sm font-semibold"
+                style={{ color: "var(--primary)" }}
+              >
+                Got it
+              </button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      <section className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-semibold" style={primaryText}>{hasListings ? "Your Listings" : "Featured Listings"}</h2>
+          <ViewAll href="/roommates" what="listings" />
+        </div>
+        <Listings key={hasListings ? "mine" : "featured"} query={hasListings ? "mine" : "featured"} limit={hasListings ? 2 : 3} />
+      </section>
+
+      <div className="grid grid-cols-1 gap-4">
+        {[
+          { href: "/onboarding", Icon: HomeIcon, color: "from-emerald-400 to-cyan-500", title: "Create or Join Household", text: "Start managing shared living" },
+          { href: "/add-listing", Icon: Plus, color: "from-purple-500 to-pink-500", title: "Post Your Listing", text: "Find roommates nearby" },
+        ].map(({ href, Icon, color, title, text }) => (
+          <Link key={href} href={href} className="block rounded-[20px]">
             <Card className="glass-card">
-              <CardContent className="p-6">
-                <div className="text-center py-8">
-                  <div className="w-16 h-16 bg-gradient-to-br from-purple-400 to-purple-600 rounded-3xl flex items-center justify-center mx-auto mb-4">
-                    <BarChart3 size={24} className="text-white" />
-                  </div>
-                  <h3
-                    className="text-lg font-bold mb-2"
-                    style={{ color: "var(--text-primary)" }}
-                  >
-                    No activity yet
-                  </h3>
-                  <p
-                    className="mb-6"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    Start tracking chores and expenses to see your household
-                    insights!
-                  </p>
-                  <div className="flex justify-center space-x-4">
-                    <button
-                      onClick={() => setLocation("/chores")}
-                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 text-white font-medium text-sm transition-all hover:scale-[1.02]"
-                    >
-                      Add Chore
-                    </button>
-                    <button
-                      onClick={() => setLocation("/expenses")}
-                      className="px-4 py-2 rounded-xl bg-gradient-to-r from-purple-500 to-violet-500 text-white font-medium text-sm transition-all hover:scale-[1.02]"
-                    >
-                      Add Expense
-                    </button>
-                  </div>
-                </div>
+              <CardContent className="p-6 text-center">
+                <Tile Icon={Icon} color={color} />
+                <p className="text-lg font-semibold mb-2" style={primaryText}>{title}</p>
+                <p className="text-sm" style={secondaryText}>{text}</p>
               </CardContent>
             </Card>
-          ) : (
-            <div className="space-y-6">
-              {/* Primary Metrics Row */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {(() => {
-                  const completedChores =
-                    (chores as any[])?.filter((c: any) => c.status === "done") ||
-                    [];
-                  const totalChores = (chores as any[])?.length || 0;
-                  const completionRate =
-                    totalChores > 0
-                      ? (completedChores.length / totalChores) * 100
-                      : 0;
+          </Link>
+        ))}
+      </div>
+    </>
+  );
+}
 
-                  // Calculate weekly trend
-                  const weekAgo = new Date();
-                  weekAgo.setDate(weekAgo.getDate() - 7);
-                  const recentCompletions = completedChores.filter((c: any) => 
-                    c.completedAt && new Date(c.completedAt) > weekAgo
-                  ).length;
+function Tile({ Icon, color }: { Icon: LucideIcon; color: string }) {
+  return (
+    <div className={`w-14 h-14 bg-gradient-to-br ${color} rounded-2xl flex items-center justify-center mx-auto mb-4`}>
+      <Icon className="text-white" size={20} aria-hidden />
+    </div>
+  );
+}
 
-                  const memberPerformance =
-                    (household as any)?.members?.map((member: any) => {
-                      const memberChores =
-                        (chores as any[])?.filter(
-                          (c: any) => c.assignedTo === member.userId,
-                        ) || [];
-                      const completedMemberChores = memberChores.filter(
-                        (c: any) => c.status === "done",
-                      );
-                      return {
-                        ...member,
-                        totalChores: memberChores.length,
-                        completedChores: completedMemberChores.length,
-                        completionRate:
-                          memberChores.length > 0
-                            ? (completedMemberChores.length /
-                                memberChores.length) *
-                              100
-                            : 0,
-                      };
-                    }) || [];
+function Stat({ href, Icon, color, value, label }: { href: string; Icon: LucideIcon; color: string; value: ReactNode; label: string }) {
+  return (
+    <Link href={href} className="block rounded-[20px]">
+      <Card className="glass-card h-full">
+        <CardContent className="p-6 text-center">
+          <Tile Icon={Icon} color={color} />
+          <p className="text-2xl font-bold break-words" style={primaryText}>{value}</p>
+          <p className="text-sm" style={secondaryText}>{label}</p>
+        </CardContent>
+      </Card>
+    </Link>
+  );
+}
 
-                  const topPerformer = memberPerformance.sort(
-                    (a: any, b: any) => b.completionRate - a.completionRate,
-                  )[0];
+function Overview({ household }: { household: Sent<HouseholdDetails> }) {
+  const choresQuery = useQuery<Sent<ChoreDetails>[]>({ queryKey: ["/api/chores"] });
+  const eventsQuery = useQuery<Sent<CalendarEventDetails>[]>({ queryKey: ["/api/calendar"] });
+  const balanceQuery = useQuery<{ owedToYouCents: number; youOweCents: number }>({ queryKey: ["/api/balance"] });
+  const waiting = waitingFor("your household", choresQuery, eventsQuery, balanceQuery);
+  if (waiting) return waiting;
 
-                  return (
-                    <>
-                      <Card className="glass-card overflow-hidden">
-                        <CardContent className="p-6">
-                          <div className="flex items-start justify-between mb-4">
-                            <div className="w-10 h-10 bg-gradient-to-br from-emerald-400 to-emerald-600 rounded-xl flex items-center justify-center">
-                              <TrendingUp className="w-5 h-5 text-white" />
-                            </div>
-                            <span className="text-xs px-2 py-1 rounded-full" style={{
-                              background: completionRate >= 80 ? 'rgba(34, 197, 94, 0.1)' : 
-                                        completionRate >= 50 ? 'rgba(251, 191, 36, 0.1)' :
-                                        'rgba(239, 68, 68, 0.1)',
-                              color: completionRate >= 80 ? '#22c55e' : 
-                                     completionRate >= 50 ? '#fbbf24' :
-                                     '#ef4444'
-                            }}>
-                              {completionRate >= 80 ? 'Excellent' : 
-                               completionRate >= 50 ? 'Good' : 'Needs Work'}
-                            </span>
-                          </div>
-                          <p
-                            className="text-3xl font-bold mb-1"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            {completionRate.toFixed(0)}%
-                          </p>
-                          <p
-                            className="text-sm"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            Completion Rate
-                          </p>
-                          <div className="mt-3 pt-3 border-t" style={{ borderColor: 'var(--border)' }}>
-                            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                              {recentCompletions} tasks this week
-                            </p>
-                          </div>
-                        </CardContent>
-                      </Card>
+  const chores = choresQuery.data!;
+  const open = chores
+    .filter((chore) => chore.status !== "done")
+    .sort((a, b) => (a.dueDate ? Date.parse(a.dueDate) : Infinity) - (b.dueDate ? Date.parse(b.dueDate) : Infinity));
+  const dueNow = open.filter((chore) => chore.dueDate && daysFromToday(chore.dueDate) <= 0);
+  const events = eventsQuery.data!.filter((event) => happensOn(event, new Date()));
 
-                      <Card className="glass-card overflow-hidden">
-                        <CardContent className="p-6">
-                          <div className="flex items-start justify-between mb-4">
-                            <div className="w-10 h-10 bg-gradient-to-br from-blue-400 to-blue-600 rounded-xl flex items-center justify-center">
-                              <Award className="w-5 h-5 text-white" />
-                            </div>
-                            <div className="flex items-center space-x-1">
-                              <span className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                                {topPerformer?.completionRate?.toFixed(0) || 0}%
-                              </span>
-                            </div>
-                          </div>
-                          <p
-                            className="text-xl font-bold mb-1 truncate"
-                            style={{ color: "var(--text-primary)" }}
-                          >
-                            {topPerformer?.user?.firstName || "Team"}
-                          </p>
-                          <p
-                            className="text-sm"
-                            style={{ color: "var(--text-secondary)" }}
-                          >
-                            Top Performer
-                          </p>
-                          <div className="mt-3 pt-3 border-t" style={{ borderColor: 'var(--border)' }}>
-                            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                              {topPerformer?.completedChores || 0} of {topPerformer?.totalChores || 0} tasks
-                            </p>
-                          </div>
-                        </CardContent>
-                      </Card>
-                    </>
-                  );
-                })()}
-              </div>
+  const { owedToYouCents, youOweCents } = balanceQuery.data!;
+  const net = owedToYouCents - youOweCents;
+  const balanceLabel = net > 0 ? "Owed to you" : net < 0 ? "You owe" : owedToYouCents > 0 ? "Debts cancel out" : "All settled";
 
-              {/* Member Performance Chart */}
-              <Card className="glass-card">
-                <CardContent className="p-6">
-                  <h3 className="font-semibold mb-4 flex items-center" style={{ color: "var(--text-primary)" }}>
-                    <Users className="w-4 h-4 mr-2" />
-                    Member Performance
-                  </h3>
-                  <div className="space-y-3">
-                    {(() => {
-                      const memberPerformance =
-                        (household as any)?.members?.map((member: any) => {
-                          const memberChores =
-                            (chores as any[])?.filter(
-                              (c: any) => c.assignedTo === member.userId,
-                            ) || [];
-                          const completedMemberChores = memberChores.filter(
-                            (c: any) => c.status === "done",
-                          );
-                          return {
-                            ...member,
-                            completionRate:
-                              memberChores.length > 0
-                                ? (completedMemberChores.length /
-                                    memberChores.length) *
-                                  100
-                                : 0,
-                            totalChores: memberChores.length,
-                            completedChores: completedMemberChores.length,
-                          };
-                        }) || [];
+  const count = (number: number, word: string) => `${number} ${word}${number === 1 ? "" : "s"}`;
+  const summary =
+    events.length > 0 && dueNow.length > 0
+      ? `You have ${count(events.length, "event")} today and ${count(dueNow.length, "chore")} due.`
+      : events.length > 0
+        ? `You have ${count(events.length, "event")} today.`
+        : dueNow.length > 0
+          ? `${count(dueNow.length, "chore")} ${dueNow.length === 1 ? "is" : "are"} due today or overdue.`
+          : open.length > 0
+            ? "Nothing is due today."
+            : "You're all caught up.";
 
-                      return memberPerformance.map((member: any) => (
-                        <div key={member.userId} className="space-y-2">
-                          <div className="flex items-center justify-between">
-                            <div className="flex items-center space-x-3">
-                              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-400 to-blue-600 flex items-center justify-center text-white text-sm font-medium">
-                                {member.user?.firstName?.[0] || '?'}
-                              </div>
-                              <div>
-                                <p className="font-medium" style={{ color: "var(--text-primary)" }}>
-                                  {member.user?.firstName || 'Unknown'}
-                                </p>
-                                <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                                  {member.completedChores} of {member.totalChores} tasks completed
-                                </p>
-                              </div>
-                            </div>
-                            <span className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
-                              {member.completionRate.toFixed(0)}%
-                            </span>
-                          </div>
-                          <div className="w-full h-2 rounded-full overflow-hidden" style={{ background: "var(--surface-secondary)" }}>
-                            <div 
-                              className="h-full bg-gradient-to-r from-blue-400 to-cyan-500 transition-all duration-500"
-                              style={{ width: `${member.completionRate}%` }}
-                            />
-                          </div>
-                        </div>
-                      ));
-                    })()}
-                  </div>
-                </CardContent>
-              </Card>
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4">
+        <Stat href="/chores" Icon={CheckSquare} color="from-green-400 to-green-600" value={open.length} label="Active chores" />
+        <Stat href="/expenses" Icon={DollarSign} color="from-orange-400 to-orange-600" value={`$${formatCents(Math.abs(net))}`} label={balanceLabel} />
+        <Stat href="/calendar" Icon={Calendar} color="from-purple-400 to-purple-600" value={events.length} label="Today's events" />
+        <Stat href="/messages" Icon={MessageCircle} color="from-blue-400 to-blue-600" value="Chat" label="With your household" />
+      </div>
 
-              {/* Quick Actions */}
-              <div className="grid grid-cols-1 gap-4">
-                <Card className="glass-card">
-                  <CardContent className="p-4">
-                    <button
-                      onClick={() => setLocation("/dashboard")}
-                      className="w-full flex items-center justify-between p-3 rounded-xl transition-all hover:scale-[1.02]">
-                      <div className="flex items-center space-x-3">
-                        <div className="w-10 h-10 bg-gradient-to-br from-indigo-400 to-indigo-600 rounded-xl flex items-center justify-center">
-                          <TrendingUp className="w-5 h-5 text-white" />
-                        </div>
-                        <div className="text-left">
-                          <p className="font-medium" style={{ color: "var(--text-primary)" }}>
-                            View Full Dashboard
-                          </p>
-                          <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                            Totals and recent activity
-                          </p>
-                        </div>
-                      </div>
-                      <ArrowRight size={16} style={{ color: "var(--text-secondary)" }} />
-                    </button>
-                  </CardContent>
-                </Card>
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Roommate Marketplace Section */}
-        <div
-          className="mt-12 border-t pt-8"
-          style={{ borderBottom: '1px solid var(--border)' }}
-        >
-          <div className="flex items-center justify-between mb-6">
-            <div className="flex items-center space-x-3">
-              <div className="w-14 h-14 rounded-2xl bg-gradient-to-br from-purple-500 to-pink-500 flex items-center justify-center">
-                <Users className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h2
-                  className="font-semibold text-[22px]"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  Find Roommates
-                </h2>
-                <p
-                  className="text-sm"
-                  style={{ color: "var(--text-secondary)" }}
-                >
-                  Discover your roommate match
-                </p>
-              </div>
-            </div>
-            <button
-              onClick={() => setLocation("/roommates")}
-              className="flex items-center space-x-2 px-4 py-2 rounded-xl transition-all btn-animated"
-              style={{
-                background: "var(--surface-secondary)",
-                color: "var(--text-secondary)",
-              }}
-            >
-              <span className="text-sm font-medium">View All</span>
-              <ArrowRight size={14} />
-            </button>
-          </div>
-
-          {featuredListings.length > 0 ? (
-            <div className="space-y-4 mb-6">
-              {featuredListings.slice(0, 3).map((listing: any) => (
-                <RoommateListingCard
-                  key={listing.id}
-                  listing={listing}
-                  compact={true}
-                  onContact={(listing) => {
-                    if (listing.contactInfo) {
-                      window.open(`mailto:${listing.contactInfo}`, "_blank");
-                    }
-                  }}
+      <section>
+        <h2 className="text-xl font-bold mb-4 flex items-center" style={primaryText}>
+          <Target className="w-5 h-5 mr-2" aria-hidden />
+          Today
+        </h2>
+        <Card className="glass-card">
+          <CardContent className="p-4 space-y-4">
+            <p className="rounded-xl p-4 text-sm" style={{ background: "var(--surface-overlay)", color: "var(--text-secondary)" }}>{summary}</p>
+            <TodayList href="/calendar" Icon={Calendar} title="Today's Events" empty="No events today">
+              {events.slice(0, 3).map((event) => (
+                <TodayItem key={event.id} color={event.color ?? "#3B82F6"} title={event.title} text={eventTime(event)} />
+              ))}
+            </TodayList>
+            <TodayList href="/chores" Icon={CheckSquare} title="Next Chores" empty="No chores to do">
+              {open.slice(0, 3).map((chore) => (
+                <TodayItem
+                  key={chore.id}
+                  color="#10b981"
+                  title={chore.title}
+                  text={chore.dueDate ? `Due ${dueLabel(chore.dueDate).toLowerCase()}` : "No due date"}
                 />
               ))}
-            </div>
-          ) : (
-            <Card className="glass-card">
-              <CardContent className="p-8 text-center">
-                <div className="w-16 h-16 bg-gradient-to-br from-purple-500 to-pink-500 rounded-2xl flex items-center justify-center mx-auto mb-4">
-                  <Users className="w-8 h-8 text-white" />
-                </div>
-                <h3
-                  className="text-lg font-semibold mb-2"
-                  style={{ color: "var(--text-primary)" }}
-                >
-                  No listings yet
-                </h3>
-                <p className="mb-4" style={{ color: "var(--text-secondary)" }}>
-                  Be the first to post a roommate listing in your area
-                </p>
-                <button
-                  onClick={() => setLocation("/roommates")}
-                  className="px-6 py-3 bg-gradient-to-br from-purple-500 to-pink-500 text-white rounded-2xl font-semibold transition-all hover:scale-[1.02] btn-animated"
-                >
-                  <Plus className="w-4 h-4 mr-2 inline" />
-                  Post Listing
-                </button>
-              </CardContent>
-            </Card>
-          )}
+            </TodayList>
+          </CardContent>
+        </Card>
+      </section>
 
-          {featuredListings.length > 3 && (
-            <div className="text-center">
-              <button
-                onClick={() => setLocation("/roommates")}
-                className="flex items-center space-x-2 px-4 py-2 rounded-xl transition-all btn-animated"
-                style={{
-                  background: "var(--surface-secondary)",
-                  color: "var(--text-secondary)",
-                }}
-              >
-                <span className="text-sm font-medium">View All</span>
-                <ArrowRight size={14} />
-              </button>
-            </div>
-          )}
+      <section>
+        <div className="flex items-center justify-between gap-3 mb-4">
+          <div>
+            <h2 className="text-xl font-bold flex items-center" style={primaryText}>
+              <BarChart3 className="w-5 h-5 mr-2" aria-hidden />
+              Dashboard
+            </h2>
+            <p className="text-sm mt-1" style={secondaryText}>How your household is doing</p>
+          </div>
+          <ViewAll href="/dashboard" what="numbers" />
         </div>
+        {chores.length === 0 ? (
+          <Card className="glass-card">
+            <CardContent className="p-6 text-center">
+              <h3 className="text-lg font-bold mb-2" style={primaryText}>No chores yet</h3>
+              <p className="mb-6 text-sm" style={secondaryText}>Add chores and bills to see how things are going.</p>
+              <div className="flex justify-center gap-4">
+                <Link href="/add-chore" className="min-h-11 px-4 flex items-center rounded-xl bg-gradient-to-r from-emerald-700 to-cyan-700 text-white font-medium text-sm">
+                  Add Chore
+                </Link>
+                <Link href="/add-expense" className="min-h-11 px-4 flex items-center rounded-xl bg-gradient-to-r from-purple-600 to-violet-600 text-white font-medium text-sm">
+                  Add Expense
+                </Link>
+              </div>
+            </CardContent>
+          </Card>
+        ) : (
+          <ChoreNumbers chores={chores} members={household.members} />
+        )}
+      </section>
+
+      <section className="pt-8 border-t" style={{ borderColor: "var(--border-strong)" }}>
+        <div className="flex items-center justify-between gap-3 mb-6">
+          <div>
+            <h2 className="font-semibold text-[22px]" style={primaryText}>Find Roommates</h2>
+            <p className="text-sm" style={secondaryText}>Rooms people have posted</p>
+          </div>
+          <ViewAll href="/roommates" what="listings" />
+        </div>
+        <Listings query="featured" limit={3} />
+      </section>
+    </>
+  );
+}
+
+function TodayList({ href, Icon, title, empty, children }: { href: string; Icon: LucideIcon; title: string; empty: string; children: ReactNode[] }) {
+  return (
+    <Link href={href} className="focus-inset block rounded-xl p-4" style={{ background: "var(--surface-secondary)" }}>
+      <h3 className="font-semibold mb-3 flex items-center" style={primaryText}>
+        <Icon className="w-4 h-4 mr-2" aria-hidden />
+        {title}
+      </h3>
+      {children.length > 0 ? <div className="space-y-2">{children}</div> : <p className="text-sm" style={secondaryText}>{empty}</p>}
+    </Link>
+  );
+}
+
+function TodayItem({ color, title, text }: { color: string; title: string; text: string }) {
+  return (
+    <div className="flex items-center space-x-3">
+      <div className="w-3 h-3 shrink-0 rounded-full" style={{ backgroundColor: color }} />
+      <div className="min-w-0">
+        <p className="text-sm font-medium truncate" style={primaryText}>{title}</p>
+        <p className="text-xs" style={secondaryText}>{text}</p>
       </div>
+    </div>
+  );
+}
+
+function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; members: Sent<HouseholdDetails>["members"] }) {
+  const doneShare = (list: typeof chores) => {
+    const done = list.filter((chore) => chore.status === "done").length;
+    return { done, total: list.length, percent: list.length ? Math.round((done / list.length) * 100) : 0 };
+  };
+  const everyone = doneShare(chores);
+  const lastWeek = chores.filter((chore) => chore.completedAt && daysFromToday(chore.completedAt) > -7).length;
+  const people = members.map((member) => ({ ...member, ...doneShare(chores.filter((chore) => chore.assignedTo === member.userId)) }));
+  const top = [...people].sort((a, b) => b.percent - a.percent || b.done - a.done)[0];
+
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-2 gap-4">
+        <Card className="glass-card">
+          <CardContent className="p-5">
+            <TrendingUp className="w-10 h-10 p-2.5 mb-4 rounded-xl text-white bg-gradient-to-br from-emerald-400 to-emerald-600" aria-hidden />
+            <p className="text-3xl font-bold mb-1" style={primaryText}>{everyone.percent}%</p>
+            <p className="text-sm" style={secondaryText}>Chores done</p>
+            <p className="mt-3 pt-3 border-t text-xs" style={{ ...secondaryText, borderColor: "var(--border-strong)" }}>{lastWeek} in the last 7 days</p>
+          </CardContent>
+        </Card>
+        <Card className="glass-card">
+          <CardContent className="p-5">
+            <Award className="w-10 h-10 p-2.5 mb-4 rounded-xl text-white bg-gradient-to-br from-blue-400 to-blue-600" aria-hidden />
+            <p className="text-xl font-bold mb-1 truncate" style={primaryText}>{top.done > 0 ? top.user.firstName : "Nobody yet"}</p>
+            <p className="text-sm" style={secondaryText}>Top Performer</p>
+            <p className="mt-3 pt-3 border-t text-xs" style={{ ...secondaryText, borderColor: "var(--border-strong)" }}>{top.done} of {top.total} chores</p>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card className="glass-card">
+        <CardContent className="p-6">
+          <h3 className="font-semibold mb-4 flex items-center" style={primaryText}>
+            <Users className="w-4 h-4 mr-2" aria-hidden />
+            Chores by person
+          </h3>
+          <ul className="space-y-3">
+            {people.map((person) => (
+              <li key={person.userId} className="space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center space-x-3 min-w-0">
+                    <QuickAvatar user={person.user} size="sm" />
+                    <div className="min-w-0">
+                      <p className="font-medium truncate" style={primaryText}>{formatShortName(person.user.firstName, null, person.user.email)}</p>
+                      <p className="text-xs" style={secondaryText}>{person.done} of {person.total} done</p>
+                    </div>
+                  </div>
+                  <span className="text-sm font-medium" style={primaryText}>{person.percent}%</span>
+                </div>
+                <div className="h-2 rounded-full overflow-hidden" style={{ background: "var(--surface-secondary)" }}>
+                  <div className="h-full bg-gradient-to-r from-blue-400 to-cyan-500" style={{ width: `${person.percent}%` }} />
+                </div>
+              </li>
+            ))}
+          </ul>
+        </CardContent>
+      </Card>
     </div>
   );
 }
