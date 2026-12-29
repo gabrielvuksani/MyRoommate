@@ -11,7 +11,7 @@ It runs in the browser and can be added to a phone's home screen.
 - **Chores:** who has what, when it is due and what is overdue. A repeating chore comes back once it is done.
 - **Bills:** split evenly, by amount or by percentage. See who owes whom. Rent and other repeating bills add themselves.
 - **Calendar:** rent day, visitors and house meetings, once or every week, month or year.
-- **Reminders:** a notification before a chore is due or an event starts.
+- **Reminders:** a notification before a chore is due or an event starts. One that does not get through is tried again while there is still time.
 - **Chat:** messages appear straight away for everyone at home.
 - **Room listings:** anyone can browse. You need an account to post.
 - **Notifications:** optional, and they work when the app is closed.
@@ -37,7 +37,7 @@ Everything else in `.env.example` is optional while you develop:
 |---|---|
 | The push keys | No notifications and no reminders. The forms and Settings say so. |
 | `RESEND_API_KEY`, `EMAIL_FROM` and `APP_URL` | "Forgot your password?" is not shown. Set all three or none. |
-| Supabase | Profile photos cannot be saved. Photos of a room are kept in the database. |
+| Supabase | The app does not offer profile photos. Photos of a room are kept in the database. |
 
 ## Put it online
 
@@ -46,7 +46,9 @@ npm run build
 npm start
 ```
 
-Set `SESSION_SECRET` first, because the app will not start in production without it. The site must use HTTPS or sign-in will not work.
+Set `SESSION_SECRET` first, because the app will not start in production without it. Once it is built, it runs without the development packages.
+
+Put exactly one proxy in front that handles HTTPS and passes on `X-Forwarded-For`, as most hosts do by themselves. Sign-in does not work without HTTPS. The limits on sign-in tries trust the address that the proxy passes on, so nobody should be able to reach the server around it.
 
 If the database is on another machine, add `?sslmode=verify-full` to `DATABASE_URL`. This encrypts the connection and checks the certificate. A database on the same machine needs nothing extra.
 
@@ -70,6 +72,6 @@ The in-memory one handles a single request at a time, so the tests for two peopl
 | `client/` | The React app and its service worker |
 | `server/` | The Express API, sign-in, live updates, push, email and the timer for bills and reminders |
 | `shared/` | The database tables, the rules for what may be sent to the API, and one way to count money and dates |
-| `tests/` | Privacy, access between households, accounts, live updates, notifications, repeats, listings, money and dates |
+| `tests/` | Privacy, access between households, accounts, live updates, notifications, repeats, photos, listings, money and dates |
 
 Two rules keep households apart. Every query for household data takes the household id, so a row from another home is never found. Other people's details come from one short list of columns in `server/storage.ts`, so a new private column stays private unless someone adds it there.
