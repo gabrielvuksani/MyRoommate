@@ -108,6 +108,63 @@ describe("asking for a new password", () => {
   });
 });
 
+describe("the email after a password was changed", () => {
+  const changed = () => emails.filter(({ subject }) => /was changed/.test(subject));
+
+  it("goes out once, says what to do, and gives nothing away", async () => {
+    const lines = [vi.spyOn(console, "log"), vi.spyOn(console, "error")];
+    const token = await newToken();
+    const caller = newAddress();
+    await choose(token, "new-password", caller).expect(200);
+    await choose(token, "another-password", caller).expect(400);
+    await settle();
+    expect(changed()).toHaveLength(1);
+    const [{ to, text }] = changed();
+    expect(to).toBe(ana.email);
+    expect(text).toMatch(/was just changed.*nothing to do.*\n\nhttps:\/\/home\.example\.com\/forgot-password$/s);
+    for (const secret of [token, "new-password", ana.email, caller]) expect(text).not.toContain(secret);
+    const log = JSON.stringify(lines.flatMap((line) => line.mock.calls));
+    for (const secret of [token, "new-password", ana.email, caller]) expect(log).not.toContain(secret);
+    for (const line of lines) line.mockRestore();
+  });
+
+  it("does not go out when nothing was changed", async () => {
+    const token = await newToken();
+    await choose("made-up").expect(400);
+    await choose(token, "short").expect(400);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61 * 60_000 });
+    await choose(token).expect(400);
+    await settle();
+    expect(changed()).toEqual([]);
+  });
+
+  it("holds nobody up, and changes nothing when it cannot be sent", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const failures = [() => new Promise<Response>(() => {}), () => Promise.reject(new Error("offline")), async () => new Response("{}", { status: 500 })];
+    for (const [i, failure] of failures.entries()) {
+      answer = async () => new Response("{}");
+      const token = await newToken();
+      answer = failure;
+      const { body } = await choose(token, `password-${i}`).expect(200);
+      expect(body.id).toBe(ana.id);
+      expect(await signIn(`password-${i}`)).toBe(200);
+    }
+    expect(JSON.stringify(quiet.mock.calls)).not.toContain(ana.email);
+    quiet.mockRestore();
+  });
+
+  it("goes out even if something fails right after the change", async () => {
+    const other = await signUp(url, "Ben");
+    const token = await newToken();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const broken = vi.spyOn(storage, "deletePushSubscription").mockRejectedValue(new Error("no"));
+    await other.agent.post("/api/reset-password").send({ token, password: "new-password", endpoint: "https://push.example/ben" }).expect(500);
+    for (const spy of [broken, quiet]) spy.mockRestore();
+    expect(changed()).toHaveLength(1);
+    expect(await signIn("new-password")).toBe(200);
+  });
+});
+
 describe("choosing a new password", () => {
   it("works once, and signs the person in here", async () => {
     const token = await newToken();

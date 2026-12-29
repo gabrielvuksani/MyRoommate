@@ -77,6 +77,16 @@ async function sendResetLink(email: string): Promise<void> {
   );
 }
 
+/** Tells someone that their password was changed, in case it was not them. Whoever did it can read their email. */
+function sendPasswordChanged(email: string): Promise<void> {
+  const link = new URL("/forgot-password", config.email!.appUrl);
+  return sendEmail(
+    email,
+    "Your myRoommate password was changed",
+    `The password of your myRoommate account was just changed. If that was you, there is nothing to do.\n\nIf it was not, someone else can read your email, so choose a new password there first and then ask for a new myRoommate link here:\n\n${link}`,
+  );
+}
+
 /** Lets roommates see a new name, photo or colour. */
 async function announceMe(userId: string) {
   const membership = await storage.getUserHousehold(userId);
@@ -201,6 +211,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     const { token, password, endpoint } = resetPasswordSchema.parse(req.body);
     const user = await storage.resetPassword(hashToken(token), await hashPassword(password));
     if (!user) throw new HttpError(400, "This link does not work any more. It lasts an hour and can be used once.");
+    void sendPasswordChanged(user.email); // Saved by now, whatever happens next. Nobody waits for the email.
     disconnectUser(user.id);
     if (req.user) await signOut(req, endpoint); // Someone else may have been using this device.
     await signIn(req, user);

@@ -1,6 +1,7 @@
 import type { Server } from "http";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { sendEmail } from "../server/email";
 import { startApp } from "./helpers";
 
 const email = { RESEND_API_KEY: "key", EMAIL_FROM: "hello@example.com", APP_URL: "https://home.example.com" };
@@ -29,5 +30,9 @@ describe("a server that cannot send emails", () => {
     expect((await request(url).get("/api/forgot-password").expect(200)).body).toEqual({ available: false });
     await request(url).post("/api/forgot-password").send({ email: "ana@example.com" }).expect(503);
     await request(url).post("/api/reset-password").send({ token: "x", password: "new-password" }).expect(503);
+    const send = vi.spyOn(globalThis, "fetch");
+    await sendEmail("ana@example.com", "Hello", "Hello");
+    expect(send).not.toHaveBeenCalled();
+    send.mockRestore();
   });
 });
