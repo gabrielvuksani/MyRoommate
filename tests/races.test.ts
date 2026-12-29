@@ -4,8 +4,8 @@ import webpush from "web-push";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
 import { tick } from "../server/timer";
-import { addDays, dayOf } from "../shared/dates";
-import { calendarEvents, expenses, householdMembers, households, pushSubscriptions, reminders, users } from "../shared/schema";
+import { addDays, dayOf, momentAt, wallTime } from "../shared/dates";
+import { calendarEvents, chores, expenses, householdMembers, households, pushSubscriptions, reminders, users } from "../shared/schema";
 import { addDevice, bill, moveIn, settle, signUp, startApp, ZONE, type Person } from "./helpers";
 
 // Two things at the same moment need two database connections. See tests/setup.ts.
@@ -260,6 +260,71 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     expect(await Promise.all(others.requests)).toEqual([404, 404, 404]);
     expect(await everything()).toBe(before);
     expect((await ana.agent.get("/api/households/current")).body.name).toBe("Maple Street");
+  });
+
+  const VANCOUVER = "America/Vancouver";
+  const changeZone = (timeZone: string) => ana.agent.patch("/api/households/current/time-zone").send({ timeZone }).then((res) => res.status);
+
+  it("the time zone waits for what is being saved, and what comes after it waits too", async () => {
+    const household = await moveIn(ana, ben);
+    const seven = momentAt({ date: addDays(today, 3), time: "19:00" }, ZONE);
+    let changed = false;
+    const waiting = await db.transaction(async (tx) => {
+      // Someone is halfway through saving a chore by the old clock.
+      await tx.select().from(households).where(eq(households.id, household.id)).for("key share");
+      await tx.insert(chores).values({ householdId: household.id, title: "Halfway", dueDate: seven, reminder: "1hour" });
+      const change = changeZone(VANCOUVER).then((status) => ((changed = true), status));
+      await settle(300);
+      // And someone else saves an event, typed while the screen still showed the old one.
+      const event = ben.agent.post("/api/calendar").send({ title: "After", startDate: seven, timeZone: ZONE, reminder: "1hour" }).then((res) => res.status);
+      await settle(300);
+      expect(changed).toBe(false);
+      return { all: Promise.all([change, event]) };
+    });
+    expect(await waiting.all).toEqual([200, 200]);
+    const [[chore], [event]] = [(await ana.agent.get("/api/chores")).body, (await ana.agent.get("/api/calendar")).body];
+    for (const moment of [chore.dueDate, event.startDate]) expect(wallTime(moment, VANCOUVER)).toEqual({ date: addDays(today, 3), time: "19:00" });
+    const saved = await db.select().from(reminders);
+    expect(saved.map(({ sendAt }) => wallTime(sendAt, VANCOUVER).time)).toEqual(["18:00", "18:00"]);
+    await db.delete(reminders);
+  });
+
+  it("the timer, the time zone and people saving at once keep one of everything", async () => {
+    const send = vi.spyOn(webpush, "sendNotification").mockResolvedValue({ statusCode: 201, body: "", headers: {} });
+    // Six in the evening at home, two days from now, so every reminder is still ahead when it starts.
+    const [day, zones] = [addDays(today, 2), [VANCOUVER, "Europe/London", ZONE]];
+    for (let round = 0; round < 9; round++) {
+      await moveIn(ana, ben);
+      await addDevice(ben);
+      const { dates } = await overdueBill({ splitType: "equal" });
+      const add = (title: string) => ben.agent.post("/api/calendar").send({
+        title, startDate: momentAt({ date: day, time: "18:00" }, ZONE), endDate: momentAt({ date: day, time: "20:00" }, ZONE), timeZone: ZONE, reminder: "1hour", repeats: "daily",
+      }).then((res) => res.status);
+      for (const title of ["One", "Two", "Three"]) expect(await add(title)).toBe(200);
+      await settle(50);
+      send.mockClear();
+      // The timer runs at the very minute the old clock says five.
+      const five = momentAt({ date: day, time: "17:00" }, ZONE);
+      const statuses = await Promise.all([changeZone(zones[round % 3]), tick(five), add("Four"), tick(), tick(five), changeZone(zones[(round + 1) % 3]), add("Five")]);
+      expect(statuses.filter((status) => status !== undefined)).toEqual([200, 200, 200, 200]);
+
+      const { timeZone } = (await ana.agent.get("/api/households/current")).body;
+      const events = (await ana.agent.get("/api/calendar")).body;
+      expect(events.map(({ title }: any) => title).sort()).toEqual(["Five", "Four", "One", "Three", "Two"]);
+      for (const { startDate, endDate } of events) {
+        expect([wallTime(startDate, timeZone), wallTime(endDate, timeZone)]).toEqual([{ date: day, time: "18:00" }, { date: day, time: "20:00" }]);
+      }
+      const left = await db.select().from(reminders);
+      expect(left.map(({ eventId }) => eventId).sort()).toEqual(events.map(({ id }: any) => id).sort());
+      for (const { startsAt, sendAt } of left) {
+        expect([wallTime(sendAt, timeZone).time, wallTime(startsAt, timeZone).time]).toEqual(["17:00", "18:00"]);
+      }
+      // No bill twice and none left out. The timer that is two days ahead may have added nothing more.
+      const all = (await bills(ana)).map(({ date }) => date).sort();
+      expect(all).toEqual(dates);
+      await Promise.all([db.delete(reminders), db.delete(pushSubscriptions)]);
+    }
+    send.mockRestore();
   });
 
   it("a join waits for a bill that is being saved", async () => {

@@ -16,7 +16,7 @@ import {
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { nanoid } from "nanoid";
-import { billRepeats, choreRepeats, eventRepeats, isTimeZone, reminders as reminderChoices } from "./dates";
+import { billRepeats, choreRepeats, eventRepeats, isCityZone, isTimeZone, reminders as reminderChoices } from "./dates";
 import { formatCents, parseHundredths, splitTypes, toCents } from "./money";
 import { MAX_MESSAGE, moment, pushKinds, title, typedListingSchema, updateUserSchema } from "./rules";
 
@@ -266,6 +266,8 @@ export const insertHouseholdSchema = createInsertSchema(households, {
   updatedAt: true,
 });
 
+export const changeTimeZoneSchema = z.object({ timeZone: z.string().refine(isCityZone, "Choose a time zone from the list") });
+
 // Request bodies name every field they take and refuse the rest, so a form that
 // sends the wrong name finds out. The server fills in ids, the household and the author.
 const money = z.union([z.string(), z.number()]).transform((value, ctx) => {
@@ -274,6 +276,9 @@ const money = z.union([z.string(), z.number()]).transform((value, ctx) => {
   ctx.addIssue({ code: "custom", message: "Amounts cannot be negative or have more than two decimals" });
   return z.NEVER;
 });
+
+// The zone the times in a request were typed in, because the home's may change before it arrives.
+const typedIn = { timeZone: z.string().refine(isTimeZone, "There is no such time zone").optional() };
 
 export const insertChoreSchema = createInsertSchema(chores, {
   title,
@@ -292,7 +297,7 @@ export const insertChoreSchema = createInsertSchema(chores, {
   notes: true,
   subtasks: true,
   reminder: true,
-}).strict();
+}).extend(typedIn).strict();
 export const updateChoreSchema = insertChoreSchema.partial();
 
 export const insertExpenseSchema = createInsertSchema(expenses, {
@@ -349,7 +354,7 @@ export const insertCalendarEventSchema = createInsertSchema(calendarEvents, {
   repeats: true,
   allDay: true,
   notes: true,
-}).strict().refine(({ startDate, endDate }) => !endDate || endDate >= startDate, "The end is before the start");
+}).extend(typedIn).strict().refine(({ startDate, endDate }) => !endDate || endDate >= startDate, "The end is before the start");
 
 export const insertMessageSchema = z.object({
   content: z.string().trim().min(1, "Write something first").max(MAX_MESSAGE, `Messages can be up to ${MAX_MESSAGE} characters`),

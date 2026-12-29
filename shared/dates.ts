@@ -31,6 +31,11 @@ export function isTimeZone(zone: string): boolean {
   }
 }
 
+/** Zones people can choose: a city, or UTC. Browsers do not all know the same offsets and old codes. */
+export function isCityZone(zone: string): boolean {
+  return (zone === "UTC" || /^(?!Etc\/)[A-Z][A-Za-z]+\/\w/.test(zone)) && isTimeZone(zone);
+}
+
 export function wallTime(moment: Date | string, zone: string): WallTime {
   const parts = Object.fromEntries(formatFor(zone).formatToParts(new Date(moment)).map(({ type, value }) => [type, value]));
   return { date: `${parts.year.padStart(4, "0")}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
@@ -54,6 +59,11 @@ export function momentAt(wall: WallTime, zone: string): Date {
     return new Date(wanted - (count(wallTime(new Date(near), zone)) - near));
   });
   return count(wallTime(before, zone)) !== wanted && count(wallTime(after, zone)) === wanted ? after : before;
+}
+
+/** The moment when a clock in another zone shows what it shows here. */
+export function sameClock(moment: Date, from: string, to: string): Date {
+  return from === to ? moment : momentAt(wallTime(moment, from), to);
 }
 
 export function isDay(value: string | null): value is string {
@@ -150,6 +160,13 @@ export interface Occasion {
   repeats?: Repeats | null;
 }
 type At<T> = Omit<T, "startDate" | "endDate"> & { startDate: string; endDate: string | null };
+
+/** An event at the same clock times in another zone. One that clocks changing there would turn around has no length. */
+export function eventOnClock<T extends { startDate: Date; endDate?: Date | null }>(event: T, from: string, to: string) {
+  const startDate = sameClock(event.startDate, from, to);
+  const endDate = event.endDate ? sameClock(event.endDate, from, to) : null;
+  return { ...event, startDate, endDate: endDate && endDate < startDate ? startDate : endDate };
+}
 
 /** Whether an event would still be going on when it starts again. */
 export function outlastsRepeat({ startDate, endDate, repeats }: Occasion, zone: string): boolean {

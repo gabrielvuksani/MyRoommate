@@ -16,9 +16,9 @@ It runs in the browser and can be added to a phone's home screen.
 - **Room listings:** anyone can browse. You need an account to post.
 - **Notifications:** optional, and they work when the app is closed.
 
-People join a household with an invite code. Admins can remove members or delete the household. Anyone can delete their own account. The bills and messages they shared stay, marked "Former member".
+People join a household with an invite code. Admins can remove members, change the home's time zone or delete the household. Anyone can delete their own account. The bills and messages they shared stay, marked "Former member".
 
-A home has one time zone, taken from the browser of whoever sets it up. Days, due times and reminders follow it, wherever people are.
+A home has one time zone, taken from the browser of whoever sets it up. Days, due times and reminders follow it, wherever people are. When an admin changes it, clocks keep what they show: dinner at 7 PM stays at 7 PM.
 
 ## Run it
 

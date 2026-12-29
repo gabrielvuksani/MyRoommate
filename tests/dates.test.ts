@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  addDays, addMinutes, choreMoment, dayOf, daysBetween, eventMoment, firstDateFrom, isDay, isTimeZone, minutesBetween, momentAt,
-  nextBillDate, nextDateAfter, nextDueDate, occurrences, outlastsRepeat, reminderMoment, wallTime, type Repeats,
+  addDays, addMinutes, choreMoment, dayOf, daysBetween, eventMoment, eventOnClock, firstDateFrom, isDay, isTimeZone, minutesBetween,
+  momentAt, nextBillDate, nextDateAfter, nextDueDate, occurrences, outlastsRepeat, reminderMoment, sameClock, wallTime, type Repeats,
 } from "../shared/dates";
 import { dayOnly, dueLabel, eventTime, pastLabel, within, writeDate } from "../client/src/lib/dates";
 
@@ -31,6 +31,18 @@ describe.each(["America/Toronto", "Asia/Tokyo", "UTC"])("days at home, worked ou
       expect(at("2027-11-07", "01:30")).toBe("2027-11-07T05:30:00.000Z"); // the first of the two
       // In Santiago the hour after midnight is the one that is skipped.
       expect(wallTime(momentAt({ date: "2027-09-05", time: "00:00" }, "America/Santiago"), "America/Santiago")).toEqual({ date: "2027-09-05", time: "01:00" });
+    });
+
+    it("stay the same in another zone, and an event there never ends before it starts", () => {
+      const moved = (date: string, time: string, to: string) => sameClock(momentAt({ date, time }, TORONTO), TORONTO, to).toISOString();
+      expect(moved("2027-01-05", "19:00", "Europe/London")).toBe("2027-01-05T19:00:00.000Z");
+      expect(moved("2027-07-01", "19:00", "Europe/London")).toBe("2027-07-01T18:00:00.000Z");
+      expect(moved("2027-07-01", "00:00", "Pacific/Auckland")).toBe("2027-06-30T12:00:00.000Z");
+      // 2:45 is skipped in Toronto that night and moves to 3:45, which is after 3:15.
+      const night = { startDate: new Date("2027-03-14T02:45Z"), endDate: new Date("2027-03-14T03:15Z") };
+      const { startDate, endDate } = eventOnClock(night, "UTC", TORONTO);
+      expect([startDate, endDate].map((moment) => wallTime(moment!, TORONTO).time)).toEqual(["03:45", "03:45"]);
+      expect(eventOnClock({ startDate: night.startDate }, "UTC", TORONTO).endDate).toBeNull();
     });
 
     it("know a real time zone and a real day", () => {

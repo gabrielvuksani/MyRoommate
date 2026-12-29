@@ -44,8 +44,8 @@ import {
   type Debt,
 } from "@shared/schema";
 import {
-  addDays, choreMoment, dayOf, momentAt, MORNING, nextBillDate, nextDateAfter, nextDueDate, nextEventMoment, outlastsRepeat,
-  reminderMoment, type Reminder,
+  addDays, choreMoment, dayOf, eventOnClock, momentAt, MORNING, nextBillDate, nextDateAfter, nextDueDate, nextEventMoment,
+  outlastsRepeat, reminderMoment, sameClock, type Reminder,
 } from "@shared/dates";
 import { debtsFor, formatCents, splitEvenly, toCents, totalsFor } from "@shared/money";
 import { and, asc, desc, eq, exists, getTableColumns, gt, inArray, isNotNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
@@ -274,18 +274,18 @@ export class DatabaseStorage {
   }
 
   /**
-   * Keeps everyone from moving in or out until this is saved, and says who lives here. Whoever
-   * is saving has to be one of them. The timer is nobody. Take it before any other lock,
-   * because moving out holds the household first too.
+   * Keeps everyone from moving in or out and the clocks from changing until this is saved, and
+   * says who lives here. Whoever is saving has to be one of them. The timer is nobody. Take it
+   * before any other lock, because moving out holds the household first too.
    */
-  private async holdHome(tx: Transaction, householdId: string, userId: string | null) {
+  private async holdHome(tx: Transaction, householdId: string, userId: string | null, lock: "key share" | "update" = "key share") {
     const [home] = await tx
       .select({ timeZone: households.timeZone })
       .from(households)
       .where(eq(households.id, householdId))
-      .for("key share");
+      .for(lock);
     const members = await tx
-      .select({ userId: householdMembers.userId })
+      .select({ userId: householdMembers.userId, role: householdMembers.role })
       .from(householdMembers)
       .where(eq(householdMembers.householdId, householdId))
       .orderBy(asc(householdMembers.joinedAt), asc(householdMembers.id));
@@ -295,6 +295,7 @@ export class DatabaseStorage {
     return {
       timeZone: home.timeZone,
       members: ids,
+      isAdmin: members.some((member) => member.userId === userId && member.role === "admin"),
       requireAll(wanted: (string | null | undefined)[]) {
         if (wanted.some((id) => id && !ids.includes(id))) throw new HttpError(400, "Everyone involved must be in your household");
       },
@@ -347,6 +348,47 @@ export class DatabaseStorage {
     });
   }
 
+  /**
+   * Clocks at home keep what they show, so 7 PM stays 7 PM and the moment behind it moves.
+   * What has happened stays when it was. Bills only have days, and the timer asks for the zone.
+   */
+  async changeTimeZone(id: string, userId: string, timeZone: string): Promise<Household> {
+    return db.transaction(async (tx) => {
+      // Held for this alone: whoever is saving something finishes first, and the rest see the new zone.
+      const home = await this.holdHome(tx, id, userId, "update");
+      if (!home.isAdmin) throw new HttpError(403, "Only household admins can change the time zone");
+      const [household] = await tx.update(households).set({ timeZone, updatedAt: new Date() }).where(eq(households.id, id)).returning();
+      if (timeZone === home.timeZone) return household;
+
+      const due = (await tx.select().from(chores).where(and(eq(chores.householdId, id), isNotNull(chores.dueDate)))).map((chore) => ({
+        ...chore,
+        dueDate: sameClock(chore.dueDate!, home.timeZone, timeZone),
+        repeatsFrom: chore.repeatsFrom && sameClock(chore.repeatsFrom, home.timeZone, timeZone),
+      }));
+      const events = (await tx.select().from(calendarEvents).where(eq(calendarEvents.householdId, id))).map((event) =>
+        eventOnClock(event, home.timeZone, timeZone),
+      );
+      // updatedAt stays, because it says whether someone has done something with a chore.
+      await tx
+        .update(chores)
+        .set({ dueDate: sql`moved.first`, repeatsFrom: sql`moved.second` })
+        .from(movedRows(due.map((chore) => [chore.id, chore.dueDate, chore.repeatsFrom])))
+        .where(sql`${chores.id} = moved.id`);
+      await tx
+        .update(calendarEvents)
+        .set({ startDate: sql`moved.first`, endDate: sql`moved.second` })
+        .from(movedRows(events.map((event) => [event.id, event.startDate, event.endDate])))
+        .where(sql`${calendarEvents.id} = moved.id`);
+
+      // New ones, so the timer cannot finish an old one that it is sending right now.
+      const ours = (table: typeof chores | typeof calendarEvents) => tx.select({ id: table.id }).from(table).where(eq(table.householdId, id));
+      await tx.delete(reminders).where(or(inArray(reminders.choreId, ours(chores)), inArray(reminders.eventId, ours(calendarEvents))));
+      for (const chore of due) await this.remindOfChore(tx, chore, timeZone);
+      for (const event of events) await this.remindOfEvent(tx, event, timeZone);
+      return household;
+    });
+  }
+
   async getHouseholdMembers(householdId: string): Promise<HouseholdDetails["members"]> {
     return db
       .select({ ...getTableColumns(householdMembers), user: householdUser(users) })
@@ -383,8 +425,9 @@ export class DatabaseStorage {
   }
 
   // Chores
-  async createChore(householdId: string, userId: string, chore: InsertChore): Promise<Chore> {
+  async createChore(householdId: string, userId: string, { timeZone: typedIn, ...typed }: InsertChore): Promise<Chore> {
     return this.atHome(householdId, userId, async (tx, home) => {
+      const chore = { ...typed, dueDate: typed.dueDate && sameClock(typed.dueDate, typedIn ?? home.timeZone, home.timeZone) };
       home.requireAll([chore.assignedTo]);
       requireDueDate(chore);
       const isDone = chore.status === "done";
@@ -407,8 +450,14 @@ export class DatabaseStorage {
       .orderBy(asc(chores.createdAt));
   }
 
-  async updateChore(householdId: string, userId: string, id: string, updates: UpdateChore): Promise<Chore | undefined> {
+  async updateChore(
+    householdId: string,
+    userId: string,
+    id: string,
+    { timeZone: typedIn, ...updates }: UpdateChore,
+  ): Promise<Chore | undefined> {
     return this.atHome(householdId, userId, async (tx, home) => {
+      if (updates.dueDate) updates.dueDate = sameClock(updates.dueDate, typedIn ?? home.timeZone, home.timeZone);
       home.requireAll([updates.assignedTo]);
       const mine = and(eq(chores.id, id), eq(chores.householdId, householdId));
       const [before] = await tx.select().from(chores).where(mine).for("update");
@@ -431,17 +480,16 @@ export class DatabaseStorage {
       }
 
       const [updated] = await tx.update(chores).set(next).where(mine).returning();
-      if (isDone && !wasDone) return this.handOnRepeat(tx, updated, home.timeZone);
       if (wasDone !== isDone || updates.dueDate !== undefined || updates.reminder !== undefined) {
+        await tx.delete(reminders).where(eq(reminders.choreId, id));
         await this.remindOfChore(tx, updated, home.timeZone);
       }
-      return updated;
+      return isDone && !wasDone ? this.handOnRepeat(tx, updated, home.timeZone) : updated;
     });
   }
 
-  /** Once a chore is done, nobody needs reminding, and the next one of its series appears. */
+  /** Once a chore is done, the next one of its series appears. */
   private async handOnRepeat(tx: Transaction, done: Chore, timeZone: string): Promise<Chore> {
-    await tx.delete(reminders).where(eq(reminders.choreId, done.id));
     if (!done.repeats || !done.repeatsFrom || !done.dueDate) return done;
     const { title, description, assignedTo, priority, category, estimatedDuration, notes, subtasks, reminder, repeats, repeatsFrom } = done;
     const [next] = await tx
@@ -639,15 +687,17 @@ export class DatabaseStorage {
   }
 
   // Calendar
-  async createCalendarEvent(householdId: string, userId: string, event: InsertCalendarEvent): Promise<CalendarEvent> {
+  async createCalendarEvent(
+    householdId: string,
+    userId: string,
+    { timeZone: typedIn, ...typed }: InsertCalendarEvent,
+  ): Promise<CalendarEvent> {
     return this.atHome(householdId, userId, async (tx, home) => {
+      const event = eventOnClock(typed, typedIn ?? home.timeZone, home.timeZone);
       home.requireAll(event.attendees ?? []);
-      if (outlastsRepeat({ ...event, endDate: event.endDate ?? null }, home.timeZone)) {
-        throw new HttpError(400, "It is still going on when it starts again");
-      }
+      if (outlastsRepeat(event, home.timeZone)) throw new HttpError(400, "It is still going on when it starts again");
       const [created] = await tx.insert(calendarEvents).values({ ...event, householdId, createdBy: userId }).returning();
-      const nextTime = (after: Date) => nextEventMoment(created, after, home.timeZone);
-      await this.setReminder(tx, { eventId: created.id }, created.reminder, nextTime, home.timeZone);
+      await this.remindOfEvent(tx, created, home.timeZone);
       return created;
     });
   }
@@ -673,9 +723,13 @@ export class DatabaseStorage {
 
   // Reminders
   private async remindOfChore(tx: Transaction, chore: Chore, timeZone: string): Promise<void> {
+    if (chore.status === "done") return;
     const due = chore.dueDate && choreMoment(chore.dueDate, timeZone);
-    await tx.delete(reminders).where(eq(reminders.choreId, chore.id));
     await this.setReminder(tx, { choreId: chore.id }, chore.reminder, (after) => (due && due > after ? due : null), timeZone);
+  }
+
+  private async remindOfEvent(tx: Transaction, event: CalendarEvent, timeZone: string): Promise<void> {
+    await this.setReminder(tx, { eventId: event.id }, event.reminder, (after) => nextEventMoment(event, after, timeZone), timeZone);
   }
 
   /** Saves the first reminder that is still to come. One whose moment has passed already is not sent. */
@@ -891,6 +945,12 @@ export class DatabaseStorage {
       .innerJoin(householdMembers, eq(pushSubscriptions.userId, householdMembers.userId))
       .where(and(eq(householdMembers.householdId, householdId), eq(pushSubscriptions.isActive, true)));
   }
+}
+
+/** Two moments for each of many rows, to save in one go and not hold the home for long. */
+function movedRows(rows: [id: string, first: Date, second: Date | null][]) {
+  const json = JSON.stringify(rows.map(([id, first, second]) => ({ id, first, second })));
+  return sql`json_to_recordset(${json}::json) as moved(id uuid, first timestamptz, second timestamptz)`;
 }
 
 function requireDueDate({ repeats, reminder, dueDate }: { repeats?: unknown; reminder?: unknown; dueDate?: Date | null }) {

@@ -105,6 +105,7 @@ export function AddEvent() {
         title: event.title,
         description: event.description.trim(),
         ...times(),
+        timeZone: zone,
         type: event.type,
         allDay: event.allDay,
         location: event.location.trim(),

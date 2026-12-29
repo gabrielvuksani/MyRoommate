@@ -63,6 +63,7 @@ export function AddChore() {
         description: chore.description.trim(),
         assignedTo: chore.assignedTo,
         dueDate: dueMoment(),
+        timeZone: zone,
         priority: chore.priority,
         repeats: chore.repeats === "none" ? null : chore.repeats,
         category: chore.category,

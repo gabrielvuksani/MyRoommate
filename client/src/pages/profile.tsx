@@ -11,6 +11,7 @@ import { formatShortName } from "@/lib/nameUtils";
 import { notice } from "@/lib/notice";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useTheme } from "@/lib/ThemeProvider";
+import { zoneChoice } from "@/lib/time-zones";
 import BackButton from "@/components/back-button";
 import { Confirm } from "@/components/confirm";
 import { DeleteAccount } from "@/components/delete-account";
@@ -18,6 +19,7 @@ import { ErrorNote } from "@/components/error-note";
 import { Field } from "@/components/field";
 import { NotificationSettings } from "@/components/notification-settings";
 import { ProfileAvatar, QuickAvatar } from "@/components/ProfileAvatar";
+import { TimeZoneDialog } from "@/components/time-zone-dialog";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -225,7 +227,8 @@ function EditDialog({ label, title, fields, mutation }: EditDialogProps) {
 function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDetails>; userId: string }) {
   const [, setLocation] = useLocation();
   const [isCopied, setIsCopied] = useState(false);
-  const { members } = household;
+  const { members, timeZone } = household;
+  const { city, name: zoneName } = zoneChoice(timeZone);
   const isAdmin = members.some((member) => member.userId === userId && member.role === "admin");
   const isLastOne = members.length === 1;
 
@@ -279,6 +282,16 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
             {isCopied ? <Check size={16} style={{ color: "var(--positive)" }} aria-hidden /> : <Copy size={16} aria-hidden />}
           </button>
           <span role="status" className="sr-only">{isCopied && "Copied"}</span>
+        </div>
+      </div>
+      <div className="flex justify-between items-center gap-3 py-2" style={row}>
+        <span style={secondaryText}>Time Zone</span>
+        <div className="flex items-center gap-2 min-w-0 min-h-11">
+          <p className="text-right min-w-0">
+            <span className="block font-semibold break-words" style={primaryText}>{city}</span>
+            <span className="block text-sm" style={secondaryText}>{zoneName}</span>
+          </p>
+          {isAdmin && <TimeZoneDialog zone={timeZone} className={roundButton} />}
         </div>
       </div>
       {household.rentAmount && (

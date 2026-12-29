@@ -2,6 +2,7 @@ import type { Express } from "express";
 import { rateLimit } from "express-rate-limit";
 import { z } from "zod";
 import {
+  changeTimeZoneSchema,
   createExpenseRequestSchema,
   insertCalendarEventSchema,
   insertChoreSchema,
@@ -74,6 +75,14 @@ export function registerRoutes(app: Express) {
     const renamed = await storage.renameHousehold(household.id, req.user!.id, name);
     announce(household.id, "members");
     res.json(renamed);
+  }));
+
+  app.patch("/api/households/current/time-zone", isAuthenticated, route(async (req, res) => {
+    const { timeZone } = changeTimeZoneSchema.parse(req.body);
+    const { household } = await requireHousehold(req);
+    const changed = await storage.changeTimeZone(household.id, req.user!.id, timeZone);
+    announce(household.id, "members"); // Every time on every screen is written by this clock.
+    res.json(changed);
   }));
 
   app.delete("/api/households/current", isAuthenticated, route(async (req, res) => {
