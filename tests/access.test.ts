@@ -60,6 +60,19 @@ describe("other households", () => {
     expect((await us.get("/api/expenses")).body.find((e: any) => e.id === expense.id).splits[0].settled).toBe(false);
   });
 
+  it("cannot read our things", async () => {
+    const us = ours.admin.agent;
+    await us.post("/api/chores").send({ title: "Ours only" }).expect(200);
+    await us.post("/api/calendar").send({ title: "Ours only", startDate: "2027-02-01" }).expect(200);
+    await us.post("/api/messages").send({ content: "Ours only" }).expect(200);
+    await us.post("/api/expenses").send(bill(ours.admin.id, { [ours.member.id]: 40 }, { title: "Ours only" })).expect(200);
+    for (const path of ["chores", "calendar", "messages", "expenses"]) {
+      expect((await us.get(`/api/${path}`).expect(200)).text, path).toContain("Ours only");
+      expect((await theirs.admin.agent.get(`/api/${path}`).expect(200)).text, path).not.toContain("Ours only");
+    }
+    expect((await theirs.admin.agent.get("/api/balance").expect(200)).body).toEqual({ owedToYouCents: 0, youOweCents: 0 });
+  });
+
   it("cannot be given our chores or bills", async () => {
     const outsider = theirs.member.id;
     await ours.admin.agent.post("/api/chores").send({ title: "Mop", assignedTo: outsider }).expect(400);
@@ -119,6 +132,9 @@ describe("chat history", () => {
   it("can be read back a page at a time, and only at home", async () => {
     const { id: householdId } = ours.household;
     const sameMoment = new Date("2026-12-01T12:00:00Z");
+    await db.insert(messages).values({
+      householdId: theirs.household.id, userId: theirs.admin.id, content: "Theirs", createdAt: new Date("2026-11-01T12:00:00Z"),
+    });
     await db.insert(messages).values(
       Array.from({ length: 120 }, (_, i) => ({ householdId, userId: ours.admin.id, content: `Old ${i}`, createdAt: sameMoment })),
     );

@@ -1,5 +1,7 @@
 import type { Server } from "http";
 import request from "supertest";
+import { db } from "../server/db";
+import { householdMembers } from "../shared/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bill, connect, moveIn, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
 
@@ -75,6 +77,12 @@ describe("leaving a household", () => {
     await settle();
     expect(ben.received).toContainEqual({ type: "changed", what: "members" });
     ben.socket.close();
+  });
+
+  it("cannot leave someone in two homes, whatever the code does", async () => {
+    const { member } = await newHousehold(url, "Ana", "Ben");
+    const other = await newHousehold(url, "Cleo", "Dov");
+    await expect(db.insert(householdMembers).values({ householdId: other.household.id, userId: member.id })).rejects.toThrow();
   });
 
   it("does not hold an old removal against someone who has found a new home", async () => {

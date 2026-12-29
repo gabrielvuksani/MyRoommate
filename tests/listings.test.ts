@@ -90,7 +90,8 @@ describe("changing listings", () => {
 
   it("needs whole dollars, a rent above zero and an email", async () => {
     for (const wrong of [{ rent: 0 }, { rent: -500 }, { rent: 935.75 }, { utilities: -1 }, { utilities: 10.5 }, { contactInfo: "416-555-0199" }]) {
-      await post(ana, wrong).expect(400);
+      const { body } = await post(ana, wrong).expect(400);
+      expect(body.message, JSON.stringify(wrong)).toMatch(/whole dollars|more than zero|cannot be negative|valid email/);
     }
     expect((await post(ana, { utilities: 0 }).expect(200)).body.utilities).toBe(0);
   });
