@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spentBy } from "../client/src/lib/numbers";
 import { returnTo, signInPath } from "../client/src/lib/return-to";
+import { eventColor, eventType } from "../client/src/lib/categories";
 import { doneBy, sortChores, type ChoreRow } from "../client/src/lib/chores";
 import { findZones, homeClock, timeIn, zoneChoice, zoneChoices } from "../client/src/lib/time-zones";
 import { isCityZone } from "../shared/dates";
@@ -14,6 +15,11 @@ describe("what the dashboard counts", () => {
     ]);
     expect(Object.fromEntries(spent)).toEqual({ ana: 91000, ben: 8000 });
   });
+});
+
+it("an event has the color someone chose, or else the one of its kind", () => {
+  expect(eventColor({ color: "#10B981", type: "bill" })).toBe("#10B981");
+  expect(eventColor({ color: null, type: "bill" })).toBe(eventType("bill").color);
 });
 
 describe("the list of chores", () => {

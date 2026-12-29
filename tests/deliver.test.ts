@@ -126,7 +126,7 @@ describe("handing a push to its push service", () => {
     expect(asked).toEqual(["/redirect"]);
   });
 
-  it("gives up after ten seconds for everything together", async () => {
+  it("gives up after a few seconds for everything together", async () => {
     const started = Date.now();
     const results = await Promise.allSettled(["/closed", "/upgrade", "/silent", "/slow-headers"].map((path) => sendHere(path)));
     expect(results.map(({ status }) => status)).toEqual(Array(4).fill("rejected"));

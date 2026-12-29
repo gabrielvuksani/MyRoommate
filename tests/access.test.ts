@@ -199,5 +199,10 @@ describe("details people fill in", () => {
     await agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Mop", completedAt: "2026-01-01" }).expect(400);
     await agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z", eventType: "social" }).expect(400);
     await agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: null }).expect(400);
+    // The color ends up in the styles of everyone's calendar.
+    for (const [color, status] of [["#10B981", 200], [null, 200], ["red", 400], ["#fff", 400], ["#10B981;background:url(//evil.test)", 400]]) {
+      const { body } = await agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z", color }).expect(Number(status));
+      if (status === 200) expect(body.color).toBe(color);
+    }
   });
 });
