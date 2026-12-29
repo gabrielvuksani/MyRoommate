@@ -99,10 +99,7 @@ export default function Messages() {
 
   return (
     <div className="h-[100dvh] flex flex-col page-transition">
-      <div
-        className="fixed top-0 left-0 right-0 z-50"
-        style={{ backdropFilter: "blur(20px) saturate(1.8)", WebkitBackdropFilter: "blur(20px) saturate(1.8)" }}
-      >
+      <div className="chat-header fixed top-0 left-0 right-0 z-50">
         <div className="page-header bg-transparent max-w-[430px] mx-auto">
           <div className="flex items-center justify-between">
             <div>

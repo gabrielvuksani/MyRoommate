@@ -247,6 +247,11 @@ html {
   padding-top: 28px;
 }
 
+.chat-header {
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+}
+
 .messages-content {
   padding-top: calc(144px + env(safe-area-inset-top, 0px)); /* 9rem = 144px for messages */
 }
@@ -1388,10 +1393,12 @@ textarea.message-input:focus-visible {
 
 /* On a wide screen the page goes on beside the column, so a header with edges looks like a loose box. */
 @media (min-width: 640px) {
-  .floating-header .page-header {
+  .floating-header .page-header,
+  .chat-header .page-header {
     background: none;
   }
 
+  .chat-header,
   .floating-header,
   .floating-header.scrolled,
   .dark .floating-header.scrolled {
