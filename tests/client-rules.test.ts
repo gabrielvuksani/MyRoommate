@@ -45,6 +45,17 @@ describe("the list of time zones", () => {
     for (const { zone } of zoneChoices("Europe/Lisbon")) expect(isCityZone(zone), zone).toBe(true);
   });
 
+  it("never offers what the server would refuse, whatever this device is set to", () => {
+    for (const device of ["Etc/GMT+5", "Etc/UTC", "EST5EDT"]) {
+      process.env.TZ = device;
+      const choices = zoneChoices("Europe/Lisbon");
+      expect(choices.filter(({ zone }) => !isCityZone(zone)), device).toEqual([]);
+      expect(findZones(choices, "utc").map(({ zone }) => zone), device).toEqual(["UTC"]);
+    }
+    // The one in use stays on the list, even if nobody could choose it today.
+    expect(zoneChoices("Etc/GMT+5")[0].zone).toBe("Etc/GMT+5");
+  });
+
   it("finds a city by its name, old or new, however it is typed", () => {
     for (const typed of ["new york", "New_York", " york new "]) expect(search(typed), typed).toEqual(["New York"]);
     for (const typed of ["sao paulo", "São Paulo"]) expect(search(typed), typed).toEqual(["Sao Paulo"]);

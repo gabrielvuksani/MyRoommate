@@ -57,7 +57,7 @@ export function zoneChoice(zone: string): ZoneChoice {
 export function zoneChoices(current: string): ZoneChoice[] {
   const all = ["UTC", ...Intl.supportedValuesOf("timeZone")].filter(isCityZone).map(zoneChoice);
   all.sort((a, b) => a.city.localeCompare(b.city));
-  const first = [current, deviceZone()].map(zoneChoice);
+  const first = [current, ...[deviceZone()].filter(isCityZone)].map(zoneChoice);
   // Once for each city, because the same one can be there under its old and its new name.
   const seen = new Set<string>();
   return [...first, ...all].filter(({ city }) => !seen.has(city) && seen.add(city));
