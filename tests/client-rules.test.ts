@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spentBy } from "../client/src/lib/numbers";
 import { returnTo, signInPath } from "../client/src/lib/return-to";
-import { eventColor, eventType } from "../client/src/lib/categories";
+import { eventColor, eventColors, eventType, eventTypes } from "../client/src/lib/categories";
+import { inSentence } from "../client/src/lib/dates";
 import { doneBy, sortChores, type ChoreRow } from "../client/src/lib/chores";
 import { findZones, homeClock, timeIn, zoneChoice, zoneChoices } from "../client/src/lib/time-zones";
 import { isCityZone } from "../shared/dates";
@@ -20,6 +21,15 @@ describe("what the dashboard counts", () => {
 it("an event has the color someone chose, or else the one of its kind", () => {
   expect(eventColor({ color: "#10B981", type: "bill" })).toBe("#10B981");
   expect(eventColor({ color: null, type: "bill" })).toBe(eventType("bill").color);
+});
+
+it("every kind of event starts with one of the colors on offer", () => {
+  expect(eventTypes.filter(({ color }) => !(color in eventColors))).toEqual([]);
+});
+
+it("a day in a sentence has a small letter, and a month keeps its capital", () => {
+  const labels = ["Today", "Tomorrow", "Yesterday", "In 3 days", "2 days ago", "Jan 12", "Dec 15, 2025"];
+  expect(labels.map(inSentence)).toEqual(["today", "tomorrow", "yesterday", "in 3 days", "2 days ago", "Jan 12", "Dec 15, 2025"]);
 });
 
 describe("the list of chores", () => {

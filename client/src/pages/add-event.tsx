@@ -9,7 +9,7 @@ import {
 } from "@shared/dates";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
 import { useReminderProblem } from "@/hooks/use-reminder-problem";
-import { eventTypes } from "@/lib/categories";
+import { eventColors, eventType, eventTypes } from "@/lib/categories";
 import { refresh } from "@/lib/live";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
@@ -21,10 +21,6 @@ import { FormSection } from "@/components/form-section";
 import { SubmitBar } from "@/components/submit-bar";
 import { Switch } from "@/components/ui/switch";
 
-const colors = {
-  "#3B82F6": "Blue", "#10B981": "Green", "#F59E0B": "Amber", "#EF4444": "Red", "#EC4899": "Pink",
-  "#8B5CF6": "Purple", "#6366F1": "Indigo", "#14B8A6": "Teal", "#F97316": "Orange", "#6B7280": "Gray",
-};
 const DAY = 24 * 60;
 const longText = "w-full min-h-[100px] p-4 rounded-xl resize-none text-base";
 
@@ -103,7 +99,9 @@ export function AddEvent() {
   const nextMoment = isComplete ? nextEventMoment({ ...times(), repeats, allDay: event.allDay }, new Date(), zone) : null;
   // With no next time at all, it has already taken place.
   const isTooLate = !!reminder && isComplete && (!nextMoment || reminderMoment(nextMoment, reminder, zone) <= new Date());
-  const clockNote = homeClock(zone, isComplete ? times().startDate : new Date());
+  // Each for its own moment, because clocks may change in between.
+  const startNote = event.allDay ? null : homeClock(zone, startMissing ? new Date() : momentAt(start, zone));
+  const endNote = homeClock(zone, (isComplete && times().endDate) || new Date());
 
   const livesHere = new Set(members.map((member) => member.userId));
   const choices = [
@@ -181,7 +179,7 @@ export function AddEvent() {
             label="Type"
             hideLabel
             value={event.type}
-            onChange={(type) => update({ type, color: eventTypes.find((t) => t.value === type)?.color.toUpperCase() ?? event.color })}
+            onChange={(type) => update({ type, color: eventType(type).color })}
             options={eventTypes.map((t) => [t.value, t.label])}
           />
         </FormSection>
@@ -198,7 +196,7 @@ export function AddEvent() {
             {(field) => <input {...field} type="date" value={start.date} onChange={(e) => changeStart({ date: e.target.value })} className={inputClass} />}
           </Field>
           {!event.allDay && (
-            <Field label="Start Time" error={triedToSave && !start.time && "Choose a time"} hint={clockNote}>
+            <Field label="Start Time" error={triedToSave && !start.time && "Choose a time"} hint={startNote}>
               {(field) => <input {...field} type="time" value={start.time} onChange={(e) => changeStart({ time: e.target.value })} className={inputClass} />}
             </Field>
           )}
@@ -206,7 +204,7 @@ export function AddEvent() {
             {(field) => <input {...field} type="date" value={end.date} onChange={(e) => changeEnd({ date: e.target.value })} className={inputClass} />}
           </Field>
           {!event.allDay && hasEnd && (
-            <Field label="End Time" error={triedToSave && endTimeMissing && "Choose a time, or clear the end date"} hint={clockNote}>
+            <Field label="End Time" error={triedToSave && endTimeMissing && "Choose a time, or clear the end date"} hint={endNote}>
               {(field) => <input {...field} type="time" value={end.time} onChange={(e) => changeEnd({ time: e.target.value })} className={inputClass} />}
             </Field>
           )}
@@ -277,7 +275,7 @@ export function AddEvent() {
           <fieldset>
             <legend className="text-sm font-medium mb-2" style={{ color: "var(--text-secondary)" }}>Event Color</legend>
             <div className="flex flex-wrap gap-3">
-              {Object.entries(colors).map(([color, name]) => (
+              {Object.entries(eventColors).map(([color, name]) => (
                 <button
                   key={color}
                   type="button"

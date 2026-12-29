@@ -52,6 +52,7 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
   const canUpload = useCanUploadAvatar();
   // Without either there is only the color to choose, so the menu goes straight there.
   const hasPhotoOptions = canUpload || !!user.profileImageUrl;
+  const ButtonIcon = hasPhotoOptions ? Camera : Palette;
 
   const change = useMutation({
     mutationFn: async (next: { photo: File | null } | { color: string }) => {
@@ -81,7 +82,7 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
           {change.isPending ? (
             <span className="w-3 h-3 border border-gray-300 border-t-blue-500 rounded-full animate-spin" />
           ) : (
-            <Camera size={14} aria-hidden />
+            <ButtonIcon size={14} aria-hidden />
           )}
         </span>
       </button>

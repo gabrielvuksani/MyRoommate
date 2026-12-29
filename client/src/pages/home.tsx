@@ -11,7 +11,7 @@ import { useAuth } from "@/hooks/use-auth";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
 import { eventColor } from "@/lib/categories";
 import { doneBy } from "@/lib/chores";
-import { dueLabel, eventsDuring, eventTime } from "@/lib/dates";
+import { dueLabel, eventsDuring, eventTime, inSentence } from "@/lib/dates";
 import { listingPaths, type Listing } from "@/lib/listings";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
@@ -258,7 +258,7 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
                   key={chore.id}
                   color="#10b981"
                   title={chore.title}
-                  text={chore.dueDate ? `Due ${dueLabel(dayOf(chore.dueDate, zone), today).toLowerCase()}` : "No due date"}
+                  text={chore.dueDate ? `Due ${inSentence(dueLabel(dayOf(chore.dueDate, zone), today))}` : "No due date"}
                 />
               ))}
             </TodayList>

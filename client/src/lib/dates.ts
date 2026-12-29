@@ -51,6 +51,9 @@ export function pastLabel(day: string, today: string): string {
   return days < 7 ? `${days} days ago` : writeDate(day, today);
 }
 
+/** A label from above in the middle of a sentence: "Due today", but "Due Jan 12". */
+export const inSentence = (label: string): string => label.replace(/^(Today|Tomorrow|Yesterday|In)\b/, (word) => word.toLowerCase());
+
 export type Period = "week" | "month" | "all";
 
 /** Whether a day falls in the calendar week or month of today. Weeks start on Sunday. */

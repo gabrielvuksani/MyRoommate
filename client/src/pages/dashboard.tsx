@@ -7,7 +7,7 @@ import { showMoney, toCents } from "@shared/money";
 import type { CalendarEventDetails, ChoreDetails, ExpenseDetails, HouseholdDetails, Sent } from "@shared/schema";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
 import { doneBy } from "@/lib/chores";
-import { eventsDuring, pastLabel, within, type Period } from "@/lib/dates";
+import { eventsDuring, inSentence, pastLabel, within, type Period } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
 import { spentBy } from "@/lib/numbers";
 import { Amount } from "@/components/amount";
@@ -169,7 +169,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm truncate" style={primaryText}>{title}</p>
-                  <p className="text-xs" style={secondaryText}>{who}, {pastLabel(day, today).toLowerCase()}</p>
+                  <p className="text-xs" style={secondaryText}>{who}, {inSentence(pastLabel(day, today))}</p>
                 </div>
               </li>
             ))}
@@ -217,10 +217,11 @@ function Metric({ href, Icon, color, label, value, detail }: { href: string; Ico
   return (
     <Link href={href} className="block h-full rounded-[20px]">
       <Card className="glass-card h-full">
-        <CardContent className="p-5">
+        {/* A little tighter on the narrowest phones, where a long word would push the icon to the edge. */}
+        <CardContent className="p-5 [@media(max-width:359px)]:p-4">
           <div className="flex items-start justify-between gap-2">
             <p className="text-xs font-medium" style={secondaryText}>{label}</p>
-            <div className={`w-10 h-10 shrink-0 bg-gradient-to-br ${color} rounded-xl flex items-center justify-center`}>
+            <div className={`w-10 h-10 [@media(max-width:359px)]:w-8 [@media(max-width:359px)]:h-8 shrink-0 bg-gradient-to-br ${color} rounded-xl flex items-center justify-center`}>
               <Icon className="w-5 h-5 text-white" aria-hidden />
             </div>
           </div>

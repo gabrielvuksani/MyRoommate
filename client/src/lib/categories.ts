@@ -42,6 +42,12 @@ export const expenseCategories: Category[] = [
 ];
 export const expenseCategory = pick(expenseCategories, "other");
 
+/** The colors on offer for an event. */
+export const eventColors: Record<string, string> = {
+  "#3B82F6": "Blue", "#10B981": "Green", "#F59E0B": "Amber", "#EF4444": "Red", "#EC4899": "Pink",
+  "#8B5CF6": "Purple", "#6366F1": "Indigo", "#14B8A6": "Teal", "#F97316": "Orange", "#6B7280": "Gray",
+};
+/** Each starts with one of those. */
 export const eventTypes: Category[] = [
   { value: "meeting", label: "Meeting", Icon: Users, color: "#3B82F6" },
   { value: "appointment", label: "Appointment", Icon: Briefcase, color: "#10B981" },
@@ -51,7 +57,7 @@ export const eventTypes: Category[] = [
   { value: "travel", label: "Travel", Icon: Plane, color: "#6366F1" },
   { value: "workout", label: "Workout", Icon: Dumbbell, color: "#14B8A6" },
   { value: "study", label: "Study", Icon: StickyNote, color: "#F97316" },
-  { value: "rent", label: "Rent", Icon: House, color: "#7c3aed" },
+  { value: "rent", label: "Rent", Icon: House, color: "#8B5CF6" },
   { value: "other", label: "Other", Icon: CalendarDays, color: "#6B7280" },
 ];
 export const eventType = pick(eventTypes, "other");
