@@ -4,18 +4,19 @@ import {
   useMutation,
   UseMutationResult,
 } from "@tanstack/react-query";
-import { User, LoginData, RegisterData } from "@shared/schema";
+import type { SessionUser, LoginData, RegisterData } from "@shared/schema";
 import { getQueryFn, apiRequest, queryClient } from "../lib/queryClient";
 import { AuthTransition } from "../lib/authTransition";
 import { PersistentLoading } from "../lib/persistentLoading";
+import { unifiedNotifications } from "../lib/unified-notifications";
 
 type AuthContextType = {
-  user: User | null;
+  user: SessionUser | null;
   isLoading: boolean;
   error: Error | null;
-  loginMutation: UseMutationResult<User, Error, LoginData>;
+  loginMutation: UseMutationResult<SessionUser, Error, LoginData>;
   logoutMutation: UseMutationResult<void, Error, void>;
-  registerMutation: UseMutationResult<User, Error, RegisterData>;
+  registerMutation: UseMutationResult<SessionUser, Error, RegisterData>;
 };
 
 export const AuthContext = createContext<AuthContextType | null>(null);
@@ -25,7 +26,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     data: user,
     error,
     isLoading,
-  } = useQuery<User | undefined, Error>({
+  } = useQuery<SessionUser | undefined, Error>({
     queryKey: ["/api/user"],
     queryFn: getQueryFn({ on401: "returnNull" }),
   });
@@ -39,24 +40,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return await res.json();
     },
-    onSuccess: async (user: User) => {
+    onSuccess: async (user: SessionUser) => {
       // Show persistent loading overlay
       PersistentLoading.show("Setting up your account...");
       // Mark authentication transition in progress
       AuthTransition.setInProgress();
       // Set user data immediately for instant UI update
       queryClient.setQueryData(["/api/user"], user);
-      
-      // Automatically set up push notifications after successful login
-      try {
-        const { notificationService } = await import('@/lib/notifications');
-        await notificationService.init();
-        if (notificationService.getPermissionStatus() === 'granted') {
-          await notificationService.subscribeToPush();
-        }
-      } catch (error) {
-        // Silent fail for notification setup
-      }
       
       // Redirect using window.location (consistent with logout, works for PWA and browser)
       window.location.href = "/";
@@ -75,7 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       return await res.json();
     },
-    onSuccess: (user: User) => {
+    onSuccess: (user: SessionUser) => {
       // Show persistent loading overlay
       PersistentLoading.show("Setting up your account...");
       // Mark authentication transition in progress
@@ -94,6 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const logoutMutation = useMutation({
     mutationFn: async () => {
+      await unifiedNotifications.forgetDevice();
       const res = await apiRequest("POST", "/api/logout");
       if (!res.ok) {
         throw new Error("Logout failed");

@@ -1,3 +1,4 @@
+import { dayOnly } from "@/lib/dates";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useRoute } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
@@ -292,7 +293,7 @@ export default function ListingDetail() {
               </Badge>
               <Badge className="text-sm px-3 py-1 bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 border-0">
                 <Calendar className="w-3 h-3 mr-1" />
-                Available from {format(new Date(typedListing.availableFrom), 'MMM d, yyyy')}
+                Available from {dayOnly(typedListing.availableFrom)}
               </Badge>
             </div>
 

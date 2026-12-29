@@ -1,9 +1,11 @@
+import { expenseCategories } from "@/lib/categories";
+import { todayForInput } from "@/lib/dates";
+import { splitByWeight, splitEvenly } from "@shared/money";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { ArrowLeft, DollarSign, Users, Calendar, Plus, Minus } from "lucide-react";
 import { apiRequest } from "../lib/queryClient";
-import { notificationService } from '../lib/notifications';
 import { Card, CardContent } from "@/components/ui/card";
 import BackButton from "@/components/back-button";
 import {
@@ -24,7 +26,7 @@ export default function AddExpense() {
     amount: "",
     category: "",
     description: "",
-    date: new Date().toISOString().split('T')[0],
+    date: todayForInput(),
     splitType: "equal",
     paidBy: "",
     customSplits: {} as Record<string, string>,
@@ -75,24 +77,21 @@ export default function AddExpense() {
       const totalAmount = parseFloat(expenseData.amount);
       
       if (expenseData.splitType === "equal") {
-        const amountPerPerson = (totalAmount / (household as any).members.length).toFixed(2);
-        splits = (household as any).members.map((member: any) => ({
-          userId: member.userId,
-          amount: amountPerPerson,
-        }));
+        const members = (household as any).members;
+        const shares = splitEvenly(totalAmount, members.length);
+        splits = members.map((member: any, i: number) => ({ userId: member.userId, amount: shares[i] }));
       } else if (expenseData.splitType === "custom") {
         splits = (household as any).members.map((member: any) => ({
           userId: member.userId,
           amount: expenseData.customSplits[member.userId] || "0",
         }));
       } else if (expenseData.splitType === "percentage") {
-        splits = (household as any).members.map((member: any) => {
-          const percentage = parseFloat(expenseData.customSplits[member.userId] || "0") / 100;
-          return {
-            userId: member.userId,
-            amount: (totalAmount * percentage).toFixed(2),
-          };
-        });
+        const members = (household as any).members;
+        const shares = splitByWeight(
+          totalAmount,
+          members.map((member: any) => parseFloat(expenseData.customSplits[member.userId] || "0")),
+        );
+        splits = members.map((member: any, i: number) => ({ userId: member.userId, amount: shares[i] }));
       }
 
       await apiRequest("POST", "/api/expenses", {
@@ -242,16 +241,9 @@ export default function AddExpense() {
               <SelectValue placeholder="Select category..." />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="groceries">🛒 Groceries</SelectItem>
-              <SelectItem value="utilities">⚡ Utilities</SelectItem>
-              <SelectItem value="rent">🏠 Rent</SelectItem>
-              <SelectItem value="internet">📶 Internet</SelectItem>
-              <SelectItem value="transportation">🚗 Transportation</SelectItem>
-              <SelectItem value="dining">🍽️ Dining</SelectItem>
-              <SelectItem value="entertainment">🎬 Entertainment</SelectItem>
-              <SelectItem value="cleaning">🧽 Cleaning</SelectItem>
-              <SelectItem value="maintenance">🔧 Maintenance</SelectItem>
-              <SelectItem value="other">📝 Other</SelectItem>
+              {expenseCategories.map((category) => (
+                <SelectItem key={category.value} value={category.value}>{category.label}</SelectItem>
+              ))}
             </SelectContent>
           </Select>
 

@@ -1,6 +1,8 @@
 import { useState, useMemo } from "react";
 import { Clock, Calendar, User, CheckCircle2, Circle, PlayCircle, AlertTriangle, Trash2, ChevronDown, Timer, Bell, Repeat, Tag, FileText } from "lucide-react";
 import { useLocation } from "wouter";
+import { choreCategory } from "@/lib/categories";
+import { dueLabel } from "@/lib/dates";
 
 interface ChoresBoardProps {
   chores: any[];
@@ -72,47 +74,6 @@ export default function ChoreBoard({ chores, onUpdateChore, onDeleteChore }: Cho
     }
   };
 
-  const getPriorityEmoji = (priority: string) => {
-    switch (priority?.toLowerCase()) {
-      case 'urgent': return '🔴';
-      case 'high': return '🟠';
-      case 'medium': return '🟡';
-      case 'low': return '🟢';
-      default: return '🟢';
-    }
-  };
-
-  const getCategoryEmoji = (category: string) => {
-    const categories: { [key: string]: string } = {
-      general: '🏠',
-      kitchen: '🍳',
-      bathroom: '🚿',
-      bedroom: '🛏️',
-      living: '🛋️',
-      outdoor: '🌿',
-      laundry: '👔',
-      maintenance: '🔧',
-      shopping: '🛒',
-      finance: '💰'
-    };
-    return categories[category?.toLowerCase()] || '🏠';
-  };
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffTime = date.getTime() - now.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    
-    if (diffDays === 0) return 'Today';
-    if (diffDays === 1) return 'Tomorrow';
-    if (diffDays === -1) return 'Yesterday';
-    if (diffDays < -1) return `${Math.abs(diffDays)} days overdue`;
-    if (diffDays > 1 && diffDays <= 7) return `In ${diffDays} days`;
-    
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  };
-
   const formatTime = (dateString: string) => {
     const date = new Date(dateString);
     const hours = date.getHours();
@@ -161,6 +122,9 @@ export default function ChoreBoard({ chores, onUpdateChore, onDeleteChore }: Cho
                   const nextStatus = chore.status === 'todo' ? 'doing' : chore.status === 'doing' ? 'done' : 'todo';
                   onUpdateChore(chore.id, { status: nextStatus });
                 }}
+                aria-label={
+                  chore.status === 'todo' ? `Start ${chore.title}` : chore.status === 'doing' ? `Mark ${chore.title} as done` : `Reopen ${chore.title}`
+                }
                 className="p-2 rounded-xl flex-shrink-0 transition-all hover:scale-105 active:scale-95"
                 style={{
                   background: statusConfig.bg,
@@ -188,7 +152,7 @@ export default function ChoreBoard({ chores, onUpdateChore, onDeleteChore }: Cho
                     {chore.dueDate && (
                       <div className={`flex items-center gap-1 ${isOverdue ? 'text-red-600 dark:text-red-400 font-medium' : ''}`}>
                         <Calendar size={12} />
-                        <span>{formatDate(chore.dueDate)}</span>
+                        <span>{isOverdue ? `Overdue: ${dueLabel(chore.dueDate)}` : dueLabel(chore.dueDate)}</span>
                       </div>
                     )}
                   </div>
@@ -198,11 +162,12 @@ export default function ChoreBoard({ chores, onUpdateChore, onDeleteChore }: Cho
             
             {/* Priority and category - simplified for non-expanded view */}
             <div className="flex items-center gap-2">
-              {/* Priority emoji */}
-              <span className="text-lg">{getPriorityEmoji(chore.priority)}</span>
-              
-              {/* Category emoji */}
-              <span className="text-lg">{getCategoryEmoji(chore.category)}</span>
+              {["high", "urgent"].includes(chore.priority) && chore.status !== "done" && (
+                <span className="flex items-center gap-1 text-xs font-medium text-orange-700 dark:text-orange-300">
+                  <AlertTriangle size={14} aria-hidden />
+                  {chore.priority === "urgent" ? "Urgent" : "High"}
+                </span>
+              )}
               
               {/* Expandable arrow */}
               <ChevronDown 
@@ -244,7 +209,7 @@ export default function ChoreBoard({ chores, onUpdateChore, onDeleteChore }: Cho
                         : 'text-gray-900 dark:text-white'
                     }`}>
                       <Calendar size={12} className="text-gray-500" />
-                      {formatDate(chore.dueDate)}
+                      {dueLabel(chore.dueDate)}
                     </p>
                   </div>
                 )}
@@ -253,7 +218,7 @@ export default function ChoreBoard({ chores, onUpdateChore, onDeleteChore }: Cho
                   <div>
                     <span className="text-gray-500 dark:text-gray-400">Category</span>
                     <p className="font-medium text-gray-900 dark:text-white">
-                      {getCategoryEmoji(chore.category)}  {chore.category.charAt(0).toUpperCase() + chore.category.slice(1)}
+                      {choreCategory(chore.category).label}
                     </p>
                   </div>
                 )}
@@ -262,7 +227,7 @@ export default function ChoreBoard({ chores, onUpdateChore, onDeleteChore }: Cho
                   <div>
                     <span className="text-gray-500 dark:text-gray-400">Priority</span>
                     <p className="font-medium text-gray-900 dark:text-white">
-                      {getPriorityEmoji(chore.priority)}  {chore.priority.charAt(0).toUpperCase() + chore.priority.slice(1)}
+                      {chore.priority.charAt(0).toUpperCase() + chore.priority.slice(1)}
                     </p>
                   </div>
                 )}

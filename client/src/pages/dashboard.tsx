@@ -91,7 +91,7 @@ export default function Dashboard() {
                 No Household Data
               </h3>
               <p className="text-sm mb-6" style={{ color: 'var(--text-secondary)' }}>
-                Join or create a household to view detailed analytics and insights about your shared living.
+                Join or create a household to see this.
               </p>
               <button
                 onClick={() => setLocation("/")}

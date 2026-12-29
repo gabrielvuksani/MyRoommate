@@ -127,8 +127,8 @@
   /* Toggle/Switch specific */
   --toggle-bg: rgba(0, 0, 0, 0.16);
   --toggle-bg-hover: rgba(0, 0, 0, 0.20);
-  --text-secondary: #8E8E93;
-  --text-tertiary: #C7C7CC;
+  --text-secondary: #5F6368;
+  --text-tertiary: #6E6E73;
   --text-inverse: #FFFFFF;
   
   --border: rgba(0, 0, 0, 0.06);

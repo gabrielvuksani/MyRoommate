@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import BackButton from "@/components/back-button";
+import { choreCategories, priorities } from "@/lib/categories";
+import { localMoment, todayForInput } from "@/lib/dates";
 
 interface NewChore {
   title: string;
@@ -47,7 +49,7 @@ export function AddChore() {
   const [, navigate] = useLocation();
   const queryClient = useQueryClient();
   const [headerScrolled, setHeaderScrolled] = useState(false);
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayForInput();
   
   const [newChore, setNewChore] = useState<NewChore>({
     title: "",
@@ -98,9 +100,7 @@ export function AddChore() {
       title: newChore.title.trim(),
       description: newChore.description.trim(),
       assignedTo: newChore.assignedTo,
-      dueDate: newChore.dueTime 
-        ? `${newChore.dueDate}T${newChore.dueTime}:00` 
-        : `${newChore.dueDate}T23:59:00`,
+      dueDate: localMoment(newChore.dueDate, newChore.dueTime || "23:59"),
       priority: newChore.priority,
       recurrence: newChore.recurrence || null,
       status: "todo",
@@ -136,18 +136,6 @@ export function AddChore() {
     });
   };
 
-  const choreCategories = [
-    { value: "general", label: "🏠 General", icon: "🏠" },
-    { value: "kitchen", label: "🍳 Kitchen", icon: "🍳" },
-    { value: "bathroom", label: "🚿 Bathroom", icon: "🚿" },
-    { value: "bedroom", label: "🛏️ Bedroom", icon: "🛏️" },
-    { value: "living", label: "🛋️ Living Room", icon: "🛋️" },
-    { value: "outdoor", label: "🌿 Outdoor", icon: "🌿" },
-    { value: "laundry", label: "👔 Laundry", icon: "👔" },
-    { value: "maintenance", label: "🔧 Maintenance", icon: "🔧" },
-    { value: "shopping", label: "🛒 Shopping", icon: "🛒" },
-    { value: "finance", label: "💰 Finance", icon: "💰" }
-  ];
 
   return (
     <div className="page-container page-transition">
@@ -268,10 +256,9 @@ export function AddChore() {
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="low">🟢 Low Priority</SelectItem>
-                <SelectItem value="medium">🟡 Medium Priority</SelectItem>
-                <SelectItem value="high">🟠 High Priority</SelectItem>
-                <SelectItem value="urgent">🔴 Urgent</SelectItem>
+                {priorities.map((priority) => (
+                  <SelectItem key={priority.value} value={priority.value}>{priority.label} priority</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </CardContent>

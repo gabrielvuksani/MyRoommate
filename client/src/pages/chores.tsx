@@ -4,7 +4,6 @@ import { Button } from "@/components/ui/button";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
-import { notificationService } from "@/lib/notifications";
 
 import ChoreBoard from "@/components/chore-board";
 import { Plus } from "lucide-react";
@@ -55,16 +54,8 @@ export default function Chores() {
       const response = await apiRequest("PATCH", `/api/chores/${id}`, updates);
       return response.json();
     },
-    onSuccess: (_, { id, updates }) => {
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/chores"] });
-      
-      // Send notification for chore completion
-      if (updates.status === 'done') {
-        const chore = (chores as any[]).find((c: any) => c.id === id);
-        if (chore && chore.title) {
-          notificationService.showChoreNotification(`✅ ${chore.title} completed!`);
-        }
-      }
     },
     onError: (error) => {
       console.error('Error updating chore:', error);

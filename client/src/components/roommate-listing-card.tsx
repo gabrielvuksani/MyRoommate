@@ -1,10 +1,10 @@
+import { dayOnly } from "@/lib/dates";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { MapPin, Calendar, Home, User, DollarSign, Star } from "lucide-react";
 import { formatDisplayName, getProfileInitials } from "@/lib/nameUtils";
 import { QuickAvatar } from "@/components/ProfileAvatar";
-import { format } from "date-fns";
 import { useLocation } from "wouter";
 import { memo } from "react";
 
@@ -98,7 +98,7 @@ function RoommateListingCard({ listing, onContact, compact = false }: RoommateLi
           {/* Available Date */}
           <div className="flex items-center text-sm" style={{ color: 'var(--text-secondary)' }}>
             <Calendar className="w-4 h-4 mr-1 flex-shrink-0" />
-            <span>Available {format(new Date(listing.availableFrom), 'MMM d, yyyy')}</span>
+            <span>Available {dayOnly(listing.availableFrom)}</span>
           </div>
 
           {/* Creator Info and Contact */}

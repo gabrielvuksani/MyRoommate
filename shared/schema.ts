@@ -99,6 +99,7 @@ export const expenses = pgTable("expenses", {
   title: varchar("title", { length: 255 }).notNull(),
   amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
   paidBy: varchar("paid_by").references(() => users.id),
+  date: date("date"), // the day it was spent
   category: varchar("category"),
   splitType: varchar("split_type").default("equal"), // equal, custom, percentage
   receiptUrl: varchar("receipt_url"),
@@ -166,20 +167,18 @@ export const shoppingItems = pgTable("shopping_items", {
 });
 
 // Push notification subscriptions
+// One row per device. The endpoint belongs to whoever signed in on it last, so a
+// shared phone never keeps receiving the previous person's notifications.
 export const pushSubscriptions = pgTable("push_subscriptions", {
   id: uuid("id").primaryKey().defaultRandom(),
   userId: varchar("user_id").references(() => users.id).notNull(),
   endpoint: text("endpoint").notNull().unique(),
-  keys: jsonb("keys").notNull(), // {p256dh, auth}
-  deviceInfo: jsonb("device_info"), // {browser, os, device}
-  active: boolean("active").default(true).notNull(),
-  lastActive: timestamp("last_active").defaultNow(),
+  p256dhKey: text("p256dh_key").notNull(),
+  authKey: text("auth_key").notNull(),
+  isActive: boolean("is_active").default(true).notNull(),
   createdAt: timestamp("created_at").defaultNow(),
-  updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [
   index("idx_push_subscriptions_user_id").on(table.userId),
-  index("idx_push_subscriptions_endpoint").on(table.endpoint),
-  index("idx_push_subscriptions_active").on(table.active)
 ]);
 
 export const roommateListings = pgTable("roommate_listings", {
@@ -341,65 +340,102 @@ export const insertHouseholdSchema = createInsertSchema(households).omit({
   updatedAt: true,
 });
 
-export const insertChoreSchema = createInsertSchema(chores).omit({
+// Request bodies. The server fills in ids, the household and the author, so a
+// client can never set them.
+const optionalDate = z.coerce.date().nullish();
+const money = z.coerce.number().finite().nonnegative().max(99_999_999).transform((n) => n.toFixed(2));
+
+export const insertChoreSchema = createInsertSchema(chores, {
+  dueDate: optionalDate,
+  completedAt: optionalDate,
+  assignedTo: z.string().nullish().transform((id) => (id === "" ? null : id)),
+}).omit({
   id: true,
+  householdId: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export const updateChoreSchema = insertChoreSchema.partial();
+
+export const insertExpenseSchema = createInsertSchema(expenses, {
+  amount: money.refine((n) => Number(n) > 0, "Amount must be more than zero"),
+  paidBy: z.string().min(1),
+}).omit({
+  id: true,
+  householdId: true,
   createdAt: true,
   updatedAt: true,
 });
 
-export const insertExpenseSchema = createInsertSchema(expenses).omit({
+export const insertExpenseSplitSchema = z.object({ userId: z.string().min(1), amount: money });
+
+export const createExpenseRequestSchema = z.object({
+  expense: insertExpenseSchema,
+  splits: z.array(insertExpenseSplitSchema).min(1).max(100),
+}).superRefine(({ expense, splits }, ctx) => {
+  const cents = (value: string) => Math.round(Number(value) * 100);
+  const total = splits.reduce((sum, split) => sum + cents(split.amount), 0);
+  if (total !== cents(expense.amount)) {
+    ctx.addIssue({ code: "custom", path: ["splits"], message: "The shares must add up to the total" });
+  }
+  if (new Set(splits.map((split) => split.userId)).size !== splits.length) {
+    ctx.addIssue({ code: "custom", path: ["splits"], message: "Each person can only have one share" });
+  }
+});
+
+export const insertCalendarEventSchema = createInsertSchema(calendarEvents, {
+  startDate: z.coerce.date(),
+  endDate: optionalDate,
+}).omit({
   id: true,
+  householdId: true,
+  createdBy: true,
   createdAt: true,
-  updatedAt: true,
 });
 
-export const insertExpenseSplitSchema = createInsertSchema(expenseSplits).omit({
-  id: true,
-});
+export const insertMessageSchema = z.object({ content: z.string().trim().min(1, "Message content is required").max(5000) });
 
-export const insertCalendarEventSchema = createInsertSchema(calendarEvents).omit({
-  id: true,
-  createdAt: true,
-});
+export const insertShoppingItemSchema = createInsertSchema(shoppingItems).pick({ name: true, quantity: true });
+export const updateShoppingItemSchema = createInsertSchema(shoppingItems)
+  .pick({ name: true, quantity: true, completed: true })
+  .partial();
 
-export const insertMessageSchema = createInsertSchema(messages).omit({
-  id: true,
-  createdAt: true,
-});
+// Photos arrive inline from the form, or as https links to uploaded files. SVG is
+// left out because it can carry scripts.
+const listingImage = z.string().max(7_500_000).regex(
+  /^(data:image\/(png|jpe?g|webp|gif|heic|heif);base64,|https:\/\/)/,
+  "Photos must be PNG, JPEG, WebP, GIF or HEIC",
+);
 
-export const insertShoppingItemSchema = createInsertSchema(shoppingItems).omit({
+export const insertRoommateListingSchema = createInsertSchema(roommateListings, {
+  availableFrom: z.coerce.date(),
+  availableTo: optionalDate,
+  images: z.array(listingImage).max(10).nullish(),
+  contactInfo: z.email("Please enter a valid email address for contact"),
+}).omit({
   id: true,
-  createdAt: true,
-});
-
-export const insertRoommateListingSchema = createInsertSchema(roommateListings).omit({
-  id: true,
+  verified: true,
+  featured: true,
   createdBy: true,
   createdAt: true,
   updatedAt: true,
-}).extend({
-  availableFrom: z.string().transform((val) => new Date(val)),
-  availableTo: z.union([z.string(), z.null()]).optional().transform((val) => val ? new Date(val) : null),
-  contactInfo: z.string().email("Please enter a valid email address for contact"),
 });
+export const updateRoommateListingSchema = insertRoommateListingSchema.partial();
 
 // Authentication schemas
-export const insertUserSchema = createInsertSchema(users).omit({
-  id: true,
-  createdAt: true,
-  updatedAt: true,
-  verified: true,
-  verificationToken: true,
-  idVerified: true,
-});
+export const updateUserSchema = z.object({
+  firstName: z.string().trim().min(1, "First name is required").max(100),
+  lastName: z.string().trim().min(1, "Last name is required").max(100),
+  profileColor: z.string().max(100),
+}).partial();
 
 export const loginSchema = z.object({
-  email: z.string().email("Please enter a valid email address"),
+  email: z.email("Please enter a valid email address"),
   password: z.string().min(1, "Password is required"),
 });
 
 export const registerSchema = z.object({
-  email: z.string().email("Please enter a valid email address"),
+  email: z.email("Please enter a valid email address"),
   password: z.string().min(6, "Password must be at least 6 characters"),
   confirmPassword: z.string().optional(),
   firstName: z.string().min(1, "First name is required"),
@@ -411,17 +447,22 @@ export const registerSchema = z.object({
   path: ["confirmPassword"],
 });
 
-export const insertPushSubscriptionSchema = createInsertSchema(pushSubscriptions).omit({
-  id: true,
-  lastActive: true,
-  createdAt: true,
-  updatedAt: true,
+export const insertPushSubscriptionSchema = z.object({
+  endpoint: z.url({ protocol: /^https$/ }).max(2000),
+  keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
 });
 
 // Types
-export type UpsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
-export type InsertUser = z.infer<typeof insertUserSchema>;
+export type NewUser = typeof users.$inferInsert;
+export type UpdateUser = z.infer<typeof updateUserSchema>;
+
+// What other people may see. Anything not listed here stays on the server.
+export type PublicUser = Pick<User, "id" | "firstName" | "lastName" | "profileImageUrl" | "profileColor">;
+export type HouseholdUser = PublicUser & Pick<User, "email">;
+// What someone may see about themselves.
+export type SessionUser = Omit<User, "password" | "verificationToken">;
+
 export type LoginData = z.infer<typeof loginSchema>;
 export type RegisterData = z.infer<typeof registerSchema>;
 export type Household = typeof households.$inferSelect;
@@ -429,6 +470,7 @@ export type InsertHousehold = z.infer<typeof insertHouseholdSchema>;
 export type HouseholdMember = typeof householdMembers.$inferSelect;
 export type Chore = typeof chores.$inferSelect;
 export type InsertChore = z.infer<typeof insertChoreSchema>;
+export type UpdateChore = z.infer<typeof updateChoreSchema>;
 export type Expense = typeof expenses.$inferSelect;
 export type InsertExpense = z.infer<typeof insertExpenseSchema>;
 export type ExpenseSplit = typeof expenseSplits.$inferSelect;
@@ -436,10 +478,11 @@ export type InsertExpenseSplit = z.infer<typeof insertExpenseSplitSchema>;
 export type CalendarEvent = typeof calendarEvents.$inferSelect;
 export type InsertCalendarEvent = z.infer<typeof insertCalendarEventSchema>;
 export type Message = typeof messages.$inferSelect;
-export type InsertMessage = z.infer<typeof insertMessageSchema>;
 export type ShoppingItem = typeof shoppingItems.$inferSelect;
 export type InsertShoppingItem = z.infer<typeof insertShoppingItemSchema>;
+export type UpdateShoppingItem = z.infer<typeof updateShoppingItemSchema>;
 export type RoommateListing = typeof roommateListings.$inferSelect;
 export type InsertRoommateListing = z.infer<typeof insertRoommateListingSchema>;
-export type PushSubscription = typeof pushSubscriptions.$inferSelect;
+export type UpdateRoommateListing = z.infer<typeof updateRoommateListingSchema>;
+export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
 export type InsertPushSubscription = z.infer<typeof insertPushSubscriptionSchema>;

@@ -82,9 +82,6 @@ export class UnifiedNotificationService {
       await this.initializePWANotifications();
     } else if (strategy === 'web') {
       // Web notifications are ready when permission is granted
-      console.log('Web notification strategy active');
-    } else {
-      console.log('No notification support for this environment');
     }
   }
 
@@ -95,14 +92,7 @@ export class UnifiedNotificationService {
         this.serviceWorkerRegistration = await navigator.serviceWorker.register('/sw.js');
         
         await navigator.serviceWorker.ready;
-        
-        // Don't force reload if no controller - prevents refresh loops
-        if (navigator.serviceWorker.controller) {
-          await this.setupPushSubscription();
-        } else {
-          // Try again after delay without reload
-          setTimeout(() => this.setupPushSubscription(), 3000);
-        }
+        await this.setupPushSubscription();
       } catch (error) {
         console.error('Failed to initialize PWA notifications:', error);
       }
@@ -110,84 +100,69 @@ export class UnifiedNotificationService {
   }
 
   private async setupPushSubscription(): Promise<void> {
-    if (!this.serviceWorkerRegistration) return;
-
+    if (this.permission !== 'granted') return;
     try {
-      // Check if already subscribed
-      this.pushSubscription = await this.serviceWorkerRegistration.pushManager.getSubscription();
-      
-      if (this.pushSubscription) {
-        await this.sendSubscriptionToServer(this.pushSubscription);
-        return;
-      }
-
-      // Create new subscription if permission is granted
-      if (this.permission === 'granted') {
-        await this.subscribeToPush();
-      }
+      await this.subscribeToPush();
     } catch (error) {
-      console.error('Failed to setup push subscription:', error);
+      console.error('Could not set up notifications:', error);
     }
   }
 
+  /** Subscribes this device, replacing a subscription made with an older server key. */
   private async subscribeToPush(): Promise<boolean> {
-    if (!this.serviceWorkerRegistration) return false;
+    const pushManager = this.serviceWorkerRegistration?.pushManager;
+    if (!pushManager) return false;
 
-    try {
-      // Unsubscribe from any existing subscription first
-      const existingSubscription = await this.serviceWorkerRegistration.pushManager.getSubscription();
-      if (existingSubscription) {
-        await existingSubscription.unsubscribe();
-      }
+    const { publicKey } = await (await fetch('/api/push/public-key')).json();
+    if (!publicKey) return false; // The server has notifications turned off.
+    const key = this.decodeKey(publicKey);
 
-      // Create fresh push subscription
-      this.pushSubscription = await this.serviceWorkerRegistration.pushManager.subscribe({
-        userVisibleOnly: true,
-        applicationServerKey: this.urlBase64ToUint8Array(
-          'BNUBRCnltmYiEEVwd8KD4lVRp8EJgfuI19XNJD2lki87bZZ6IIrAxWo6u6WjXq3h8FIs6b1RYGX6i33DEZmKNZ0'
-        )
-      });
-
-      await this.sendSubscriptionToServer(this.pushSubscription);
-      return true;
-    } catch (error) {
-      console.error('Failed to subscribe to push notifications:', error);
-      return false;
+    let subscription = await pushManager.getSubscription();
+    if (subscription && !this.sameKey(subscription.options.applicationServerKey, key)) {
+      await subscription.unsubscribe();
+      subscription = null;
     }
+    subscription ??= await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+
+    const response = await fetch('/api/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(subscription.toJSON()),
+    });
+    if (!response.ok) return false; // Usually signed out. It runs again after sign-in.
+    this.pushSubscription = subscription;
+    return true;
   }
 
-  private async sendSubscriptionToServer(subscription: PushSubscription): Promise<void> {
+  /** Called on sign-out, so the next person on this device does not get your notifications. */
+  async forgetDevice(): Promise<void> {
     try {
-      const response = await fetch('/api/push/subscribe', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+      const registration = await navigator.serviceWorker?.getRegistration();
+      const subscription = await registration?.pushManager?.getSubscription();
+      if (!subscription) return;
+      await fetch('/api/push/unsubscribe', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify(subscription.toJSON())
+        body: JSON.stringify({ endpoint: subscription.endpoint }),
       });
-
-      if (!response.ok) {
-        throw new Error(`Failed to send subscription: ${response.status}`);
-      }
+      this.pushSubscription = null;
     } catch (error) {
-      throw error;
+      console.error('Could not turn off notifications for this device:', error);
     }
   }
 
-  private urlBase64ToUint8Array(base64String: string): Uint8Array {
-    const padding = '='.repeat((4 - base64String.length % 4) % 4);
-    const base64 = (base64String + padding)
-      .replace(/-/g, '+')
-      .replace(/_/g, '/');
+  private decodeKey(base64Url: string): Uint8Array<ArrayBuffer> {
+    const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+    const raw = window.atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '='));
+    return Uint8Array.from(raw, (char) => char.charCodeAt(0));
+  }
 
-    const rawData = window.atob(base64);
-    const outputArray = new Uint8Array(rawData.length);
-
-    for (let i = 0; i < rawData.length; ++i) {
-      outputArray[i] = rawData.charCodeAt(i);
-    }
-    return outputArray;
+  private sameKey(current: ArrayBuffer | null, wanted: Uint8Array): boolean {
+    if (!current) return false;
+    const bytes = new Uint8Array(current);
+    return bytes.length === wanted.length && bytes.every((byte, i) => byte === wanted[i]);
   }
 
   async requestPermission(): Promise<boolean> {
@@ -244,8 +219,8 @@ export class UnifiedNotificationService {
     }
 
     const notificationOptions: NotificationOptions = {
-      icon: '/icon-192x192.png',
-      badge: '/icon-72x72.png',
+      icon: '/icon-192.png',
+      badge: '/badge-96.png',
       tag: options.tag || `myroommate-${type}`,
       requireInteraction: false,
       vibrate: [200, 100, 200],
@@ -281,49 +256,6 @@ export class UnifiedNotificationService {
       console.error('Error showing notification:', error);
       return false;
     }
-  }
-
-  // Predefined notification methods
-  async showMessageNotification(senderName: string, messageContent: string, householdName?: string): Promise<boolean> {
-    return this.showNotification({
-      title: `New message from ${senderName}`,
-      body: householdName ? `${householdName}: ${messageContent}` : messageContent,
-      tag: 'message-notification'
-    }, 'message');
-  }
-
-  async showChoreNotification(title: string, assignedTo?: string): Promise<boolean> {
-    return this.showNotification({
-      title: 'New Chore Assigned',
-      body: assignedTo ? `${title} - Assigned to ${assignedTo}` : title,
-      tag: 'chore-notification'
-    }, 'chore');
-  }
-
-  async showExpenseNotification(title: string, amount: number, paidBy: string): Promise<boolean> {
-    return this.showNotification({
-      title: 'New Expense Added',
-      body: `${title} - $${amount.toFixed(2)} paid by ${paidBy}`,
-      tag: 'expense-notification'
-    }, 'expense');
-  }
-
-  async showCalendarNotification(title: string, startDate: string): Promise<boolean> {
-    const date = new Date(startDate).toLocaleDateString();
-    return this.showNotification({
-      title: 'New Calendar Event',
-      body: `${title} on ${date}`,
-      tag: 'calendar-notification'
-    }, 'calendar');
-  }
-
-  async showHouseholdNotification(title: string, body: string): Promise<boolean> {
-    return this.showNotification({
-      title,
-      body,
-      tag: 'household-notification',
-      requireInteraction: true
-    }, 'household');
   }
 
   // Settings management

@@ -8,7 +8,6 @@ import { useWebSocket } from "@/hooks/useWebSocket";
 import MessageBubble from "@/components/message-bubble";
 import { formatDisplayName, getProfileInitials } from "@/lib/nameUtils";
 import { QuickAvatar } from "@/components/ProfileAvatar";
-import { notificationService } from "@/lib/notifications";
 import { MessageCircle, Coffee, Home, ShoppingCart, Calendar } from "lucide-react";
 import { useKeyboardHeight } from "@/hooks/useKeyboardHeight";
 
@@ -348,16 +347,9 @@ export default function Messages() {
     
     if (!household || !user) return;
     
-    const userName = formatDisplayName(user?.firstName, user?.lastName, user?.email);
-    
     if (!isTyping) {
       setIsTyping(true);
-      sendMessage?.({
-        type: "user_typing",
-        householdId: household?.id,
-        userId: user?.id,
-        userName,
-      });
+      sendMessage?.({ type: "user_typing" });
     }
 
     // Clear existing timeout
@@ -369,12 +361,7 @@ export default function Messages() {
     typingTimeoutRef.current = setTimeout(() => {
       if (isTyping) {
         setIsTyping(false);
-        sendMessage?.({
-          type: "user_stopped_typing",
-          householdId: household?.id,
-          userId: user?.id,
-          userName,
-        });
+        sendMessage?.({ type: "user_stopped_typing" });
       }
     }, 2000);
   };
@@ -441,12 +428,7 @@ export default function Messages() {
     }
     if (isTyping) {
       setIsTyping(false);
-      sendMessage?.({
-        type: "user_stopped_typing",
-        householdId: household?.id,
-        userId: user?.id,
-        userName: formatDisplayName(user?.firstName, user?.lastName, user?.email),
-      });
+      sendMessage?.({ type: "user_stopped_typing" });
     }
 
     // Clear input immediately for better UX
@@ -502,9 +484,9 @@ export default function Messages() {
                   'bg-red-500 shadow-red-500/50 shadow-lg'
                 }`}></div>
                 <span className="text-xs font-medium transition-colors duration-300" style={{ color: 'var(--text-secondary)' }}>
-                  {connectionStatus === 'connected' ? 'Real-time' : 
+                  {connectionStatus === 'connected' ? 'Connected' : 
                    connectionStatus === 'connecting' ? 'Connecting...' : 
-                   'Syncing messages'}
+                   'Offline'}
                 </span>
               </div>
             </div>
@@ -545,10 +527,10 @@ export default function Messages() {
                         <Button
                           key={index}
                           variant="outline"
-                          className="h-auto p-3 text-left justify-start glass-card hover:bg-white/50 transition-all duration-200"
+                          className="h-auto min-h-11 p-3 text-left justify-start whitespace-normal glass-card hover:bg-white/50 transition-all duration-200"
                           onClick={() => handleStarterClick(starter.text)}
                         >
-                          <starter.icon className={`w-4 h-4 mr-2 ${starter.color}`} />
+                          <starter.icon className={`w-4 h-4 mr-2 shrink-0 ${starter.color}`} />
                           <span className="text-sm">{starter.text}</span>
                         </Button>
                       ))}
@@ -628,6 +610,7 @@ export default function Messages() {
                 <textarea
                   ref={textareaRef}
                   placeholder="Type a message..."
+                  aria-label="Message"
                   value={newMessage}
                   onChange={(e) => handleTyping(e.target.value)}
                   onKeyDown={(e) => {
@@ -665,6 +648,7 @@ export default function Messages() {
               <Button
                 type="submit"
                 disabled={!newMessage.trim()}
+                aria-label="Send"
                 className="rounded-full w-11 h-11 p-0 bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-600 hover:to-cyan-600 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg flex-shrink-0 transition-all duration-400 ease-out"
                 style={{
                   transform: `scale(${isKeyboardVisible ? '1.08' : '1'}) translateY(${isKeyboardVisible ? '-1px' : '0px'})`,

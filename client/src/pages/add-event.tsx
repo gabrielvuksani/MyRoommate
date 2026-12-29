@@ -27,6 +27,8 @@ import {
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import BackButton from "@/components/back-button";
+import { eventTypes } from "@/lib/categories";
+import { localMoment, todayForInput } from "@/lib/dates";
 import { useAuth } from "@/hooks/use-auth";
 
 interface NewEvent {
@@ -51,7 +53,7 @@ export function AddEvent() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
   const [headerScrolled, setHeaderScrolled] = useState(false);
-  const today = new Date().toISOString().split('T')[0];
+  const today = todayForInput();
   const currentTime = new Date().toTimeString().slice(0, 5);
   
   const [newEvent, setNewEvent] = useState<NewEvent>({
@@ -119,14 +121,11 @@ export function AddEvent() {
   const handleCreateEvent = () => {
     if (!canCreateEvent) return;
 
-    const startDateTime = newEvent.allDay 
-      ? `${newEvent.startDate}T00:00:00`
-      : `${newEvent.startDate}T${newEvent.startTime}:00`;
-    
+    const startDateTime = localMoment(newEvent.startDate, newEvent.allDay ? "00:00" : newEvent.startTime);
     const endDateTime = newEvent.allDay
-      ? `${newEvent.endDate}T23:59:59`
-      : newEvent.endTime 
-        ? `${newEvent.endDate}T${newEvent.endTime}:00`
+      ? localMoment(newEvent.endDate, "23:59")
+      : newEvent.endTime
+        ? localMoment(newEvent.endDate, newEvent.endTime)
         : new Date(new Date(startDateTime).getTime() + 60 * 60 * 1000).toISOString();
 
     const eventData = {
@@ -134,10 +133,11 @@ export function AddEvent() {
       description: newEvent.description.trim(),
       startDate: startDateTime,
       endDate: endDateTime,
-      eventType: newEvent.eventType,
+      type: newEvent.eventType,
       allDay: newEvent.allDay,
       location: newEvent.location.trim(),
-      recurrence: newEvent.recurrence === 'none' ? null : newEvent.recurrence,
+      isRecurring: newEvent.recurrence !== 'none',
+      recurrencePattern: newEvent.recurrence === 'none' ? null : newEvent.recurrence,
       reminder: newEvent.reminder,
       color: newEvent.color,
       attendees: newEvent.attendees,
@@ -149,18 +149,6 @@ export function AddEvent() {
 
   const canCreateEvent = newEvent.title.trim().length > 0;
 
-  const eventTypes = [
-    { value: "meeting", label: "👥 Meeting", color: "#3B82F6" },
-    { value: "appointment", label: "📋 Appointment", color: "#10B981" },
-    { value: "social", label: "🎉 Social", color: "#F59E0B" },
-    { value: "deadline", label: "⏰ Deadline", color: "#EF4444" },
-    { value: "birthday", label: "🎂 Birthday", color: "#EC4899" },
-    { value: "holiday", label: "🎊 Holiday", color: "#8B5CF6" },
-    { value: "travel", label: "✈️ Travel", color: "#6366F1" },
-    { value: "workout", label: "💪 Workout", color: "#14B8A6" },
-    { value: "study", label: "📚 Study", color: "#F97316" },
-    { value: "other", label: "📌 Other", color: "#6B7280" }
-  ];
 
   const colorOptions = [
     "#3B82F6", // Blue

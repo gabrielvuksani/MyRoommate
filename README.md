@@ -1,30 +1,58 @@
-# myRoommate - All in One Roommate Management App
+# myRoommate
 
-## Overview
+An app for people who share a home. Keep track of chores, split bills, share a calendar and chat, all in one place. You can also post a room or look for one.
 
-myRoommate is a full-stack web application designed to help roommates list openings and manage shared living responsibilities. The app provides features for listing and renting roommate openings, managing household chores, household expense splitting, calendar events, and real-time messaging. Built with a modern React frontend and Express.js backend, it uses PostgreSQL for data persistence and WebSocket for real-time communication. Supabase is used for DB backend integration.
+It runs in the browser and can be added to a phone's home screen.
 
-**Preview Beta Link: <a href="https://myroommate.app" target="_blank">myroommate.app</a>**
+**Status:** not hosted right now. You can run it yourself with the steps below.
 
-## System Architecture
+## What it does
 
-### Frontend Architecture
-- **Framework**: React 18 with TypeScript
-- **Styling**: Tailwind CSS with custom iOS-inspired design system
-- **UI Components**: Shadcn/ui component library with Radix UI primitives
-- **State Management**: TanStack Query (React Query) for server state
-- **Routing**: Wouter for lightweight client-side routing
-- **Build Tool**: Vite for fast development and optimized production builds
+- **Chores:** who has what, when it is due and what is overdue.
+- **Bills:** split evenly, by amount or by percentage. See who owes whom.
+- **Calendar:** rent day, visitors and house meetings.
+- **Chat:** messages appear straight away for everyone at home.
+- **Room listings:** anyone can browse. You need an account to post.
+- **Notifications:** optional, and they work when the app is closed.
 
-### Backend Architecture
-- **Runtime**: Node.js with Express.js framework
-- **Language**: TypeScript with ES modules
-- **API Pattern**: RESTful API with real-time WebSocket support
-- **Authentication**: Supabase Auth with OpenID Connect integration
-- **Session Management**: Express sessions with PostgreSQL storage
+People join a household with an invite code. Admins can remove members or delete the household.
 
-### Database Design
-- **Primary Database**: PostgreSQL with Drizzle ORM (Supabase)
-- **Schema Management**: Drizzle Kit for migrations and type-safe queries
-- **Connection**: Supabase PostgreSQL with transaction pooler
-- **Session Storage**: Connect-pg-simple for session persistence
+## Run it
+
+You need Node 22 or newer and a Postgres database.
+
+```bash
+npm install
+cp .env.example .env      # then fill in DATABASE_URL
+npm run db:push           # creates the tables
+npm run dev               # http://localhost:5000
+```
+
+Everything else in `.env.example` is optional while you develop. Without the push keys, notifications are off. Without Supabase, profile photos cannot be saved.
+
+## Put it online
+
+```bash
+npm run build
+npm start
+```
+
+Set `SESSION_SECRET` first, because the app will not start in production without it. The site must use HTTPS or sign-in will not work.
+
+## Check your changes
+
+```bash
+npm run check             # types
+npm test                  # runs against an in-memory Postgres
+```
+
+## How it is put together
+
+| Folder | What is there |
+|---|---|
+| `client/` | The React app and its service worker |
+| `server/` | The Express API, sign-in, live updates and push |
+| `shared/` | The database tables and the rules for what may be sent to the API |
+| `tests/` | Privacy, access between households, live updates, money and dates |
+
+Two rules keep households apart. Every query for household data takes the household id, so a row from another home is never found. Other people's details come from one short list of columns in `server/storage.ts`, so a new private column stays private unless someone adds it there.

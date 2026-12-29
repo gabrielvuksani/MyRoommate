@@ -2,6 +2,8 @@ import { useState } from "react";
 import { DollarSign, Calendar, Users, Repeat, CheckCircle, Clock, Trash2, ChevronDown, TrendingUp, TrendingDown, FileText, Receipt, Image } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent } from "@/components/ui/card";
+import { expenseCategory } from "@/lib/categories";
+import { pastLabel } from "@/lib/dates";
 
 interface ExpenseCardProps {
   expense: any;
@@ -14,27 +16,7 @@ export default function ExpenseCard({ expense, onSettleExpense, onDeleteExpense,
   const [isExpanded, setIsExpanded] = useState(false);
   const { user } = useAuth();
   
-  const getCategoryConfig = (category: string) => {
-    const configs: { [key: string]: { emoji: string; color: string; bg: string } } = {
-      groceries: { emoji: '🛒', color: '#10b981', bg: 'rgba(16, 185, 129, 0.08)' },
-      food: { emoji: '🍕', color: '#10b981', bg: 'rgba(16, 185, 129, 0.08)' },
-      utilities: { emoji: '⚡', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)' },
-      electric: { emoji: '💡', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)' },
-      gas: { emoji: '🔥', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)' },
-      rent: { emoji: '🏠', color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.08)' },
-      internet: { emoji: '📶', color: '#06b6d4', bg: 'rgba(6, 182, 212, 0.08)' },
-      transportation: { emoji: '🚗', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.08)' },
-      dining: { emoji: '🍽️', color: '#ec4899', bg: 'rgba(236, 72, 153, 0.08)' },
-      entertainment: { emoji: '🎬', color: '#f97316', bg: 'rgba(249, 115, 22, 0.08)' },
-      cleaning: { emoji: '🧹', color: '#06b6d4', bg: 'rgba(6, 182, 212, 0.08)' },
-      maintenance: { emoji: '🔧', color: '#6b7280', bg: 'rgba(107, 114, 128, 0.08)' },
-      other: { emoji: '💰', color: '#6b7280', bg: 'rgba(107, 114, 128, 0.08)' }
-    };
-    
-    return configs[category?.toLowerCase()] || configs.other;
-  };
-
-  const categoryConfig = getCategoryConfig(expense.category);
+  const category = expenseCategory(expense.category);
   const splits = expense.splits || [];
   const totalSettled = splits.filter((split: any) => split.settled).length;
   const totalSplits = splits.length;
@@ -43,18 +25,6 @@ export default function ExpenseCard({ expense, onSettleExpense, onDeleteExpense,
 
   const formatAmount = (amount: string | number) => {
     return parseFloat(amount.toString()).toFixed(2);
-  };
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffDays = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));
-    
-    if (diffDays === 0) return 'Today';
-    if (diffDays === 1) return 'Yesterday';
-    if (diffDays < 7) return `${diffDays} days ago`;
-    
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
   };
 
   const currentUserId = user?.id;
@@ -98,11 +68,11 @@ export default function ExpenseCard({ expense, onSettleExpense, onDeleteExpense,
             <div 
               className="p-2 rounded-xl flex-shrink-0"
               style={{
-                background: categoryConfig.bg,
-                color: categoryConfig.color
+                background: `${category.color}1f`,
+                color: category.color
               }}
             >
-              <span className="text-lg">{categoryConfig.emoji}</span>
+              <category.Icon size={20} aria-hidden />
             </div>
             
             {/* Expense info */}
@@ -118,7 +88,7 @@ export default function ExpenseCard({ expense, onSettleExpense, onDeleteExpense,
                 </div>
                 <div className="flex items-center gap-1">
                   <Calendar size={12} />
-                  <span>{formatDate(expense.createdAt)}</span>
+                  <span>{pastLabel(expense.date ? `${expense.date}T12:00` : expense.createdAt)}</span>
                 </div>
                 {expense.isRecurring && (
                   <div className="flex items-center gap-1">

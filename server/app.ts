@@ -1,0 +1,41 @@
+import express, { type NextFunction, type Request, type Response } from "express";
+import { createServer } from "http";
+import type session from "express-session";
+import { setupAuth } from "./auth";
+import { setupRealtime } from "./realtime";
+import { registerRoutes } from "./routes";
+
+export function createApp(options: { sessionStore: session.Store }) {
+  const app = express();
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+
+  // Listings carry their photos inline. Nothing else needs a large body.
+  app.use("/api/roommate-listings", express.json({ limit: "50mb" }));
+  app.use(express.json({ limit: "200kb" }));
+
+  app.use("/api", (req, res, next) => {
+    const start = Date.now();
+    res.on("finish", () => {
+      console.log(`${req.method} ${req.baseUrl}${req.path} ${res.statusCode} in ${Date.now() - start}ms`);
+    });
+    next();
+  });
+
+  const sessionMiddleware = setupAuth(app, options.sessionStore);
+  registerRoutes(app);
+  app.use("/api", (_req, res) => res.status(404).json({ message: "Not found" }));
+
+  app.use(handleErrors);
+
+  const server = createServer(app);
+  setupRealtime(server, sessionMiddleware);
+  return { app, server };
+}
+
+function handleErrors(err: any, _req: Request, res: Response, next: NextFunction) {
+  if (res.headersSent) return next(err);
+  const status = err.status || err.statusCode || (err.name === "MulterError" ? 400 : 500);
+  if (status >= 500) console.error(err);
+  res.status(status).json({ message: status >= 500 ? "Something went wrong. Please try again." : err.message });
+}

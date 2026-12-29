@@ -31,7 +31,6 @@ import { AddChore } from "@/pages/add-chore";
 import { AddEvent } from "@/pages/add-event";
 import BottomNavigation from "@/components/bottom-navigation";
 import { IOSInstallBanner } from "@/components/ios-install-banner";
-import { PWAEnvironmentIndicator } from "@/components/pwa-environment-indicator";
 import { useWebSocket } from "@/hooks/useWebSocket";
 
 function Router() {

@@ -4,6 +4,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { formatDisplayName, getProfileInitials } from "@/lib/nameUtils";
 import { QuickAvatar } from "@/components/ProfileAvatar";
 import { useQuery } from "@tanstack/react-query";
+import { eventType } from "@/lib/categories";
 
 interface CalendarEventCardProps {
   event: any;
@@ -20,20 +21,7 @@ export default function CalendarEventCard({ event, onDelete, index = 0 }: Calend
     enabled: event.attendees && event.attendees.length > 0
   });
   
-  const getEventTypeConfig = (type: string) => {
-    const configs: { [key: string]: { color: string; bg: string; darkBg: string } } = {
-      meeting: { color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)', darkBg: 'rgba(59, 130, 246, 0.15)' },
-      social: { color: '#ec4899', bg: 'rgba(236, 72, 153, 0.08)', darkBg: 'rgba(236, 72, 153, 0.15)' },
-      task: { color: '#10b981', bg: 'rgba(16, 185, 129, 0.08)', darkBg: 'rgba(16, 185, 129, 0.15)' },
-      reminder: { color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.08)', darkBg: 'rgba(245, 158, 11, 0.15)' },
-      birthday: { color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.08)', darkBg: 'rgba(139, 92, 246, 0.15)' },
-      other: { color: '#6b7280', bg: 'rgba(107, 114, 128, 0.08)', darkBg: 'rgba(107, 114, 128, 0.15)' }
-    };
-    
-    return configs[event.eventType?.toLowerCase()] || configs.other;
-  };
-
-  const eventConfig = getEventTypeConfig(event.eventType);
+  const kind = eventType(event.type);
   
   const formatTime = (dateString: string) => {
     const date = new Date(dateString);
@@ -46,7 +34,7 @@ export default function CalendarEventCard({ event, onDelete, index = 0 }: Calend
 
   const formatDateRange = () => {
     const start = new Date(event.startDate);
-    const end = new Date(event.endDate);
+    const end = new Date(event.endDate ?? event.startDate);
     
     if (event.allDay) {
       // Check if multi-day event
@@ -70,18 +58,6 @@ export default function CalendarEventCard({ event, onDelete, index = 0 }: Calend
     return attendees.length;
   };
 
-  const getEventEmoji = (type: string) => {
-    const emojis: { [key: string]: string } = {
-      meeting: '💼',
-      social: '🎉',
-      task: '✅',
-      reminder: '⏰',
-      birthday: '🎂',
-      other: '📅'
-    };
-    return emojis[type?.toLowerCase()] || '📅';
-  };
-
   return (
     <Card 
       className={`
@@ -96,7 +72,7 @@ export default function CalendarEventCard({ event, onDelete, index = 0 }: Calend
       {/* Event type accent */}
       <div 
         className="absolute top-0 left-0 w-1 h-full"
-        style={{ background: eventConfig.color }}
+        style={{ background: kind.color }}
       />
       
       <CardContent className="p-4 pl-5">
@@ -107,11 +83,11 @@ export default function CalendarEventCard({ event, onDelete, index = 0 }: Calend
             <div 
               className="p-2 rounded-xl flex-shrink-0 mt-0.5"
               style={{
-                background: eventConfig.bg,
-                color: eventConfig.color
+                background: `${kind.color}1f`,
+                color: kind.color
               }}
             >
-              <span className="text-lg">{getEventEmoji(event.eventType)}</span>
+              <kind.Icon size={20} aria-hidden />
             </div>
             
             {/* Event info */}
@@ -147,10 +123,10 @@ export default function CalendarEventCard({ event, onDelete, index = 0 }: Calend
                   </div>
                 )}
                 
-                {event.recurrence && event.recurrence !== 'none' && (
+                {event.recurrencePattern && event.recurrencePattern !== 'none' && (
                   <div className="flex items-center gap-1 text-blue-600 dark:text-blue-400">
                     <Repeat size={12} />
-                    <span className="capitalize">{event.recurrence}</span>
+                    <span className="capitalize">{event.recurrencePattern}</span>
                   </div>
                 )}
               </div>
@@ -162,11 +138,11 @@ export default function CalendarEventCard({ event, onDelete, index = 0 }: Calend
             <div 
               className="px-2.5 py-1 rounded-lg text-xs font-medium"
               style={{
-                color: eventConfig.color,
-                background: eventConfig.bg
+                color: kind.color,
+                background: `${kind.color}1f`
               }}
             >
-              {event.eventType}
+              {kind.label}
             </div>
             
             {/* Expandable arrow */}

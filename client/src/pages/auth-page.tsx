@@ -495,35 +495,35 @@ export default function AuthPage() {
               <Home className="w-16 h-16 text-white" />
             </div>
             <h2 className="text-4xl font-bold mb-4 text-[#1a1a1a] dark:text-white">
-              Your roommate journey starts here
+              Welcome to myRoommate
             </h2>
             <p className="text-xl mb-8 text-gray-600 dark:text-gray-300 leading-relaxed">
-              Manage chores, split expenses, coordinate schedules, and find the perfect roommate match.
+              Chores, bills, calendar and chat for the people you live with.
             </p>
             <div className="space-y-4 text-left">
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 bg-emerald-100/70 dark:bg-emerald-900/40 backdrop-blur-sm rounded-2xl flex items-center justify-center">
                   <div className="w-2 h-2 bg-emerald-500 rounded-full"></div>
                 </div>
-                <span className="text-gray-700 dark:text-gray-300 font-medium">Smart expense splitting</span>
+                <span className="text-gray-700 dark:text-gray-300 font-medium">Bill splitting</span>
               </div>
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 bg-cyan-100/70 dark:bg-cyan-900/40 backdrop-blur-sm rounded-2xl flex items-center justify-center">
                   <div className="w-2 h-2 bg-cyan-500 rounded-full"></div>
                 </div>
-                <span className="text-gray-700 dark:text-gray-300 font-medium">Chore management system</span>
+                <span className="text-gray-700 dark:text-gray-300 font-medium">Chores</span>
               </div>
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 bg-emerald-100/70 dark:bg-emerald-900/40 backdrop-blur-sm rounded-2xl flex items-center justify-center">
                   <div className="w-2 h-2 bg-emerald-500 rounded-full"></div>
                 </div>
-                <span className="text-gray-700 dark:text-gray-300 font-medium">Real-time messaging</span>
+                <span className="text-gray-700 dark:text-gray-300 font-medium">Group chat</span>
               </div>
               <div className="flex items-center space-x-3">
                 <div className="w-10 h-10 bg-cyan-100/70 dark:bg-cyan-900/40 backdrop-blur-sm rounded-2xl flex items-center justify-center">
                   <div className="w-2 h-2 bg-cyan-500 rounded-full"></div>
                 </div>
-                <span className="text-gray-700 dark:text-gray-300 font-medium">Roommate marketplace</span>
+                <span className="text-gray-700 dark:text-gray-300 font-medium">Room listings</span>
               </div>
             </div>
           </div>

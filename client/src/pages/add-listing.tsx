@@ -1,3 +1,4 @@
+import { todayForInput } from "@/lib/dates";
 import { useState, useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -40,8 +41,11 @@ export default function AddListing() {
     utilities: "",
     location: "",
     city: "",
+    state: "",
+    zipCode: "",
     university: "",
-    availableFrom: new Date().toISOString().split("T")[0], // Auto-select today's date
+    distanceToCampus: "",
+    availableFrom: todayForInput(),
     availableTo: "",
     roomType: "private",
     housingType: "apartment",
@@ -211,7 +215,7 @@ export default function AddListing() {
                   Listing Title *
                 </label>
                 <Input
-                  placeholder="e.g., Cozy room near UC Berkeley campus"
+                  placeholder="e.g., Quiet room near campus"
                   value={newListing.title}
                   onChange={(e) =>
                     setNewListing({ ...newListing, title: e.target.value })
@@ -390,7 +394,7 @@ export default function AddListing() {
                     City *
                   </label>
                   <Input
-                    placeholder="e.g., Berkeley"
+                    placeholder="e.g., Toronto"
                     value={newListing.city}
                     onChange={(e) =>
                       setNewListing({ ...newListing, city: e.target.value })
@@ -442,7 +446,7 @@ export default function AddListing() {
                     University/School
                   </label>
                   <Input
-                    placeholder="e.g., UC Berkeley, Stanford University"
+                    placeholder="e.g., University of Toronto"
                     value={newListing.university}
                     onChange={(e) =>
                       setNewListing({

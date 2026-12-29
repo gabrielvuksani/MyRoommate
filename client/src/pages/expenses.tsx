@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import React from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
@@ -160,9 +161,8 @@ export default function Expenses() {
               { key: "unsettled", label: "Unsettled", count: expenses.filter((e: any) => e.splits?.some((s: any) => !s.settled)).length },
               { key: "settled", label: "Settled", count: expenses.filter((e: any) => e.splits?.every((s: any) => s.settled)).length }
             ].map((tab, index) => (
-              <>
+              <Fragment key={tab.key}>
                 <button
-                  key={tab.key}
                   onClick={() => setActiveTab(tab.key as any)}
                   className="px-5 py-2.5 rounded-xl text-sm font-medium transition-all duration-200"
                   style={{
@@ -187,7 +187,7 @@ export default function Expenses() {
                     }}
                   />
                 )}
-              </>
+              </Fragment>
             ))}
           </div>
         </div>

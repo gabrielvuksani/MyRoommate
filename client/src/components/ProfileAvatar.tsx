@@ -73,7 +73,7 @@ export function ProfileAvatar({
       // Invalidate all user-related queries for real-time updates everywhere
       queryClient.invalidateQueries({ queryKey: ['/api/user'] });
       queryClient.invalidateQueries({ queryKey: ['/api/households/current'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/auth/user'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
       setShowUploadOptions(false);
       setImageRemoved(false); // Reset after successful deletion
     },
@@ -104,7 +104,7 @@ export function ProfileAvatar({
       // Invalidate all user-related queries for real-time updates everywhere
       queryClient.invalidateQueries({ queryKey: ['/api/user'] });
       queryClient.invalidateQueries({ queryKey: ['/api/households/current'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/auth/user'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
       setShowUploadOptions(false);
       setUploading(false);
       setLocalImageUrl(null); // Clear local preview after successful upload
@@ -139,7 +139,7 @@ export function ProfileAvatar({
       // Invalidate all user-related queries for real-time updates everywhere
       queryClient.invalidateQueries({ queryKey: ['/api/user'] });
       queryClient.invalidateQueries({ queryKey: ['/api/households/current'] });
-      queryClient.invalidateQueries({ queryKey: ['/api/auth/user'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/user'] });
       setShowColorPicker(false);
       // Reset success state after 2 seconds
       setTimeout(() => {

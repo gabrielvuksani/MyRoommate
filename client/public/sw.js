@@ -1,118 +1,62 @@
-// Service Worker for myRoommate PWA
-const CACHE_NAME = 'myroommate-v1';
-const urlsToCache = [
-  '/',
-  '/manifest.json',
-  '/src/main.tsx',
-  '/src/index.css'
-];
+// Shows notifications, and keeps the last page around for when you are offline.
+const CACHE = "myroommate-v3";
 
-// Install event - cache resources
-self.addEventListener('install', (event) => {
+self.addEventListener("install", (event) => {
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.add("/")).then(() => self.skipWaiting()));
+});
+
+self.addEventListener("activate", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => {
-        return cache.addAll(urlsToCache);
-      })
+    caches
+      .keys()
+      .then((names) => Promise.all(names.filter((name) => name !== CACHE).map((name) => caches.delete(name))))
+      .then(() => self.clients.claim()),
   );
 });
 
-// Fetch event - serve from cache when offline
-self.addEventListener('fetch', (event) => {
+// Pages always come from the network when there is one, so an update shows up
+// straight away. Household data is never stored.
+self.addEventListener("fetch", (event) => {
+  if (event.request.mode !== "navigate") return;
   event.respondWith(
-    caches.match(event.request)
+    fetch(event.request)
       .then((response) => {
-        // Return cached version or fetch from network
-        return response || fetch(event.request);
+        if (response.ok) {
+          const copy = response.clone();
+          event.waitUntil(caches.open(CACHE).then((cache) => cache.put("/", copy)));
+        }
+        return response;
       })
+      .catch(() => caches.match("/")),
   );
 });
 
-// Activate event - clean up old caches
-self.addEventListener('activate', (event) => {
+self.addEventListener("push", (event) => {
+  let message = {};
+  try {
+    message = event.data?.json() ?? {};
+  } catch {
+    // Still show something: browsers drop a subscription that stays silent.
+  }
   event.waitUntil(
-    caches.keys().then((cacheNames) => {
-      return Promise.all(
-        cacheNames.map((cacheName) => {
-          if (cacheName !== CACHE_NAME) {
-            return caches.delete(cacheName);
-          }
-        })
-      );
-    })
+    self.registration.showNotification(message.title || "myRoommate", {
+      body: message.body || "You have a new notification",
+      icon: "/icon-192.png",
+      badge: "/badge-96.png",
+      tag: message.tag,
+      renotify: Boolean(message.tag),
+      data: { url: message.url || "/" },
+    }),
   );
 });
 
-// Handle theme changes and cache clearing for PWA
-self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'THEME_CHANGED') {
-    // Update any cached theme-related resources
-    const theme = event.data.theme;
-    console.log('Service Worker: Theme changed to', theme);
-  }
-  
-  if (event.data && event.data.type === 'CLEAR_CACHE') {
-    // Clear all caches when refresh is requested (works for both PWA and website)
-    event.waitUntil(
-      caches.keys().then((cacheNames) => {
-        return Promise.all(
-          cacheNames.map((cacheName) => {
-            console.log('Service Worker: Clearing cache', cacheName);
-            return caches.delete(cacheName);
-          })
-        );
-      }).then(() => {
-        console.log('Service Worker: All caches cleared');
-        // Force service worker to skip waiting and become active
-        return self.skipWaiting();
-      }).then(() => {
-        // Claim all clients to ensure immediate cache clearing
-        return self.clients.claim();
-      }).catch((error) => {
-        console.error('Service Worker: Cache clearing failed', error);
-      })
-    );
-  }
-});
-
-// Handle notification clicks
-self.addEventListener('notificationclick', (event) => {
+self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-
+  const url = new URL(event.notification.data?.url || "/", self.location.origin).href;
   event.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clientList) => {
-        // If app is already open, focus it
-        for (const client of clientList) {
-          if (client.url.includes(self.location.origin) && 'focus' in client) {
-            return client.focus();
-          }
-        }
-        
-        // If app is not open, open it
-        if (clients.openWindow) {
-          return clients.openWindow('/');
-        }
-      })
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windows) => {
+      const open = windows[0];
+      return open ? open.focus().then(() => open.navigate(url)) : self.clients.openWindow(url);
+    }),
   );
-});
-
-// Handle push notifications (for future server-sent notifications)
-self.addEventListener('push', (event) => {
-  if (event.data) {
-    const data = event.data.json();
-    const options = {
-      body: data.body,
-      icon: '/favicon.ico',
-      badge: '/favicon.ico',
-      vibrate: [200, 100, 200],
-      data: data.data || {},
-      requireInteraction: false,
-      tag: data.tag || 'myroommate-notification'
-    };
-
-    event.waitUntil(
-      self.registration.showNotification(data.title, options)
-    );
-  }
 });

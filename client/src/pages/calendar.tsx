@@ -3,7 +3,6 @@ import { Card, CardContent } from "@/components/ui/card";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { apiRequest } from "@/lib/queryClient";
-import { notificationService } from "@/lib/notifications";
 import CalendarEventCard from "@/components/calendar-event-card";
 
 import { ChevronLeft, ChevronRight, Plus, Calendar as CalendarIcon } from "lucide-react";

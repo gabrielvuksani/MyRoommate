@@ -1,3 +1,4 @@
+import { daysFromToday, dueLabel } from "@/lib/dates";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import {
@@ -7,7 +8,6 @@ import {
   MessageCircle,
   ArrowRight,
   Home as HomeIcon,
-  Brain,
   Target,
   BarChart3,
   Award,
@@ -151,7 +151,7 @@ export default function Home() {
                   Welcome back, <span className="truncate">{firstName}</span>
                 </h1>
                 <p className="page-subtitle truncate">
-                  Find your perfect living situation
+                  Find a room or a household
                 </p>
               </div>
               <button
@@ -613,22 +613,19 @@ export default function Home() {
           </Card>
         )}
 
-        {/* AI-Powered Today's Priority */}
+        {/* Today */}
         <div className="mb-8">
           <h2
             className="text-xl font-bold mb-4 flex items-center"
             style={{ color: "var(--text-primary)" }}
           >
             <Target className="w-5 h-5 mr-2 text-primary" />
-            Today's Priority
-            <span className="ml-2 px-2 py-1 bg-gradient-to-r from-purple-500 to-pink-500 text-white text-xs rounded-full">
-              AI
-            </span>
+            Today
           </h2>
           <Card className="glass-card border-l-4 border-l-primary">
             <CardContent className="p-4">
               <div className="space-y-4">
-                {/* AI Analysis */}
+                {/* Summary */}
                 <div
                   className="rounded-xl p-4"
                   style={{ background: "var(--surface-overlay)" }}
@@ -637,8 +634,7 @@ export default function Home() {
                     className="font-semibold mb-2 flex items-center"
                     style={{ color: "var(--text-primary)" }}
                   >
-                    <Brain className="w-4 h-4 mr-2 text-purple-600" />
-                    Smart Recommendations
+                    Summary
                   </h3>
                   <p
                     className="text-sm"
@@ -657,25 +653,20 @@ export default function Home() {
                         (chore: any) => {
                           if (chore.status === "done" || !chore.dueDate)
                             return false;
-                          const dueDate = new Date(chore.dueDate);
-                          const diffTime = dueDate.getTime() - today.getTime();
-                          const diffDays = Math.ceil(
-                            diffTime / (1000 * 60 * 60 * 24),
-                          );
-                          return diffDays <= 1;
+                          return daysFromToday(chore.dueDate) <= 0;
                         },
                       );
 
                       if (todayEvents.length > 0 && urgentChores.length > 0) {
-                        return `You have ${todayEvents.length} event${todayEvents.length > 1 ? "s" : ""} and ${urgentChores.length} urgent chore${urgentChores.length > 1 ? "s" : ""} today. Consider completing chores before your events.`;
+                        return `You have ${todayEvents.length} event${todayEvents.length > 1 ? "s" : ""} and ${urgentChores.length} chore${urgentChores.length > 1 ? "s" : ""} due.`;
                       } else if (todayEvents.length > 0) {
-                        return `You have ${todayEvents.length} event${todayEvents.length > 1 ? "s" : ""} scheduled today. Perfect time to tackle some chores between activities.`;
+                        return `You have ${todayEvents.length} event${todayEvents.length > 1 ? "s" : ""} today.`;
                       } else if (urgentChores.length > 0) {
-                        return `${urgentChores.length} chore${urgentChores.length > 1 ? "s are" : " is"} due today. Focus on these to stay on track with your household goals.`;
+                        return `${urgentChores.length} chore${urgentChores.length > 1 ? "s are" : " is"} due today or overdue.`;
                       } else if (activeChores.length > 0) {
-                        return "Great day to get ahead! Consider tackling some pending chores to maintain momentum.";
+                        return "Nothing is due today.";
                       } else {
-                        return "You're all caught up! Perfect time to plan ahead or enjoy some well-deserved downtime.";
+                        return "You're all caught up.";
                       }
                     })()}
                   </p>
@@ -805,7 +796,7 @@ export default function Home() {
                                   style={{ color: "var(--text-secondary)" }}
                                 >
                                   {chore.dueDate
-                                    ? `Due ${new Date(chore.dueDate).toLocaleDateString()}`
+                                    ? `Due ${dueLabel(chore.dueDate).toLowerCase()}`
                                     : "No due date"}
                                 </p>
                               </div>
@@ -838,12 +829,9 @@ export default function Home() {
               >
                 <BarChart3 className="w-5 h-5 mr-2 text-primary" />
                 Dashboard
-                <span className="ml-2 px-2 py-1 bg-gradient-to-r from-blue-500 to-cyan-500 text-white text-xs rounded-full">
-                  Live
-                </span>
               </h2>
               <p className="text-sm mt-1" style={{ color: "var(--text-secondary)" }}>
-                Real-time analytics for your household
+                How your household is doing
               </p>
             </div>
             <button
@@ -1101,7 +1089,7 @@ export default function Home() {
                             View Full Dashboard
                           </p>
                           <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
-                            Detailed analytics & trends
+                            Totals and recent activity
                           </p>
                         </div>
                       </div>

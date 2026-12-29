@@ -26,7 +26,7 @@ import { useState, useEffect } from "react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 
 export default function Profile() {
-  const { user } = useAuth();
+  const { user, logoutMutation } = useAuth();
   const { theme, effectiveTheme, setTheme } = useTheme();
 
   const [, setLocation] = useLocation();
@@ -112,10 +112,10 @@ export default function Profile() {
 
   const updateNameMutation = useMutation({
     mutationFn: async (data: { firstName: string; lastName: string }) => {
-      return await apiRequest("PATCH", "/api/auth/user", data);
+      return await apiRequest("PATCH", "/api/user", data);
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/user"] });
       setIsEditOpen(false);
     },
     onError: (error: any) => {
@@ -153,7 +153,7 @@ export default function Profile() {
 
   const deleteAllDataMutation = useMutation({
     mutationFn: async () => {
-      const result = await apiRequest("DELETE", "/api/dev/delete-all-data", {});
+      const result = await apiRequest("DELETE", "/api/households/current", {});
       return result;
     },
     onSuccess: () => {
@@ -197,11 +197,7 @@ export default function Profile() {
     updateHouseholdNameMutation.mutate(editHouseholdName);
   };
 
-  const logout = () => {
-    // Show persistent loading overlay
-    PersistentLoading.show("Signing out...");
-    window.location.href = "/api/logout";
-  };
+  const logout = () => logoutMutation.mutate();
 
   const copyInviteCode = async () => {
     if ((household as any)?.inviteCode) {
@@ -590,16 +586,6 @@ export default function Profile() {
                 Account details
               </h3>
               <div className="space-y-4">
-                <div className="flex justify-between items-center py-3" style={{ borderBottom: '1px solid var(--border)' }}>
-                  <span className="flex-shrink-0" style={{ color: 'var(--text-secondary)' }}>User ID</span>
-                  <span
-                    className="font-mono text-sm truncate ml-4"
-                    style={{ color: 'var(--text-primary)' }}
-                    title={String((user as any)?.id || '')}
-                  >
-                    {String((user as any)?.id || 'N/A')}
-                  </span>
-                </div>
                 <div className="flex justify-between items-center py-3">
                   <span style={{ color: 'var(--text-secondary)' }}>Member since</span>
                   <span style={{ color: 'var(--text-primary)' }}>
@@ -800,7 +786,7 @@ export default function Profile() {
         )}
 
         {/* Household Information */}
-        {household && (
+        {!!household && (
           <Card className="glass-card" style={{
             background: 'var(--surface)',
             border: '1px solid var(--border)'
@@ -1024,14 +1010,14 @@ export default function Profile() {
           </Card>
         )}
 
-        {/* Developer Tools */}
+        {/* Troubleshooting */}
         <Card className="glass-card" style={{
           background: 'var(--surface)',
           border: '1px solid var(--border)'
         }}>
           <CardContent className="p-6">
             <h3 className="text-lg font-semibold mb-4" style={{ color: 'var(--text-primary)' }}>
-              Developer Tools
+              Troubleshooting
             </h3>
             <div className="space-y-3">
               <Button
@@ -1039,7 +1025,7 @@ export default function Profile() {
                 className="w-full bg-blue-600 text-white py-3 rounded-xl font-semibold flex items-center justify-center space-x-2 hover:bg-blue-700"
               >
                 <RefreshCw size={20} />
-                <span>Refresh App & Data</span>
+                <span>Refresh app</span>
               </Button>
               <Button
                 onClick={handleTestNotification}
@@ -1055,21 +1041,6 @@ export default function Profile() {
                 </span>
               </Button>
               
-              {/* PWA Environment Information */}
-              <div className="mt-4 p-4 rounded-xl border" style={{ 
-                background: 'var(--surface-secondary)', 
-                borderColor: 'var(--border)' 
-              }}>
-                <h4 className="font-semibold text-sm mb-2" style={{ color: 'var(--text-primary)' }}>
-                  Environment Info
-                </h4>
-                <div className="space-y-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  <div>Platform: {notificationInfo?.environment?.platform || 'Unknown'}</div>
-                  <div>Installed: {notificationInfo?.environment?.isInstalled ? 'Yes' : 'No'}</div>
-                  <div>Strategy: {notificationInfo?.strategy || 'None'}</div>
-                  <div>Permission: {notificationInfo?.environment?.permission || 'N/A'}</div>
-                </div>
-              </div>
             </div>
           </CardContent>
         </Card>

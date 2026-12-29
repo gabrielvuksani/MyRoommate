@@ -70,7 +70,7 @@ export default function Onboarding() {
       // Show persistent loading
       PersistentLoading.show("Joining household...");
       queryClient.invalidateQueries({ queryKey: ["/api/households/current"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/auth/user"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/user"] });
       localStorage.setItem('onboarding_completed', 'true');
       // Clear new signup flag
       sessionStorage.removeItem('is_new_signup');
@@ -111,12 +111,12 @@ export default function Onboarding() {
 
   const updateUserMutation = useMutation({
     mutationFn: async (data: any) => {
-      return apiRequest("PATCH", "/api/auth/user", data);
+      return apiRequest("PATCH", "/api/user", data);
     },
     onSuccess: (data) => {
       // Update the cached user data without triggering a refetch
       // This prevents the app from re-evaluating routing mid-onboarding
-      queryClient.setQueryData(["/api/auth/user"], (oldData: any) => ({
+      queryClient.setQueryData(["/api/user"], (oldData: any) => ({
         ...oldData,
         ...data
       }));
