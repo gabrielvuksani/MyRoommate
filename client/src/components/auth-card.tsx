@@ -13,7 +13,8 @@ interface AuthCardProps {
 /** The page around signing in, signing up and choosing a new password. */
 export function AuthCard({ title, text, note, children }: AuthCardProps) {
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900">
+    // On a wide screen the page goes on beside the column, so colours of its own would look like a loose band.
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 sm:bg-none">
       <div className="min-h-screen flex items-center justify-center p-6">
         <div className="w-full max-w-md space-y-8">
           <div className="text-center">
