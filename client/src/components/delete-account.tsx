@@ -3,9 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { showMoney } from "@shared/money";
 import type { Debt } from "@shared/schema";
-import { useAuth } from "@/hooks/use-auth";
+import { deleteAccountKey, useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { refresh } from "@/lib/live";
+import { queryClient } from "@/lib/queryClient";
 import { PasswordInput, passwordStyle } from "@/components/auth-card";
 import { ErrorNote } from "@/components/error-note";
 import { Field, focusFirstProblem } from "@/components/field";
@@ -23,7 +24,7 @@ export function DeleteAccount() {
       open={isOpen}
       onOpenChange={(open) => {
         // It cannot be called back once it is on its way, and what went wrong has to be seen.
-        if (deleteMutation.isPending) return;
+        if (queryClient.isMutating({ mutationKey: deleteAccountKey }) > 0) return;
         setIsOpen(open);
         deleteMutation.reset();
       }}

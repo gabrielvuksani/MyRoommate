@@ -176,18 +176,19 @@ export default function AddListing() {
           <Field label="Photos *" error={photoProblem || (triedToSave && photos.length === 0 && "Add at least one photo")}>
             {(props) => (
               <>
-                <label
-                  htmlFor={props.id}
-                  className="file-pick relative flex flex-col items-center justify-center gap-2 h-24 border-2 border-dashed rounded-xl cursor-pointer text-sm"
-                  style={{ borderColor: "var(--border-strong)", background: "var(--surface-secondary)" }}
+                {/* The field itself covers the box, so clicking or dropping a photo anywhere on it works without a second label. */}
+                <div
+                  className="file-pick relative flex flex-col items-center justify-center gap-2 h-24 border-2 border-dashed rounded-xl text-sm"
+                  style={{ borderColor: "var(--border-strong)", background: "var(--surface-secondary)", color: "var(--text-secondary)" }}
                 >
                   <input
                     {...props}
+                    aria-describedby={["photo-count", props["aria-describedby"]].filter(Boolean).join(" ")}
                     type="file"
                     accept="image/*"
                     multiple
                     disabled={isShrinking}
-                    className="sr-only"
+                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                     onChange={(event) => {
                       const files = Array.from(event.target.files ?? []);
                       event.target.value = "";
@@ -195,8 +196,10 @@ export default function AddListing() {
                     }}
                   />
                   <Camera className="w-6 h-6" aria-hidden />
-                  {isShrinking ? "Getting photos ready…" : `Add photos (${photos.length} of ${MAX_LISTING_PHOTOS})`}
-                </label>
+                  <span id="photo-count" role="status">
+                    {isShrinking ? "Getting photos ready…" : `Add photos (${photos.length} of ${MAX_LISTING_PHOTOS})`}
+                  </span>
+                </div>
                 {previews.length > 0 && (
                   <ul className="mt-3 grid grid-cols-2 gap-3">
                     {previews.map((preview, index) => (
