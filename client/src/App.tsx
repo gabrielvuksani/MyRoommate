@@ -87,7 +87,10 @@ function Shell() {
   return (
     <div className="max-w-md mx-auto min-h-screen relative" style={{ background: "var(--background)" }}>
       {waiting ? (
-        <main className="min-h-screen flex flex-col justify-center p-6">{waiting}</main>
+        <main className="min-h-screen flex flex-col justify-center p-6">
+          <h1 className="sr-only">myRoommate</h1>
+          {waiting}
+        </main>
       ) : (
         <main>
           <ErrorBoundary key={location}>
