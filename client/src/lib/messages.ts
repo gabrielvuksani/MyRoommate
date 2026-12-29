@@ -17,11 +17,17 @@ export const chatQuery = {
 /** What came in live. Kept apart, because a page that was asked for before a message can arrive after it. */
 const liveKey = [...chatQuery.queryKey, "live"];
 
-/** Both together, oldest first and each message once. Live ones from before the loaded pages wait for "earlier messages". */
+/**
+ * Both together, oldest first and each message once. While there are earlier ones to load, a live one from before
+ * the loaded pages waits for them. Without any, it belongs at the top: two that were sent at once can be saved in
+ * the other order.
+ */
 export function allMessages(chat: InfiniteData<Page> | undefined, live: Page = []): Page {
-  const loaded = [...(chat?.pages ?? [])].reverse().flat();
+  const pages = chat?.pages ?? [];
+  const loaded = [...pages].reverse().flat();
   const known = new Set(loaded.map(({ id }) => id));
-  const extra = live.filter(({ id, createdAt }) => !known.has(id) && (loaded.length === 0 || createdAt >= loaded[0].createdAt));
+  const hasEarlier = pages.length > 0 && chatQuery.getNextPageParam(pages.at(-1)!) !== undefined;
+  const extra = live.filter(({ id, createdAt }) => !known.has(id) && (!hasEarlier || createdAt >= loaded[0].createdAt));
   return [...loaded, ...extra].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
 }
 
@@ -31,7 +37,7 @@ export function useMessages() {
   return { chat, messages: useMemo(() => allMessages(chat.data, live), [chat.data, live]) };
 }
 
-/** Shows a message straight away, whether it was sent here or by someone else. */
+/** Shows a message straight away, whether it was sent here or by someone else. One that comes after a move is about the last home. */
 export function addMessage(message: Page[number]) {
   queryClient.setQueryData<Page>(liveKey, (live = []) => [...live.filter(({ id }) => id !== message.id), message]);
 }

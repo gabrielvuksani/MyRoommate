@@ -1,6 +1,6 @@
 import { InfiniteQueryObserver, QueryObserver, type InfiniteData } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isKeyboardOpen } from "../client/src/hooks/use-keyboard";
+import { behindKeyboard, heightLeft, isKeyboardOpen } from "../client/src/hooks/use-keyboard";
 import { fetchHome, homeKey, movedHome } from "../client/src/lib/home";
 import { addMessage, allMessages, chatQuery } from "../client/src/lib/messages";
 import { queryClient } from "../client/src/lib/queryClient";
@@ -71,12 +71,27 @@ describe("the chat", () => {
     close();
   });
 
-  it("does not show old live ones above a gap", async () => {
+  it("does not show old live ones above a gap, until the ones in between are there", async () => {
     addMessage(message(1));
-    addMessage(message(60)); // saved a moment before 61, and not in the page yet
-    answers["/api/messages"] = json([...range(50, 59), message(61)]);
+    addMessage(message(100)); // saved a moment before 101, and not in the page yet
+    answers["/api/messages"] = json([...range(50, 98), message(101)]); // a full page, so there are earlier ones
+    answers["/api/messages?before=m050"] = json(range(2, 49)); // the last of them
+    const { observer, close } = open();
+    await vi.waitFor(() => expect(shown()).toEqual([...range(50, 98), message(100), message(101)].map(({ content }) => Number(content))));
+    await observer.fetchNextPage();
+    expect(shown().slice(0, 3)).toEqual([1, 2, 3]);
+    close();
+  });
+
+  it("shows a live one in a short chat, also when it was saved before the first one there", async () => {
+    // Two people send at once: the database gives the first the earlier time, and saves the second first.
+    const page = later([message(2)]);
+    answers["/api/messages"] = page.answer;
     const { close } = open();
-    await vi.waitFor(() => expect(shown()).toEqual([50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61]));
+    addMessage(message(1));
+    expect(shown()).toEqual([1]);
+    page.arrive();
+    await vi.waitFor(() => expect(shown()).toEqual([1, 2]));
     close();
   });
 });
@@ -122,9 +137,9 @@ describe("after moving", () => {
 
 describe("the keyboard of a phone", () => {
   // An iPhone 14, whose page is 844 high without the browser's own bars.
-  const phone = (size: { width?: number; page?: number; seen?: number; field?: boolean; coarse?: boolean; screen?: [number, number] }) => {
-    const { width = 390, page = 750, seen = page, field = true, coarse = true, screen: [w, h] = [390, 844] } = size;
-    vi.stubGlobal("window", { innerWidth: width, innerHeight: page, visualViewport: { height: seen }, screen: { width: w, height: h }, matchMedia: () => ({ matches: coarse }) });
+  const phone = (size: { width?: number; page?: number; seen?: number; from?: number; scale?: number; field?: boolean; coarse?: boolean; screen?: [number, number] }) => {
+    const { width = 390, page = 750, seen = page, from = 0, scale = 1, field = true, coarse = true, screen: [w, h] = [390, 844] } = size;
+    vi.stubGlobal("window", { innerWidth: width, innerHeight: page, visualViewport: { height: seen, offsetTop: from, scale }, screen: { width: w, height: h }, matchMedia: () => ({ matches: coarse }) });
     vi.stubGlobal("document", { activeElement: { matches: () => field } });
     return isKeyboardOpen();
   };
@@ -143,5 +158,16 @@ describe("the keyboard of a phone", () => {
     }
     expect(phone({ page: 640 })).toBe(false);
     expect(phone({ width: 500, page: 400, coarse: false, screen: [1440, 900] })).toBe(false);
+    expect(phone({ seen: 375, scale: 2 })).toBe(false); // zoomed in on the field
+  });
+
+  it("says how much height is left, and how much of the page is behind it", () => {
+    const left = (size: Parameters<typeof phone>[0]) => (phone(size), [heightLeft(), behindKeyboard()]);
+    expect(left({})).toEqual([750, 0]);
+    expect(left({ page: 414 })).toEqual([414, 0]); // the page got smaller, so its bottom is above the keyboard
+    expect(left({ seen: 414 })).toEqual([414, 336]);
+    expect(left({ seen: 414, from: 100 })).toEqual([414, 236]); // the browser moved the view down by itself
+    expect(left({ seen: 414, field: false })).toEqual([750, 0]);
+    expect(left({ seen: 207, scale: 2 })).toEqual([414, 0]);
   });
 });

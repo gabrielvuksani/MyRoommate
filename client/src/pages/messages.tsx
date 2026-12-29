@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Calendar, Coffee, Home, MessageCircle, Send, ShoppingCart } from "lucide-react";
 import { MAX_MESSAGE } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
-import { useKeyboardOpen } from "@/hooks/use-keyboard";
+import { useKeyboard } from "@/hooks/use-keyboard";
 import { useLive } from "@/lib/live";
 import { addMessage, useMessages } from "@/lib/messages";
 import { apiRequest } from "@/lib/queryClient";
@@ -26,6 +26,8 @@ const statusLooks = {
 };
 
 const smallButton = "min-h-11 px-4 rounded-xl text-sm font-semibold";
+/** Less than a message, so whoever has scrolled up to read one is left alone. */
+const AT_THE_END = 40;
 
 export default function Messages() {
   const [text, setText] = useState("");
@@ -34,9 +36,10 @@ export default function Messages() {
   const [isTyping, setIsTyping] = useState(false);
   const user = useAuth().user!;
   const live = useLive();
-  const isKeyboardOpen = useKeyboardOpen();
+  const keyboard = useKeyboard();
 
   const list = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const typingEnds = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -47,37 +50,40 @@ export default function Messages() {
   const newest = messages.at(-1)?.id;
   const oldest = messages[0]?.id;
   const seen = useRef<{ newest?: string; height: number }>({ height: 0 });
+  const isAtTheEnd = useRef(true);
   useLayoutEffect(() => {
     const element = list.current;
     if (!element || !newest) return;
-    const atTheEnd = element.scrollTop + element.clientHeight > seen.current.height - 200;
     if (newest === seen.current.newest) element.scrollTop += element.scrollHeight - seen.current.height;
-    else if (atTheEnd || messages.at(-1)?.userId === user.id) element.scrollTop = element.scrollHeight;
+    else if (isAtTheEnd.current || messages.at(-1)?.userId === user.id) element.scrollTop = element.scrollHeight;
     seen.current = { newest, height: element.scrollHeight };
   }, [newest, oldest]);
-  // Turning the phone or opening its keyboard changes how much fits, and the newest message stays in view.
+  // The box grows, the phone is turned, its keyboard opens or someone starts typing: at the end, the newest
+  // stays in view, and further up nothing moves.
   useEffect(() => {
     const element = list.current!;
-    let isAtTheEnd = true;
     const look = () => {
-      isAtTheEnd = element.scrollTop + element.clientHeight > element.scrollHeight - 200;
+      isAtTheEnd.current = element.scrollTop + element.clientHeight > element.scrollHeight - AT_THE_END;
     };
     const resized = new ResizeObserver(() => {
-      if (isAtTheEnd && seen.current.newest) element.scrollTop = element.scrollHeight;
+      if (isAtTheEnd.current && seen.current.newest) element.scrollTop = element.scrollHeight;
     });
     element.addEventListener("scroll", look);
-    resized.observe(element);
+    for (const part of [element, content.current!]) resized.observe(part);
     return () => {
       element.removeEventListener("scroll", look);
       resized.disconnect();
     };
   }, []);
 
-  useEffect(() => {
-    if (!box.current) return;
+  // As high as what is in it, up to a part of what can be seen.
+  useLayoutEffect(() => {
+    if (!box.current || !list.current) return;
+    const { scrollTop } = list.current; // Measuring makes the box small for a moment, and the list would move along.
     box.current.style.height = "auto";
-    box.current.style.height = `${Math.min(box.current.scrollHeight, 120)}px`;
-  }, [text]);
+    box.current.style.height = `${Math.min(box.current.scrollHeight, 120, keyboard.height * 0.3)}px`;
+    list.current.scrollTop = scrollTop;
+  }, [text, keyboard.height]);
 
   const stopTyping = () => {
     clearTimeout(typingEnds.current);
@@ -114,8 +120,11 @@ export default function Messages() {
   const dropUnsent = (index: number) => setUnsent((current) => current.filter((_, i) => i !== index));
 
   return (
-    <div className="h-[100dvh] flex flex-col page-transition">
-      <div className="chat-header fixed top-0 left-0 right-0 z-50">
+    <div
+      className={`flex flex-col page-transition ${keyboard.height <= 500 ? "chat-low" : ""}`}
+      style={{ height: `calc(100dvh - ${keyboard.behind}px)` }}
+    >
+      <div className={`chat-header fixed top-0 left-0 right-0 z-50 ${keyboard.isTight ? "sr-only" : ""}`}>
         <div className="page-header bg-transparent max-w-[430px] mx-auto">
           <div className="flex items-center justify-between">
             <div>
@@ -135,101 +144,108 @@ export default function Messages() {
         tabIndex={0}
         aria-label="Messages"
         role="region"
-        className={`focus-inset flex-1 overflow-y-auto messages-content px-6 ${isKeyboardOpen ? "pb-32 low:pb-20" : "pb-52 low:pb-[calc(var(--bar-gap)+128px)]"}`}
+        className="focus-inset flex-1 min-h-0 overflow-y-auto messages-content px-6 pb-4 low:pb-1"
       >
-        {waiting ??
-          (messages.length === 0 ? (
-            <Card className="glass-card">
-              <CardContent className="p-6 text-center">
-                <MessageCircle className="w-12 h-12 mx-auto mb-4" style={{ color: "var(--text-tertiary)" }} aria-hidden />
-                <h2 className="font-semibold mb-2" style={{ color: "var(--text-primary)" }}>Start the conversation</h2>
-                <p className="text-sm mb-6" style={{ color: "var(--text-secondary)" }}>Be the first to send a message to your household</p>
-                <div className="grid grid-cols-2 gap-3">
-                  {starters.map((starter) => (
+        <div ref={content}>
+          {waiting ??
+            (messages.length === 0 ? (
+              <Card className="glass-card">
+                <CardContent className="p-6 text-center">
+                  <MessageCircle className="w-12 h-12 mx-auto mb-4" style={{ color: "var(--text-tertiary)" }} aria-hidden />
+                  <h2 className="font-semibold mb-2" style={{ color: "var(--text-primary)" }}>Start the conversation</h2>
+                  <p className="text-sm mb-6" style={{ color: "var(--text-secondary)" }}>Be the first to send a message to your household</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    {starters.map((starter) => (
+                      <button
+                        key={starter.text}
+                        type="button"
+                        onClick={() => {
+                          setText(starter.text);
+                          box.current?.focus();
+                        }}
+                        className="min-h-11 p-3 rounded-xl flex items-center text-left text-sm"
+                        style={{ background: "var(--surface-secondary)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
+                      >
+                        <starter.icon className={`w-4 h-4 mr-2 shrink-0 ${starter.color}`} aria-hidden />
+                        {starter.text}
+                      </button>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            ) : (
+              <>
+                {chat.hasNextPage && (
+                  <div className="text-center mb-4">
                     <button
-                      key={starter.text}
                       type="button"
-                      onClick={() => {
-                        setText(starter.text);
-                        box.current?.focus();
-                      }}
-                      className="min-h-11 p-3 rounded-xl flex items-center text-left text-sm"
+                      onClick={() => chat.fetchNextPage()}
+                      disabled={chat.isFetchingNextPage}
+                      className={smallButton}
                       style={{ background: "var(--surface-secondary)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
                     >
-                      <starter.icon className={`w-4 h-4 mr-2 shrink-0 ${starter.color}`} aria-hidden />
-                      {starter.text}
+                      {chat.isFetchingNextPage ? "Loading…" : "Show earlier messages"}
                     </button>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          ) : (
-            <>
-              {chat.hasNextPage && (
-                <div className="text-center mb-4">
-                  <button
-                    type="button"
-                    onClick={() => chat.fetchNextPage()}
-                    disabled={chat.isFetchingNextPage}
-                    className={smallButton}
-                    style={{ background: "var(--surface-secondary)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
-                  >
-                    {chat.isFetchingNextPage ? "Loading…" : "Show earlier messages"}
-                  </button>
-                  {chat.isFetchNextPageError && (
-                    <p role="alert" className="mt-2 text-sm" style={{ color: "var(--negative)" }}>{chat.error?.message}</p>
-                  )}
-                </div>
-              )}
-              {messages.map((message) => (
-                <MessageBubble key={message.id} message={message} isOwn={message.userId === user.id} />
-              ))}
-              {live.typing.length > 0 && (
-                <p role="status" className="text-sm italic" style={{ color: "var(--text-secondary)" }}>
-                  {live.typing.join(" and ")} {live.typing.length === 1 ? "is" : "are"} typing…
-                </p>
-              )}
-            </>
-          ))}
+                    {chat.isFetchNextPageError && (
+                      <p role="alert" className="mt-2 text-sm" style={{ color: "var(--negative)" }}>{chat.error?.message}</p>
+                    )}
+                  </div>
+                )}
+                {messages.map((message) => (
+                  <MessageBubble key={message.id} message={message} isOwn={message.userId === user.id} />
+                ))}
+                {live.typing.length > 0 && (
+                  <p role="status" className="text-sm italic" style={{ color: "var(--text-secondary)" }}>
+                    {live.typing.join(" and ")} {live.typing.length === 1 ? "is" : "are"} typing…
+                  </p>
+                )}
+              </>
+            ))}
+        </div>
       </div>
 
       {!waiting && (
+        // It takes the room it needs, and the list has the rest. What did not go out scrolls when it is a lot.
         <div
-          className={`fixed left-0 right-0 z-40 px-4 ${
-            isKeyboardOpen ? "bottom-5 low:bottom-2" : "bottom-[calc(108px+env(safe-area-inset-bottom,0px))] low:bottom-[calc(var(--bar-gap)+62px)]"
+          className={`max-h-[60%] flex flex-col ${
+            keyboard.isOpen ? "pb-5 low:pb-2" : "pb-[calc(108px+env(safe-area-inset-bottom,0px))] low:pb-[calc(var(--bar-gap)+62px)]"
           }`}
         >
-          <div className="max-w-[398px] mx-auto space-y-2">
-            {sendMutation.isError && unsent.length === 0 && (
-              <ErrorNote onDismiss={sendMutation.reset}>Your message was not sent. {sendMutation.error.message}</ErrorNote>
-            )}
-            {unsent.map((content, index) => (
-              <ErrorNote key={index}>
-                <p>This was not sent:</p>
-                <p className="font-medium line-clamp-2">{content}</p>
-                <button
-                  type="button"
-                  disabled={sendMutation.isPending}
-                  className={`${smallButton} -ml-4`}
-                  style={{ color: "var(--primary)" }}
-                  onClick={() => {
-                    dropUnsent(index);
-                    sendMutation.mutate(content);
-                  }}
-                >
-                  Send again
-                </button>
-                <button type="button" className={smallButton} style={{ color: "var(--negative)" }} onClick={() => dropUnsent(index)}>
-                  Discard
-                </button>
-              </ErrorNote>
-            ))}
+          <div className="min-h-0 overflow-y-auto px-4">
+            <div className="max-w-[398px] mx-auto space-y-2">
+              {sendMutation.isError && unsent.length === 0 && (
+                <ErrorNote onDismiss={sendMutation.reset}>Your message was not sent. {sendMutation.error.message}</ErrorNote>
+              )}
+              {unsent.map((content, index) => (
+                <ErrorNote key={index}>
+                  <p>This was not sent:</p>
+                  <p className="font-medium line-clamp-2">{content}</p>
+                  <button
+                    type="button"
+                    disabled={sendMutation.isPending}
+                    className={`${smallButton} -ml-4`}
+                    style={{ color: "var(--primary)" }}
+                    onClick={() => {
+                      dropUnsent(index);
+                      sendMutation.mutate(content);
+                    }}
+                  >
+                    Send again
+                  </button>
+                  <button type="button" className={smallButton} style={{ color: "var(--negative)" }} onClick={() => dropUnsent(index)}>
+                    Discard
+                  </button>
+                </ErrorNote>
+              ))}
+            </div>
+          </div>
+          <div className="shrink-0 w-full px-4 pt-2 low:pt-1">
             <form
               onSubmit={(event) => {
                 event.preventDefault();
                 send();
               }}
-              className="message-box flex items-end gap-3 rounded-3xl p-3 low:p-1"
+              className="message-box max-w-[398px] mx-auto flex items-end gap-3 rounded-3xl p-3 low:p-1"
               style={{
                 background: "var(--surface-overlay)",
                 border: "1px solid var(--border-strong)",
@@ -268,6 +284,8 @@ export default function Messages() {
               </div>
               <button
                 type="submit"
+                // Keeps the keyboard open for the next one, and the button under the finger.
+                onMouseDown={(event) => keyboard.isOpen && event.preventDefault()}
                 disabled={!canSend}
                 aria-label="Send"
                 className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-white bg-gradient-to-r from-emerald-700 to-cyan-700 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"

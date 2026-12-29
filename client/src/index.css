@@ -728,27 +728,28 @@ textarea.message-input:focus-visible {
     border-color: transparent;
     box-shadow: none;
   }
+}
 
-  /* The chat scrolls by itself, so its header stays, on one line. */
-  .chat-header {
-    position: static;
-  }
+/* The chat scrolls by itself, so with little height its header stays, on one line. The page says when, because a
+   keyboard can leave little height too, and that is not always something a media query sees. */
+.chat-low .chat-header:not(.sr-only) {
+  position: static;
+}
 
-  .chat-header .page-header {
-    padding-block: 4px;
-  }
+.chat-low .chat-header .page-header {
+  padding-block: 4px;
+}
 
-  .chat-header .page-title {
-    font-size: 20px;
-    line-height: 1.2;
-    letter-spacing: -0.02em;
-  }
+.chat-low .chat-header .page-title {
+  font-size: 20px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
 
-  .chat-header .page-subtitle {
-    display: none;
-  }
+.chat-low .chat-header .page-subtitle {
+  display: none;
+}
 
-  .messages-content {
-    padding-top: 8px;
-  }
+.chat-low .messages-content {
+  padding-top: 8px;
 }
