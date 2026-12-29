@@ -41,27 +41,30 @@ it("the timer goes on every minute for every home, even while one push service n
   });
   await Promise.all([addDevice(ana, ["calendar"]), addDevice(mallory, ["calendar"])]);
   const [hers, dentist] = [await remindOf(mallory, "Hers"), await remindOf(ana, "Dentist")];
-  const rent = bill(ana.id, { [ana.id]: 10 }, { title: "Rent", repeats: "weekly" });
-  await ana.agent.post("/api/expenses").send(rent).expect(200);
-  const bills = async () => (await db.select().from(expenses).where(eq(expenses.title, "Rent"))).length;
+  for (const title of ["Rent", "Water"]) {
+    await ana.agent.post("/api/expenses").send(bill(ana.id, { [ana.id]: 10 }, { title, repeats: "weekly" })).expect(200);
+  }
+  const bills = async (title: string) => (await db.select().from(expenses).where(eq(expenses.title, title))).length;
+  const billIsDue = (title: string) => db.update(expenses).set({ nextOn: addDays(dayOf(start, ZONE), -7) }).where(eq(expenses.title, title));
   sent.length = 0;
 
   const start = new Date(Math.ceil(Date.now() / 60_000) * 60_000);
   const due = (id: string, sendAt: Date) => db.update(reminders).set({ sendAt }).where(eq(reminders.eventId, id));
+  await billIsDue("Rent");
   await due(hers, start);
   await due(dentist, new Date(start.getTime() + 60_000));
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: start });
   await startTimer(); // which does not wait for a push either
   await soon();
   expect(sent).toEqual(["Hers"]);
-  expect(await bills()).toBe(1);
+  expect([await bills("Rent") > 1, await bills("Water")]).toEqual([true, 1]);
 
   // The next minute comes by itself, although hers is still in hand.
-  await db.update(expenses).set({ nextOn: addDays(dayOf(start, ZONE), -7) }).where(eq(expenses.id, rent.expense.id));
+  await billIsDue("Water");
   vi.advanceTimersByTime(60_000);
   await soon();
   expect(sent).toEqual(["Hers", "Dentist"]);
-  expect(await bills()).toBeGreaterThan(1);
+  expect(await bills("Water")).toBeGreaterThan(1);
 
   // A stop waits for what is in hand, and plans nothing more.
   let hasStopped = false;

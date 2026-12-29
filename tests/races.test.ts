@@ -3,6 +3,7 @@ import { eq, isNull } from "drizzle-orm";
 import * as pushService from "../server/deliver";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
+import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { addDays, dayOf, momentAt, wallTime } from "../shared/dates";
 import { calendarEvents, chores, expenses, householdMembers, households, pushSubscriptions, reminders, users } from "../shared/schema";
@@ -203,6 +204,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       expect(JSON.stringify((await bills(ana)).concat((await ana.agent.get("/api/messages")).body))).not.toContain(gone.email);
     }
     await db.delete(calendarEvents);
+  });
+
+  it("devices signed up at once never add up to more than ten", async () => {
+    const device = (n: number) => ({ endpoint: `https://push.example/${ana.id}/${n}`, keys: { p256dh: "key", auth: "auth" }, kinds: ["message" as const] });
+    for (let n = 0; n < 10; n++) await storage.savePushSubscription(ana.id, device(n));
+    for (let round = 1; round <= 10; round++) {
+      await Promise.all([0, 1, 2, 3].map((n) => storage.savePushSubscription(ana.id, device(10 * round + n))));
+      expect(await storage.getUserPushSubscriptions(ana.id)).toHaveLength(10);
+    }
   });
 
   it("a device that is being saved while its account is deleted goes too", async () => {
