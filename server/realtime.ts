@@ -1,6 +1,7 @@
 import type { IncomingMessage, Server } from "http";
 import type { Duplex } from "stream";
 import type { RequestHandler } from "express";
+import type { SessionData } from "express-session";
 import { WebSocketServer, WebSocket } from "ws";
 import type { Changed, LiveMessage } from "@shared/live";
 import { storage } from "./storage";
@@ -78,14 +79,20 @@ export function setupRealtime(server: Server, sessionMiddleware: RequestHandler)
         if (!membership) return refuse(socket, "403 Forbidden");
 
         wss.handleUpgrade(req, socket, head, (ws) => {
-          clients.set(ws, {
+          const client: Client = {
             userId: user.id,
             sessionId: (req as any).sessionID,
             householdId: membership.household.id,
             name: user.firstName || "Someone",
             alive: true,
-          });
+          };
+          clients.set(ws, client);
           onConnection(ws);
+          // They may have been removed or signed out while this was opening. From here on,
+          // that closes the connection, so one more look is enough.
+          isStillWelcome(client, (req as any).sessionStore)
+            .catch(() => false)
+            .then((welcome) => welcome || disconnect((other) => other === client));
         });
       } catch (error) {
         console.error("Live connection failed:", error);
@@ -102,6 +109,15 @@ export function setupRealtime(server: Server, sessionMiddleware: RequestHandler)
     });
   }, 30_000);
   server.on("close", () => clearInterval(heartbeat));
+}
+
+/** Whether someone is still signed in here and still lives there. */
+async function isStillWelcome({ userId, sessionId, householdId }: Client, store: Express.SessionStore): Promise<boolean> {
+  const session = await new Promise<SessionData | null | undefined>((resolve, reject) =>
+    store.get(sessionId, (error, found) => (error ? reject(error) : resolve(found))),
+  );
+  if ((session as any)?.passport?.user !== userId) return false;
+  return (await storage.getUserHousehold(userId))?.householdId === householdId;
 }
 
 function onConnection(ws: WebSocket) {

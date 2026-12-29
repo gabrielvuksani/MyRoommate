@@ -2,6 +2,7 @@ import type { Server } from "http";
 import webpush from "web-push";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Test } from "supertest";
+import { storage } from "../server/storage";
 import { bill, connect, newHousehold, settle, signUp, startApp } from "./helpers";
 
 let server: Server;
@@ -96,6 +97,38 @@ describe("live updates", () => {
     await finn.opened;
     await home.admin.agent.delete(`/api/households/members/${home.member.id}`).expect(200);
     expect(await finn.closed).toBe(4001);
+  });
+});
+
+describe("a live connection that opens at the wrong moment", () => {
+  // Something happens after the first look at who this is, and before the connection counts.
+  const during = async (cookie: string, happens: () => Promise<unknown>) => {
+    const { getUserHousehold } = storage;
+    const spy = vi.spyOn(storage, "getUserHousehold").mockImplementationOnce(async (id) => {
+      const membership = await getUserHousehold.call(storage, id);
+      await happens();
+      return membership;
+    });
+    const line = connect(port, { Cookie: cookie });
+    expect(await line.opened).toBe(101);
+    const code = await Promise.race([line.closed, settle(2000)]);
+    spy.mockRestore();
+    line.socket.close();
+    return code;
+  };
+
+  it("does not stay open for someone who has just been removed", async () => {
+    const { member } = await newHousehold(url, "Eve", "Finn");
+    expect(await during(member.cookie, () => storage.leaveHousehold(member.id))).toBe(4001);
+  });
+
+  it("does not stay open for someone who has just signed out", async () => {
+    const { member } = await newHousehold(url, "Eve", "Finn");
+    expect(await during(member.cookie, () => member.agent.post("/api/logout").expect(200))).toBe(4001);
+  });
+
+  it("stays open for everyone else", async () => {
+    expect(await during(ours.member.cookie, async () => {})).toBeUndefined();
   });
 });
 
