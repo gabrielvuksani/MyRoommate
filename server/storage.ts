@@ -711,7 +711,9 @@ export class DatabaseStorage {
       id, takenUntil, timeZone, startsAt: taken.startsAt, itemId: item.id, title: item.title, householdId: item.householdId,
       kind: chore ? "chore" : "calendar",
       hasTime: chore ? chore.dueDate!.getTime() === taken.startsAt.getTime() : !event!.allDay,
-      userIds: chore ? chore.assignedTo && [chore.assignedTo] : event!.attendees?.length ? event!.attendees : null,
+      userIds: chore
+        ? chore.assignedTo && [chore.assignedTo]
+        : event!.attendees?.length ? [event!.createdBy, ...event!.attendees] : null,
     } as DueReminder;
   }
 

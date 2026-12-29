@@ -58,19 +58,23 @@ async function sendReminders(now: Date) {
   }
 }
 
+const addBills = (now: Date) => attempt("look for repeating bills", () => addDueBills(now));
+const remind = (now: Date) => attempt("look for reminders", () => sendReminders(now));
+
 /** Everything that happens by itself. Safe to run twice at once, also on two servers. */
 export async function tick(now = new Date()): Promise<void> {
-  await Promise.all([
-    attempt("look for repeating bills", () => addDueBills(now)),
-    attempt("look for reminders", () => sendReminders(now)),
-  ]);
+  await Promise.all([addBills(now), remind(now)]);
 }
 
-/** Runs now, and then once a minute just after the minute starts. Never overlaps itself. */
+/**
+ * Runs now, and then once a minute just after the minute starts. Never overlaps itself.
+ * Resolves once missed bills are there, without waiting for the push service.
+ */
 export async function startTimer(): Promise<void> {
-  running = tick();
-  await running;
-  setTimeout(startTimer, MINUTE - (Date.now() % MINUTE));
+  const now = new Date();
+  const bills = addBills(now);
+  running = Promise.all([bills, remind(now)]).then(() => void setTimeout(startTimer, MINUTE - (Date.now() % MINUTE)));
+  await bills;
 }
 
 /** Finishes the bill or reminder in hand, so that a restart does not send it twice. The rest waits for the next start. */

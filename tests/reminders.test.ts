@@ -69,6 +69,8 @@ describe("a reminder", () => {
   it("about an event goes to its guests, or to everyone, and to whoever made it", async () => {
     await addEvent({ attendees: [ana.id, cleo.id] });
     await expectAt("2027-01-05", "18:45", ["Ana", "Cleo"]);
+    await addEvent({ attendees: [ben.id] }); // Ana makes it, and is not a guest
+    await expectAt("2027-01-05", "18:45", ["Ana", "Ben"]);
     for (const attendees of [[], null]) {
       await addEvent({ attendees });
       await expectAt("2027-01-05", "18:45", ["Ana", "Ben", "Cleo"]);

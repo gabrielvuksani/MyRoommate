@@ -113,7 +113,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     await addDevice(ben);
     const soon = new Date(Date.now() + 30 * 60_000);
     for (let i = 0; i < 5; i++) {
-      await ana.agent.post("/api/calendar").send({ title: `Event ${i}`, startDate: soon, reminder: "15min", attendees: [ben.id], repeats: i % 2 ? "daily" : null }).expect(200);
+      await ben.agent.post("/api/calendar").send({ title: `Event ${i}`, startDate: soon, reminder: "15min", attendees: [ben.id], repeats: i % 2 ? "daily" : null }).expect(200);
     }
     await settle(300);
     send.mockClear();
