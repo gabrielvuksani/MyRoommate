@@ -3,6 +3,8 @@ import { billAdded } from "./news";
 import { storage, type DueReminder } from "./storage";
 
 const MINUTE = 60_000;
+let isStopping = false;
+let running = Promise.resolve();
 
 /** One problem is written down and does not keep the rest from happening. */
 async function attempt(what: string, work: () => Promise<void>) {
@@ -16,6 +18,7 @@ async function attempt(what: string, work: () => Promise<void>) {
 /** Adds each bill whose day has come. After some time off, that can be several of the same series. */
 async function addDueBills(now: Date) {
   for (const id of await storage.dueBills(now)) {
+    if (isStopping) return;
     await attempt("add a repeating bill", async () => {
       let bill = await storage.addNextBill(id, now);
       while (bill) {
@@ -35,6 +38,7 @@ function writeWhen({ startsAt, timeZone, hasTime }: DueReminder): string {
 
 async function sendReminders(now: Date) {
   for (const id of await storage.dueReminders(now)) {
+    if (isStopping) return;
     await attempt("send a reminder", async () => {
       const reminder = await storage.takeReminder(id, now);
       if (!reminder) return; // Another server has it, or it was deleted.
@@ -62,7 +66,15 @@ export async function tick(now = new Date()): Promise<void> {
   ]);
 }
 
-/** Runs once a minute, just after the minute starts, and never overlaps itself. */
-export function startTimer(): void {
-  setTimeout(() => void tick().finally(startTimer), MINUTE - (Date.now() % MINUTE));
+/** Runs now, and then once a minute just after the minute starts. Never overlaps itself. */
+export async function startTimer(): Promise<void> {
+  running = tick();
+  await running;
+  setTimeout(startTimer, MINUTE - (Date.now() % MINUTE));
+}
+
+/** Finishes the bill or reminder in hand, so that a restart does not send it twice. The rest waits for the next start. */
+export function stopTimer(): Promise<void> {
+  isStopping = true;
+  return running;
 }

@@ -2,7 +2,7 @@ import { createApp } from "./app";
 import { config } from "./config";
 import { createSessionStore } from "./db";
 import { initializeStorage } from "./supabase";
-import { startTimer, tick } from "./timer";
+import { startTimer, stopTimer } from "./timer";
 import { log, serveStatic, setupVite } from "./vite";
 
 const { app, server } = createApp({ sessionStore: createSessionStore() });
@@ -15,9 +15,9 @@ if (config.isProduction) {
   await setupVite(app, server);
 }
 
+for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => void stopTimer().then(() => process.exit()));
 // Bills missed while the server was off come first, before anyone can move in or out.
-await tick();
-startTimer();
+await startTimer();
 
 server.listen(config.port, "0.0.0.0", () => {
   log(`serving on port ${config.port}`);
