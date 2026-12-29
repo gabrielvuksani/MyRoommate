@@ -23,6 +23,7 @@ interface AuthContextType {
 const AuthContext = createContext<AuthContextType | null>(null);
 
 const queryKey = ["/api/user"];
+export const deleteAccountKey = ["delete-account"];
 
 /** Drops everything loaded for the person before, however the change came about. */
 function forgetPrevious(next: Me | null) {
@@ -95,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const deleteMutation = useMutation({
+    mutationKey: deleteAccountKey,
     mutationFn: (details: { password: string } & MoveRequest) => apiRequest("DELETE", "/api/user", details),
     onSuccess: () => changeUser(null, "/"),
     meta: { inline: true },

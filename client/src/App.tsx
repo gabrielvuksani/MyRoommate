@@ -4,10 +4,10 @@ import { Redirect, Route, Switch, useLocation, useSearch } from "wouter";
 import { ThemeProvider } from "@/lib/ThemeProvider";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
-import { useKeyboardHeight } from "@/hooks/useKeyboardHeight";
+import { useKeyboardOpen } from "@/hooks/use-keyboard";
 import { LiveProvider } from "@/lib/live";
 import { queryClient } from "@/lib/queryClient";
-import { shouldSkipLanding } from "@/lib/pwaUtils";
+import { isPWA } from "@/lib/pwaUtils";
 import { returnTo, signInPath } from "@/lib/return-to";
 import BottomNavigation from "@/components/bottom-navigation";
 import { ErrorBoundary } from "@/components/error-boundary";
@@ -67,7 +67,7 @@ function Pages({ signedIn, hasHousehold }: { signedIn: boolean; hasHousehold: bo
       <Route path="/auth">{signedIn ? <Redirect to={returnTo("/")} replace /> : <AuthPage />}</Route>
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/reset-password" component={ResetPassword} />
-      <Route path="/">{signedIn ? <Home /> : shouldSkipLanding() ? <AuthPage /> : <Landing />}</Route>
+      <Route path="/">{signedIn ? <Home /> : isPWA() ? <AuthPage /> : <Landing />}</Route>
       {Object.entries(accountPages).map(([path, Page]) => (
         <Route key={path} path={path} component={signedIn ? Page : SignInFirst} />
       ))}
@@ -83,7 +83,7 @@ function Shell() {
   const { user, userQuery } = useAuth();
   const householdQuery = useHousehold();
   const [location] = useLocation();
-  const { isKeyboardVisible } = useKeyboardHeight();
+  const isTyping = useKeyboardOpen();
 
   const hasHousehold = !!user && !!householdQuery.data;
   const waiting = waitingFor("your account", userQuery) ?? (user && waitingFor("your household", householdQuery));
@@ -102,7 +102,7 @@ function Shell() {
           </ErrorBoundary>
         </main>
       )}
-      {!waiting && hasHousehold && !isKeyboardVisible && <BottomNavigation />}
+      {!waiting && hasHousehold && !isTyping && <BottomNavigation />}
       <IOSInstallBanner />
       <Notice />
     </div>

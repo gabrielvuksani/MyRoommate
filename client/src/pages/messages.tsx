@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Calendar, Coffee, Home, MessageCircle, Send, ShoppingCart } from "lucide-react";
 import { MAX_MESSAGE } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
-import { useKeyboardHeight } from "@/hooks/useKeyboardHeight";
+import { useKeyboardOpen } from "@/hooks/use-keyboard";
 import { useLive } from "@/lib/live";
 import { addMessage, useMessages } from "@/lib/messages";
 import { apiRequest } from "@/lib/queryClient";
@@ -34,15 +34,14 @@ export default function Messages() {
   const [isTyping, setIsTyping] = useState(false);
   const user = useAuth().user!;
   const live = useLive();
-  const { isKeyboardVisible } = useKeyboardHeight();
+  const isKeyboardOpen = useKeyboardOpen();
 
   const list = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const typingEnds = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const chat = useMessages();
+  const { chat, messages } = useMessages();
   const waiting = waitingFor("your chat", chat);
-  const messages = [...(chat.data?.pages ?? [])].reverse().flat();
 
   // Follow new messages from the end of the chat, and stay put when older ones appear above.
   const newest = messages.at(-1)?.id;
@@ -119,7 +118,7 @@ export default function Messages() {
         tabIndex={0}
         aria-label="Messages"
         role="region"
-        className={`focus-inset flex-1 overflow-y-auto messages-content px-6 ${isKeyboardVisible ? "pb-32" : "pb-52"}`}
+        className={`focus-inset flex-1 overflow-y-auto messages-content px-6 ${isKeyboardOpen ? "pb-32" : "pb-52"}`}
       >
         {waiting ??
           (messages.length === 0 ? (
@@ -180,7 +179,7 @@ export default function Messages() {
       {!waiting && (
         <div
           className="fixed left-0 right-0 z-40 px-4"
-          style={{ bottom: isKeyboardVisible ? "20px" : "calc(108px + env(safe-area-inset-bottom, 0px))" }}
+          style={{ bottom: isKeyboardOpen ? "20px" : "calc(108px + env(safe-area-inset-bottom, 0px))" }}
         >
           <div className="max-w-[398px] mx-auto space-y-2">
             {sendMutation.isError && unsent.length === 0 && (
