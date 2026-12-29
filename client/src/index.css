@@ -85,6 +85,11 @@ html {
   --radius-lg: 20px;
   
   --spacing-lg: 24px;
+
+  /* The bottom bar: its height, the space around its buttons and what is below it. */
+  --bar-height: 76px;
+  --bar-padding: 8px;
+  --bar-gap: 20px;
 }
 
 /* Modern Typography */
@@ -130,7 +135,7 @@ html {
 /* Bottom Navigation - iOS 26 Gradient Blur Effect */
 .bottom-nav-container {
   position: fixed;
-  bottom: 20px;
+  bottom: var(--bar-gap);
   left: 16px;
   right: 16px;
   max-width: 398px; /* the page is 430px wide */
@@ -146,7 +151,7 @@ html {
   left: 0;
   right: 0;
   bottom: 0;
-  height: 140px;
+  height: calc(var(--bar-height) + 64px);
   background: transparent;
   backdrop-filter: blur(20px) saturate(180%);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
@@ -179,7 +184,7 @@ html {
   -webkit-backdrop-filter: blur(24px) saturate(180%) brightness(102%);
   border: 1px solid rgba(255, 255, 255, 0.25);
   border-radius: 24px;
-  padding: 8px;
+  padding: var(--bar-padding);
   box-shadow: 
     0 12px 32px rgba(31, 38, 135, 0.12),
     0 4px 16px rgba(0, 0, 0, 0.04),
@@ -191,7 +196,7 @@ html {
   display: grid;
   grid-template-columns: repeat(5, 1fr);
   gap: 0;
-  height: 76px;
+  height: var(--bar-height);
   pointer-events: auto;
   z-index: 1;
   overflow: hidden;
@@ -244,10 +249,10 @@ html {
 
 .nav-indicator {
   position: absolute;
-  top: 8px;
-  bottom: 8px;
-  left: 8px;
-  width: calc((100% - 16px) / 5);
+  top: var(--bar-padding);
+  bottom: var(--bar-padding);
+  left: var(--bar-padding);
+  width: calc((100% - 2 * var(--bar-padding)) / 5);
   background: linear-gradient(135deg,
     rgba(255, 255, 255, 0.45) 0%,
     rgba(248, 250, 252, 0.35) 50%,
@@ -643,8 +648,6 @@ textarea.message-input:focus {
 }
 
 textarea.message-input::placeholder {
-  color: var(--text-secondary);
-  opacity: 0.7;
   line-height: 22px;
 }
 
@@ -700,5 +703,52 @@ textarea.message-input:focus-visible {
     -webkit-backdrop-filter: none;
     border-color: transparent;
     box-shadow: none;
+  }
+}
+
+/* Little height, such as a phone held sideways: headers scroll away, and what stays on the screen gets smaller. */
+@media (max-height: 500px) {
+  :root, .dark {
+    --bar-height: 54px;
+    --bar-padding: 4px;
+    --bar-gap: max(8px, env(safe-area-inset-bottom, 0px));
+  }
+
+  html {
+    scroll-padding-block: 16px 170px;
+  }
+
+  .floating-header,
+  .floating-header.scrolled,
+  .dark .floating-header.scrolled {
+    position: relative;
+    background: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+
+  /* The chat scrolls by itself, so its header stays, on one line. */
+  .chat-header {
+    position: static;
+  }
+
+  .chat-header .page-header {
+    padding-block: 4px;
+  }
+
+  .chat-header .page-title {
+    font-size: 20px;
+    line-height: 1.2;
+    letter-spacing: -0.02em;
+  }
+
+  .chat-header .page-subtitle {
+    display: none;
+  }
+
+  .messages-content {
+    padding-top: 8px;
   }
 }

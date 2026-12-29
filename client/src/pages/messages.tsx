@@ -49,12 +49,29 @@ export default function Messages() {
   const seen = useRef<{ newest?: string; height: number }>({ height: 0 });
   useLayoutEffect(() => {
     const element = list.current;
-    if (!element) return;
+    if (!element || !newest) return;
     const atTheEnd = element.scrollTop + element.clientHeight > seen.current.height - 200;
     if (newest === seen.current.newest) element.scrollTop += element.scrollHeight - seen.current.height;
     else if (atTheEnd || messages.at(-1)?.userId === user.id) element.scrollTop = element.scrollHeight;
     seen.current = { newest, height: element.scrollHeight };
   }, [newest, oldest]);
+  // Turning the phone or opening its keyboard changes how much fits, and the newest message stays in view.
+  useEffect(() => {
+    const element = list.current!;
+    let isAtTheEnd = true;
+    const look = () => {
+      isAtTheEnd = element.scrollTop + element.clientHeight > element.scrollHeight - 200;
+    };
+    const resized = new ResizeObserver(() => {
+      if (isAtTheEnd && seen.current.newest) element.scrollTop = element.scrollHeight;
+    });
+    element.addEventListener("scroll", look);
+    resized.observe(element);
+    return () => {
+      element.removeEventListener("scroll", look);
+      resized.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     if (!box.current) return;
@@ -118,7 +135,7 @@ export default function Messages() {
         tabIndex={0}
         aria-label="Messages"
         role="region"
-        className={`focus-inset flex-1 overflow-y-auto messages-content px-6 ${isKeyboardOpen ? "pb-32" : "pb-52"}`}
+        className={`focus-inset flex-1 overflow-y-auto messages-content px-6 ${isKeyboardOpen ? "pb-32 low:pb-20" : "pb-52 low:pb-[calc(var(--bar-gap)+128px)]"}`}
       >
         {waiting ??
           (messages.length === 0 ? (
@@ -178,8 +195,9 @@ export default function Messages() {
 
       {!waiting && (
         <div
-          className="fixed left-0 right-0 z-40 px-4"
-          style={{ bottom: isKeyboardOpen ? "20px" : "calc(108px + env(safe-area-inset-bottom, 0px))" }}
+          className={`fixed left-0 right-0 z-40 px-4 ${
+            isKeyboardOpen ? "bottom-5 low:bottom-2" : "bottom-[calc(108px+env(safe-area-inset-bottom,0px))] low:bottom-[calc(var(--bar-gap)+62px)]"
+          }`}
         >
           <div className="max-w-[398px] mx-auto space-y-2">
             {sendMutation.isError && unsent.length === 0 && (
@@ -211,7 +229,7 @@ export default function Messages() {
                 event.preventDefault();
                 send();
               }}
-              className="message-box flex items-end gap-3 rounded-3xl p-3"
+              className="message-box flex items-end gap-3 rounded-3xl p-3 low:p-1"
               style={{
                 background: "var(--surface-overlay)",
                 border: "1px solid var(--border-strong)",

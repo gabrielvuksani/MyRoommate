@@ -5,6 +5,8 @@ export default {
   content: ["./client/index.html", "./client/src/**/*.{js,jsx,ts,tsx}"],
   theme: {
     extend: {
+      // Little height, such as a phone held sideways. The rest of it is at the end of index.css.
+      screens: { low: { raw: "(max-height: 500px)" } },
       borderRadius: {
         lg: "var(--radius)",
         md: "calc(var(--radius) - 2px)",
