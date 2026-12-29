@@ -6,7 +6,6 @@ interface ThemeContextType {
   theme: Theme;
   effectiveTheme: "light" | "dark";
   setTheme: (theme: Theme) => void;
-  toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
@@ -63,30 +62,12 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       statusBarMeta.setAttribute('content', appliedTheme === 'dark' ? 'black-translucent' : 'default');
     }
     
-    // Notify service worker of theme change
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-      navigator.serviceWorker.controller.postMessage({
-        type: 'THEME_CHANGED',
-        theme: appliedTheme
-      });
-    }
-    
     // Save to localStorage
     localStorage.setItem("theme", theme);
   }, [theme, effectiveTheme]);
 
-  const toggleTheme = () => {
-    if (theme === "auto") {
-      setTheme("light");
-    } else if (theme === "light") {
-      setTheme("dark");
-    } else {
-      setTheme("auto");
-    }
-  };
-
   return (
-    <ThemeContext.Provider value={{ theme, effectiveTheme, setTheme, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, effectiveTheme, setTheme }}>
       {children}
     </ThemeContext.Provider>
   );
