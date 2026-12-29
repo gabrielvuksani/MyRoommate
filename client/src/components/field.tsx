@@ -5,20 +5,24 @@ interface FieldProps {
   /** Said to screen readers only, where a heading or placeholder already shows it. */
   hideLabel?: boolean;
   error?: string | false | null;
+  /** Something to know about it, until there is an error to show there instead. */
+  hint?: string | null;
   className?: string;
   children: (props: { id: string; "aria-invalid": boolean; "aria-describedby": string | undefined }) => ReactNode;
 }
 
 /** A form control with its label above and what is wrong with it below. */
-export function Field({ label, hideLabel, error, className, children }: FieldProps) {
+export function Field({ label, hideLabel, error, hint, className, children }: FieldProps) {
   const id = useId();
+  const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined;
   return (
     <div className={className}>
       <label htmlFor={id} className={hideLabel ? "sr-only" : "block text-sm font-medium mb-2"}>
         {label}
       </label>
-      {children({ id, "aria-invalid": !!error, "aria-describedby": error ? `${id}-error` : undefined })}
+      {children({ id, "aria-invalid": !!error, "aria-describedby": describedBy })}
       {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
+      {hint && !error && <p id={`${id}-hint`} className="mt-2 text-xs" style={{ color: "var(--text-secondary)" }}>{hint}</p>}
     </div>
   );
 }

@@ -1,22 +1,28 @@
 import type { AddressInfo } from "net";
-import session from "express-session";
 import request from "supertest";
 import { WebSocket } from "ws";
 import { createApp } from "../server/app";
+import { createSessionStore } from "../server/db";
 
 export async function startApp() {
-  const { server } = createApp({ sessionStore: new session.MemoryStore() });
+  const { server } = createApp({ sessionStore: createSessionStore() });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return { server, port, url: `http://127.0.0.1:${port}` };
 }
 
+/** Where every home in the tests is. */
+export const ZONE = "America/Toronto";
+
 let count = 0;
+let callers = 0;
+/** The limits on tries count each address, so everyone calls from their own. */
+export const newAddress = () => `10.0.${callers >> 8}.${callers++ & 255}`;
 
 export async function signUp(url: string, firstName: string) {
   const agent = request.agent(url);
   const email = `${firstName.toLowerCase()}${++count}@example.com`;
-  agent.set("X-Forwarded-For", `198.51.100.${count}`); // The limits on tries count each address.
+  agent.set("X-Forwarded-For", newAddress());
   const res = await agent
     .post("/api/register")
     .send({ email, password: "correct-horse", firstName, lastName: "Tester", phoneNumber: "555-0100", dateOfBirth: "1999-01-02" })
@@ -29,8 +35,8 @@ export type Person = Awaited<ReturnType<typeof signUp>>;
 
 /** Moves two people into a new home, wherever they lived before. */
 export async function moveIn(admin: Person, member: Person): Promise<{ id: string; inviteCode: string }> {
-  const { body } = await admin.agent.post("/api/households").send({ name: "Maple Street", confirmDelete: true }).expect(200);
-  await member.agent.post("/api/households/join").send({ inviteCode: body.inviteCode, confirmDelete: true }).expect(200);
+  const { body } = await admin.agent.post("/api/households").send({ name: "Maple Street", timeZone: ZONE, confirmDelete: true }).expect(200);
+  await member.agent.post("/api/households/join").set("X-Forwarded-For", newAddress()).send({ inviteCode: body.inviteCode, confirmDelete: true }).expect(200);
   return body;
 }
 
@@ -51,6 +57,13 @@ export function connect(port: number, headers: Record<string, string>) {
   });
   const closed = new Promise<number>((resolve) => socket.on("close", (code) => resolve(code)));
   return { socket, received, opened, closed };
+}
+
+/** A phone that gets notifications. Its address starts with whose it is. */
+export async function addDevice({ agent, id }: Person, kinds?: string[]) {
+  const endpoint = `https://push.example/${id}/${crypto.randomUUID()}`;
+  await agent.post("/api/push/subscribe").send({ endpoint, keys: { p256dh: "key", auth: "auth" }, kinds }).expect(200);
+  return endpoint;
 }
 
 export const settle = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));

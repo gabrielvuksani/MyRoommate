@@ -1,9 +1,11 @@
 import { useId, useState, type ReactNode } from "react";
 import { Bell, ChevronDown, Clock, MapPin, Repeat, Trash2, Users } from "lucide-react";
 import type { CalendarEventDetails, HouseholdDetails, Sent } from "@shared/schema";
+import { reminderName } from "@shared/dates";
+import { useHomeTime } from "@/hooks/use-household";
 import { Card, CardContent } from "@/components/ui/card";
 import { eventType } from "@/lib/categories";
-import { eventTime } from "@/lib/dates";
+import { eventTime, repeatText } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
 import { Confirm } from "./confirm";
 import { QuickAvatar } from "./ProfileAvatar";
@@ -14,15 +16,11 @@ interface CalendarEventCardProps {
   onDelete: (id: string) => void;
 }
 
-const reminders: Record<string, string> = {
-  "5min": "5 minutes", "15min": "15 minutes", "30min": "30 minutes",
-  "1hour": "1 hour", "2hours": "2 hours", "1day": "1 day", "1week": "1 week",
-};
-
 export default function CalendarEventCard({ event, members, onDelete }: CalendarEventCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const detailsId = useId();
   const kind = eventType(event.type);
+  const { zone } = useHomeTime();
   const guests = event.attendees ?? [];
 
   return (
@@ -48,7 +46,7 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
                 <span className="block text-sm font-semibold break-words text-gray-900 dark:text-white mb-0.5">{event.title}</span>
                 <span className="flex items-center gap-1.5 font-medium">
                   <Clock size={12} className="shrink-0" aria-hidden />
-                  {eventTime(event)}
+                  {eventTime(event, zone)}
                 </span>
                 <span className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5">
                   <span>{kind.label}</span>
@@ -64,10 +62,10 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
                       {guests.length} {guests.length === 1 ? "person" : "people"}
                     </span>
                   )}
-                  {event.recurrencePattern && (
+                  {event.repeats && (
                     <span className="flex items-center gap-1 text-blue-700 dark:text-blue-300">
                       <Repeat size={12} aria-hidden />
-                      <span className="capitalize">{event.recurrencePattern}</span>
+                      {repeatText(event.repeats)}
                     </span>
                   )}
                 </span>
@@ -97,11 +95,11 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
                 </span>
               </Section>
             )}
-            {event.reminder && event.reminder !== "none" && (
+            {event.reminder && (
               <Section title="Reminder">
                 <span className="flex items-center gap-1">
                   <Bell size={12} aria-hidden />
-                  {reminders[event.reminder] ?? event.reminder} before
+                  {reminderName(event.reminder)}
                 </span>
               </Section>
             )}
@@ -117,9 +115,13 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
                     <Trash2 size={18} aria-hidden />
                   </button>
                 }
-                title={`Delete “${event.title}”?`}
-                description="It goes away for everyone in the household."
-                action="Delete event"
+                title={event.repeats ? `Delete every “${event.title}”?` : `Delete “${event.title}”?`}
+                description={
+                  event.repeats
+                    ? "It repeats, and this deletes the whole series for everyone, past and coming."
+                    : "It goes away for everyone in the household."
+                }
+                action={event.repeats ? "Delete all" : "Delete event"}
                 onConfirm={() => onDelete(event.id)}
               />
             </div>

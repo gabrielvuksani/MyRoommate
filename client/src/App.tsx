@@ -23,6 +23,7 @@ import Calendar from "@/pages/calendar";
 import Chores from "@/pages/chores";
 import Dashboard from "@/pages/dashboard";
 import Expenses from "@/pages/expenses";
+import ForgotPassword from "@/pages/forgot-password";
 import Home from "@/pages/home";
 import Landing from "@/pages/landing";
 import ListingDetail from "@/pages/listing-detail";
@@ -30,6 +31,7 @@ import Messages from "@/pages/messages";
 import NotFound from "@/pages/not-found";
 import Onboarding from "@/pages/onboarding";
 import Profile from "@/pages/profile";
+import ResetPassword from "@/pages/reset-password";
 import Roommates from "@/pages/roommates";
 
 const accountPages = {
@@ -63,6 +65,8 @@ function Pages({ signedIn, hasHousehold }: { signedIn: boolean; hasHousehold: bo
       <Route path="/roommates" component={Roommates} />
       <Route path="/listings/:id" component={ListingDetail} />
       <Route path="/auth">{signedIn ? <Redirect to={returnTo("/")} replace /> : <AuthPage />}</Route>
+      <Route path="/forgot-password" component={ForgotPassword} />
+      <Route path="/reset-password" component={ResetPassword} />
       <Route path="/">{signedIn ? <Home /> : shouldSkipLanding() ? <AuthPage /> : <Landing />}</Route>
       {Object.entries(accountPages).map(([path, Page]) => (
         <Route key={path} path={path} component={signedIn ? Page : SignInFirst} />

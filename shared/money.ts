@@ -16,6 +16,11 @@ export function formatCents(cents: number): string {
   return (cents / 100).toFixed(2);
 }
 
+/** For the screen, such as "$1,200.00". What people type and what is sent stays plain. */
+export function showMoney(cents: number): string {
+  return (cents / 100).toLocaleString("en-US", { style: "currency", currency: "USD" });
+}
+
 /** Divides an amount by whole-number weights. Leftover cents go to the first shares, one each. */
 export function splitByWeight(cents: number, weights: number[]): number[] {
   const sum = weights.reduce((a, b) => a + b, 0);

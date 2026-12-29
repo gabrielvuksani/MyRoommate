@@ -22,7 +22,7 @@ const balance = async (person: Person) => (await person.agent.get("/api/balance"
 
 describe("saving a bill", () => {
   it("keeps everything that was filled in", async () => {
-    const details = { notes: "Meter reading 4471", category: "utilities", date: "2026-12-24", isRecurring: true, recurrenceFrequency: "monthly" };
+    const details = { notes: "Meter reading 4471", category: "utilities", date: "2026-12-24", repeats: "monthly" };
     await ana.agent.post("/api/expenses").send(bill(ana.id, { [ben.id]: "12.50" }, details)).expect(200);
     expect((await bills(ben))[0]).toMatchObject({ ...details, amount: "12.50" });
   });

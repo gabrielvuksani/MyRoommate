@@ -161,10 +161,10 @@ describe("chat history", () => {
 describe("details people fill in", () => {
   it("are all kept", async () => {
     const { agent } = ours.admin;
-    const event = { title: "Yoga", startDate: "2027-03-01T10:00:00Z", type: "workout", isRecurring: true, recurrencePattern: "biweekly", reminder: "1week" };
+    const event = { title: "Yoga", startDate: "2027-03-01T10:00:00Z", type: "workout", repeats: "biweekly", reminder: "1week" };
     expect((await agent.post("/api/calendar").send(event).expect(200)).body).toMatchObject({ ...event, startDate: "2027-03-01T10:00:00.000Z" });
 
-    const chore = { title: "Anyone", assignedTo: "", status: "doing", priority: "high", recurrence: "biweekly", reminder: "2hours" };
+    const chore = { title: "Anyone", assignedTo: "", status: "doing", priority: "high", dueDate: "2027-03-01T10:00:00.000Z", repeats: "biweekly", reminder: "2hours" };
     const saved = await agent.post("/api/chores").send(chore).expect(200);
     expect(saved.body).toMatchObject({ ...chore, assignedTo: null });
 

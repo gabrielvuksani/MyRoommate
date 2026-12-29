@@ -15,6 +15,8 @@ interface AuthContextType {
   loginMutation: UseMutationResult<Me, Error, LoginData>;
   registerMutation: UseMutationResult<{ user: Me; photoFailed: boolean }, Error, RegisterData & { photo: File | null }>;
   logoutMutation: UseMutationResult<void, Error, void>;
+  resetMutation: UseMutationResult<Me, Error, { token: string; password: string }>;
+  deleteMutation: UseMutationResult<unknown, Error, { password: string; confirmDelete?: boolean }>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -82,11 +84,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     onSuccess: () => changeUser(null, "/"),
   });
 
-  return (
-    <AuthContext.Provider value={{ user: userQuery.data ?? null, userQuery, loginMutation, registerMutation, logoutMutation }}>
-      {children}
-    </AuthContext.Provider>
-  );
+  const resetMutation = useMutation({
+    mutationFn: async (details: { token: string; password: string }): Promise<Me> =>
+      (await apiRequest("POST", "/api/reset-password", { ...details, endpoint: await deviceEndpoint() })).json(),
+    onSuccess: (user) => changeUser(user, "/"),
+    meta: { inline: true },
+  });
+
+  const deleteMutation = useMutation({
+    mutationFn: (details: { password: string; confirmDelete?: boolean }) => apiRequest("DELETE", "/api/user", details),
+    onSuccess: () => changeUser(null, "/"),
+    meta: { inline: true },
+  });
+
+  const value = { user: userQuery.data ?? null, userQuery, loginMutation, registerMutation, logoutMutation, resetMutation, deleteMutation };
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

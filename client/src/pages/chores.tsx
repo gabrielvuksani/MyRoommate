@@ -21,8 +21,8 @@ export default function Chores() {
 
   const choresQuery = useQuery<Sent<ChoreDetails>[]>({ queryKey: ["/api/chores"] });
   const chores = choresQuery.data ?? [];
-  const statusMutation = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: string }) => apiRequest("PATCH", `/api/chores/${id}`, { status }),
+  const changeMutation = useMutation({
+    mutationFn: ({ id, ...updates }: { id: string; status?: string; repeats?: null }) => apiRequest("PATCH", `/api/chores/${id}`, updates),
     onSuccess: () => refresh("chores"),
   });
   const deleteMutation = useMutation({
@@ -74,7 +74,12 @@ export default function Chores() {
             <Card className="glass-card">
               <CardContent className="p-6">
                 <h2 className="text-headline mb-4" style={{ color: "var(--text-primary)" }}>All Chores</h2>
-                <ChoreBoard chores={chores} onChangeStatus={statusMutation.mutate} onDelete={deleteMutation.mutate} />
+                <ChoreBoard
+                  chores={chores}
+                  onChangeStatus={changeMutation.mutate}
+                  onStopRepeating={(id) => changeMutation.mutate({ id, repeats: null })}
+                  onDelete={deleteMutation.mutate}
+                />
               </CardContent>
             </Card>
           </>

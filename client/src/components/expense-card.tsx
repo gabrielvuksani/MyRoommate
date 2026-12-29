@@ -1,23 +1,26 @@
 import { useId, useState } from "react";
 import { Calendar, CheckCircle, ChevronDown, FileText, Repeat, Trash2, Users } from "lucide-react";
 import type { ExpenseDetails, Sent } from "@shared/schema";
-import { formatCents, isOwed, isSettled, toCents, totalsFor } from "@shared/money";
+import { isOwed, isSettled, showMoney, toCents, totalsFor } from "@shared/money";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent } from "@/components/ui/card";
 import { expenseCategory } from "@/lib/categories";
-import { pastLabel } from "@/lib/dates";
+import { useHomeTime } from "@/hooks/use-household";
+import { pastLabel, repeatText, writeDate } from "@/lib/dates";
 import { Confirm } from "./confirm";
 
 interface ExpenseCardProps {
   expense: Sent<ExpenseDetails>;
   onSettle: (change: { splitId: string; settled: boolean }) => void;
+  onStopRepeating: (id: string) => void;
   onDelete: (id: string) => void;
 }
 
-export default function ExpenseCard({ expense, onSettle, onDelete }: ExpenseCardProps) {
+export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDelete }: ExpenseCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const detailsId = useId();
   const { user } = useAuth();
+  const { today } = useHomeTime();
 
   const category = expenseCategory(expense.category);
   const { paidBy, splits } = expense;
@@ -58,12 +61,12 @@ export default function ExpenseCard({ expense, onSettle, onDelete }: ExpenseCard
                     </span>
                     <span className="flex items-center gap-1">
                       <Calendar size={12} aria-hidden />
-                      {pastLabel(`${expense.date}T12:00`)}
+                      {pastLabel(expense.date, today)}
                     </span>
-                    {expense.isRecurring && (
-                      <span className="flex items-center gap-1">
-                        <Repeat size={12} aria-hidden />
-                        <span className="capitalize">{expense.recurrenceFrequency}</span>
+                    {expense.repeats && (
+                      <span className="flex items-center gap-1" style={expense.nextOn ? undefined : { color: "var(--negative)" }}>
+                        <Repeat size={12} className="shrink-0" aria-hidden />
+                        {expense.nextOn ? `${repeatText(expense.repeats)}, next on ${writeDate(expense.nextOn, today)}` : "Stopped repeating"}
                       </span>
                     )}
                   </span>
@@ -72,7 +75,7 @@ export default function ExpenseCard({ expense, onSettle, onDelete }: ExpenseCard
 
               <span className="flex items-start gap-2">
                 <span className="text-right">
-                  <span className="block text-lg font-bold text-gray-900 dark:text-white">${expense.amount}</span>
+                  <span className="block text-lg font-bold text-gray-900 dark:text-white">{showMoney(toCents(expense.amount))}</span>
                   {settled ? (
                     <span className="flex items-center justify-end gap-1 text-xs mt-0.5" style={{ color: "var(--positive)" }}>
                       <CheckCircle size={12} aria-hidden />
@@ -95,13 +98,13 @@ export default function ExpenseCard({ expense, onSettle, onDelete }: ExpenseCard
             {!isExpanded && youOweCents > 0 && (
               <span className="ml-12 mt-2 flex justify-between text-xs" style={{ color: "var(--negative)" }}>
                 <span className="font-medium">You owe</span>
-                <span className="font-bold">${formatCents(youOweCents)}</span>
+                <span className="font-bold">{showMoney(youOweCents)}</span>
               </span>
             )}
             {!isExpanded && owedToYouCents > 0 && (
               <span className="ml-12 mt-2 flex justify-between text-xs" style={{ color: "var(--positive)" }}>
                 <span className="font-medium">Others owe you</span>
-                <span className="font-bold">${formatCents(owedToYouCents)}</span>
+                <span className="font-bold">{showMoney(owedToYouCents)}</span>
               </span>
             )}
           </button>
@@ -109,6 +112,11 @@ export default function ExpenseCard({ expense, onSettle, onDelete }: ExpenseCard
 
         {isExpanded && (
           <div id={detailsId} className="mx-4 mb-4 pt-4 border-t border-gray-200 dark:border-gray-700/50 animate-fade-in">
+            {expense.repeats && !expense.nextOn && (
+              <p className="mb-4 text-xs" style={{ color: "var(--text-secondary)" }}>
+                Someone on this bill moved out, so no new ones are added. To keep it going, add it again.
+              </p>
+            )}
             {expense.notes?.trim() && (
               <div className="mb-4">
                 <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1 flex items-center gap-1">
@@ -148,10 +156,10 @@ export default function ExpenseCard({ expense, onSettle, onDelete }: ExpenseCard
                         <p className="text-sm font-medium truncate text-gray-900 dark:text-white">{name}</p>
                         <p className="text-xs text-gray-600 dark:text-gray-400">
                           {split.userId === paidBy
-                            ? `Own share $${split.amount}`
+                            ? `Own share ${showMoney(toCents(split.amount))}`
                             : !isDebt
                               ? "Nothing to pay"
-                              : `${isPaid ? "Paid back" : "Owes"} $${split.amount}`}
+                              : `${isPaid ? "Paid back" : "Owes"} ${showMoney(toCents(split.amount))}`}
                         </p>
                       </div>
                     </div>
@@ -172,7 +180,25 @@ export default function ExpenseCard({ expense, onSettle, onDelete }: ExpenseCard
               })}
             </ul>
 
-            <div className="flex justify-end mt-4 pt-2 border-t border-gray-200 dark:border-gray-700/50">
+            <div className="flex items-center justify-end gap-3 mt-4 pt-2 border-t border-gray-200 dark:border-gray-700/50">
+              {expense.nextOn && (
+                <Confirm
+                  trigger={
+                    <button
+                      type="button"
+                      aria-label={`Stop repeating ${expense.title}`}
+                      className="mr-auto min-h-11 px-4 rounded-lg text-xs font-semibold"
+                      style={{ color: "var(--text-secondary)", border: "1px solid var(--border-strong)" }}
+                    >
+                      Stop repeating
+                    </button>
+                  }
+                  title={`Stop repeating “${expense.title}”?`}
+                  description="No new bills are added. This one and the earlier ones stay."
+                  action="Stop repeating"
+                  onConfirm={() => onStopRepeating(expense.id)}
+                />
+              )}
               <Confirm
                 trigger={
                   <button
@@ -186,9 +212,10 @@ export default function ExpenseCard({ expense, onSettle, onDelete }: ExpenseCard
                 }
                 title={`Delete “${expense.title}”?`}
                 description={
-                  settled
+                  (settled
                     ? "It goes away for everyone in the household."
-                    : `It goes away for everyone, along with the $${formatCents(open.reduce((sum, split) => sum + toCents(split.amount), 0))} still owed.`
+                    : `It goes away for everyone, along with the ${showMoney(open.reduce((sum, split) => sum + toCents(split.amount), 0))} still owed.`) +
+                  (expense.nextOn ? " It also stops repeating." : "")
                 }
                 action="Delete bill"
                 onConfirm={() => onDelete(expense.id)}

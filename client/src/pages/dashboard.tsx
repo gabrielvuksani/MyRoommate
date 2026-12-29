@@ -2,12 +2,13 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, Calendar, CheckCircle, DollarSign, MessageCircle, Plus, Star, Users, Zap, type LucideIcon } from "lucide-react";
 import { Link } from "wouter";
-import { formatCents } from "@shared/money";
+import { dayOf } from "@shared/dates";
+import { showMoney, toCents } from "@shared/money";
 import type { CalendarEventDetails, ChoreDetails, ExpenseDetails, HouseholdDetails, Sent } from "@shared/schema";
-import { useHousehold } from "@/hooks/use-household";
-import { happensOn, pastLabel } from "@/lib/dates";
+import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { eventsDuring, pastLabel, within, type Period } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
-import { spentBy, within, type Period } from "@/lib/numbers";
+import { spentBy } from "@/lib/numbers";
 import BackButton from "@/components/back-button";
 import { waitingFor } from "@/components/load-state";
 import { QuickAvatar } from "@/components/ProfileAvatar";
@@ -62,11 +63,12 @@ interface NumbersProps {
 
 function Numbers({ household, chores, expenses, events }: NumbersProps) {
   const [period, setPeriod] = useState<Period>("week");
+  const { zone, today } = useHomeTime();
 
-  const done = chores.filter((chore) => chore.completedAt && within(period, new Date(chore.completedAt)));
+  const done = chores.filter((chore) => chore.completedAt && within(period, dayOf(chore.completedAt, zone), today));
   const open = chores.filter((chore) => chore.status !== "done");
-  const bills = expenses.filter((expense) => within(period, new Date(`${expense.date}T12:00`)));
-  const comingUp = events.filter((event) => happensOn(event, new Date(), 7));
+  const bills = expenses.filter((expense) => within(period, expense.date, today));
+  const comingUp = eventsDuring(events, today, 7, zone);
   const donePercent = done.length + open.length > 0 ? Math.round((done.length / (done.length + open.length)) * 100) : 0;
 
   const spent = spentBy(bills);
@@ -82,20 +84,22 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
       id: chore.id,
       title: chore.title,
       who: chore.assignedUser?.firstName ?? "Someone",
-      day: chore.completedAt!,
+      day: dayOf(chore.completedAt!, zone),
+      at: chore.completedAt!,
       Icon: CheckCircle,
       color: "from-emerald-400 to-emerald-600",
     })),
     ...bills.map((expense) => ({
       id: expense.id,
-      title: `$${expense.amount} - ${expense.title}`,
+      title: `${showMoney(toCents(expense.amount))} - ${expense.title}`,
       who: expense.paidByUser.firstName ?? "Someone",
-      day: `${expense.date}T12:00`,
+      day: expense.date,
+      at: `${expense.date}T12:00Z`,
       Icon: DollarSign,
       color: "from-blue-400 to-blue-600",
     })),
   ]
-    .sort((a, b) => Date.parse(b.day) - Date.parse(a.day))
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
     .slice(0, 8);
 
   return (
@@ -118,7 +122,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
           Icon={DollarSign}
           color="from-blue-400 to-blue-600"
           label="Total spending"
-          value={`$${formatCents([...spent.values()].reduce((sum, cents) => sum + cents, 0))}`}
+          value={showMoney([...spent.values()].reduce((sum, cents) => sum + cents, 0))}
           detail={`${bills.length} ${bills.length === 1 ? "bill" : "bills"}`}
         />
         <div className="col-span-2">
@@ -143,7 +147,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
                   <dt className="text-xs" style={secondaryText}>Chores done</dt>
                 </div>
                 <div>
-                  <dd className="text-lg font-bold" style={{ color: "var(--positive)" }}>${formatCents(person.paidCents)}</dd>
+                  <dd className="text-lg font-bold" style={{ color: "var(--positive)" }}>{showMoney(person.paidCents)}</dd>
                   <dt className="text-xs" style={secondaryText}>Paid for bills</dt>
                 </div>
               </dl>
@@ -164,7 +168,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm truncate" style={primaryText}>{title}</p>
-                  <p className="text-xs" style={secondaryText}>{who}, {pastLabel(day).toLowerCase()}</p>
+                  <p className="text-xs" style={secondaryText}>{who}, {pastLabel(day, today).toLowerCase()}</p>
                 </div>
               </li>
             ))}

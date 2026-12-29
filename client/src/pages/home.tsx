@@ -5,11 +5,12 @@ import {
   Search, Target, TrendingUp, Users, type LucideIcon,
 } from "lucide-react";
 import { Link } from "wouter";
-import { formatCents } from "@shared/money";
+import { dayOf, daysBetween } from "@shared/dates";
+import { showMoney } from "@shared/money";
 import type { CalendarEventDetails, ChoreDetails, HouseholdDetails, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
-import { useHousehold } from "@/hooks/use-household";
-import { daysFromToday, dueLabel, eventTime, happensOn } from "@/lib/dates";
+import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { dueLabel, eventsDuring, eventTime } from "@/lib/dates";
 import { listingPaths, type Listing } from "@/lib/listings";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
@@ -190,6 +191,7 @@ function Stat({ href, Icon, color, value, label }: { href: string; Icon: LucideI
 }
 
 function Overview({ household }: { household: Sent<HouseholdDetails> }) {
+  const { zone, today } = useHomeTime();
   const choresQuery = useQuery<Sent<ChoreDetails>[]>({ queryKey: ["/api/chores"] });
   const eventsQuery = useQuery<Sent<CalendarEventDetails>[]>({ queryKey: ["/api/calendar"] });
   const balanceQuery = useQuery<{ owedToYouCents: number; youOweCents: number }>({ queryKey: ["/api/balance"] });
@@ -200,8 +202,8 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
   const open = chores
     .filter((chore) => chore.status !== "done")
     .sort((a, b) => (a.dueDate ? Date.parse(a.dueDate) : Infinity) - (b.dueDate ? Date.parse(b.dueDate) : Infinity));
-  const dueNow = open.filter((chore) => chore.dueDate && daysFromToday(chore.dueDate) <= 0);
-  const events = eventsQuery.data!.filter((event) => happensOn(event, new Date()));
+  const dueNow = open.filter((chore) => chore.dueDate && dayOf(chore.dueDate, zone) <= today);
+  const events = eventsDuring(eventsQuery.data!, today, 1, zone);
 
   const { owedToYouCents, youOweCents } = balanceQuery.data!;
   const net = owedToYouCents - youOweCents;
@@ -223,7 +225,7 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
     <>
       <div className="grid grid-cols-2 gap-4">
         <Stat href="/chores" Icon={CheckSquare} color="from-green-400 to-green-600" value={open.length} label="Active chores" />
-        <Stat href="/expenses" Icon={DollarSign} color="from-orange-400 to-orange-600" value={`$${formatCents(Math.abs(net))}`} label={balanceLabel} />
+        <Stat href="/expenses" Icon={DollarSign} color="from-orange-400 to-orange-600" value={showMoney(Math.abs(net))} label={balanceLabel} />
         <Stat href="/calendar" Icon={Calendar} color="from-purple-400 to-purple-600" value={events.length} label="Today's events" />
         <Stat href="/messages" Icon={MessageCircle} color="from-blue-400 to-blue-600" value="Chat" label="With your household" />
       </div>
@@ -238,7 +240,7 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
             <p className="rounded-xl p-4 text-sm" style={{ background: "var(--surface-overlay)", color: "var(--text-secondary)" }}>{summary}</p>
             <TodayList href="/calendar" Icon={Calendar} title="Today's Events" empty="No events today">
               {events.slice(0, 3).map((event) => (
-                <TodayItem key={event.id} color={event.color ?? "#3B82F6"} title={event.title} text={eventTime(event)} />
+                <TodayItem key={event.id + event.startDate} color={event.color ?? "#3B82F6"} title={event.title} text={eventTime(event, zone)} />
               ))}
             </TodayList>
             <TodayList href="/chores" Icon={CheckSquare} title="Next Chores" empty="No chores to do">
@@ -247,7 +249,7 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
                   key={chore.id}
                   color="#10b981"
                   title={chore.title}
-                  text={chore.dueDate ? `Due ${dueLabel(chore.dueDate).toLowerCase()}` : "No due date"}
+                  text={chore.dueDate ? `Due ${dueLabel(dayOf(chore.dueDate, zone), today).toLowerCase()}` : "No due date"}
                 />
               ))}
             </TodayList>
@@ -330,7 +332,8 @@ function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; membe
     return { done, total: list.length, percent: list.length ? Math.round((done / list.length) * 100) : 0 };
   };
   const everyone = doneShare(chores);
-  const lastWeek = chores.filter((chore) => chore.completedAt && daysFromToday(chore.completedAt) > -7).length;
+  const { zone, today } = useHomeTime();
+  const lastWeek = chores.filter((chore) => chore.completedAt && daysBetween(dayOf(chore.completedAt, zone), today) < 7).length;
   const people = members.map((member) => ({ ...member, ...doneShare(chores.filter((chore) => chore.assignedTo === member.userId)) }));
   const top = [...people].sort((a, b) => b.percent - a.percent || b.done - a.done)[0];
 

@@ -1,9 +1,12 @@
 import type { Server } from "http";
 import { eq, isNull } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import webpush from "web-push";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
-import { expenses, householdMembers, households } from "../shared/schema";
-import { bill, moveIn, settle, signUp, startApp, type Person } from "./helpers";
+import { tick } from "../server/timer";
+import { addDays, dayOf } from "../shared/dates";
+import { calendarEvents, expenses, householdMembers, households, reminders } from "../shared/schema";
+import { addDevice, bill, moveIn, settle, signUp, startApp, ZONE, type Person } from "./helpers";
 
 // Two things at the same moment need two database connections. See tests/setup.ts.
 describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
@@ -46,7 +49,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       const codes = [first.inviteCode, second.inviteCode, first.inviteCode];
       await Promise.all([
         ...codes.map((inviteCode) => late.agent.post("/api/households/join").send({ inviteCode, confirmDelete: true })),
-        late.agent.post("/api/households").send({ name: "Own place", confirmDelete: true }),
+        late.agent.post("/api/households").send({ name: "Own place", timeZone: "America/Toronto", confirmDelete: true }),
       ]);
       const memberships = await db.select().from(householdMembers).where(eq(householdMembers.userId, late.id));
       expect(memberships).toHaveLength(1);
@@ -79,6 +82,121 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       // The second one may find that the code has just changed.
       for (const status of statuses) expect([200, 404]).toContain(status);
     }
+  });
+
+  const today = dayOf(new Date(), ZONE);
+  const bills = async (person: Person): Promise<any[]> => (await person.agent.get("/api/expenses").expect(200)).body;
+  /** A weekly bill whose last three dates, up to yesterday, were missed. */
+  const overdueBill = async (more: object = {}) => {
+    const draft = bill(ana.id, { [ana.id]: 30, [ben.id]: 30 }, { date: today, repeats: "weekly", ...more });
+    const { id } = (await ana.agent.post("/api/expenses").send(draft).expect(200)).body;
+    const [first, nextOn] = [addDays(today, -22), addDays(today, -15)];
+    await db.update(expenses).set({ date: first, repeatsFrom: first, nextOn }).where(eq(expenses.id, id));
+    return { id, dates: [first, nextOn, addDays(today, -8), addDays(today, -1)] };
+  };
+
+  it("many timers add each missed bill once", async () => {
+    for (let round = 0; round < 5; round++) {
+      await moveIn(ana, ben);
+      const { dates } = await overdueBill({ splitType: "equal" });
+      await Promise.all(Array.from({ length: 6 }, () => tick()));
+      const all = await bills(ana);
+      expect(all.map(({ date }) => date).sort()).toEqual(dates);
+      expect(all.filter(({ nextOn }) => nextOn)).toHaveLength(1);
+      for (const one of all) expect(one.splits).toHaveLength(2);
+    }
+  });
+
+  it("many timers send each reminder once", async () => {
+    const send = vi.spyOn(webpush, "sendNotification").mockResolvedValue({ statusCode: 201, body: "", headers: {} });
+    await moveIn(ana, ben);
+    await addDevice(ben);
+    const soon = new Date(Date.now() + 30 * 60_000);
+    for (let i = 0; i < 5; i++) {
+      await ana.agent.post("/api/calendar").send({ title: `Event ${i}`, startDate: soon, reminder: "15min", attendees: [ben.id], repeats: i % 2 ? "daily" : null }).expect(200);
+    }
+    await settle(300);
+    send.mockClear();
+    const inTime = new Date(soon.getTime() - 10 * 60_000);
+    await Promise.all(Array.from({ length: 6 }, () => tick(inTime)));
+    expect(send.mock.calls.map(([, body]) => JSON.parse(body as string).title).sort()).toEqual([0, 1, 2, 3, 4].map((i) => `Event ${i}`));
+    expect(await db.select().from(reminders)).toHaveLength(2);
+    send.mockRestore();
+  });
+
+  it("the timer and someone moving out never bill the person who left", async () => {
+    for (let round = 0; round < 8; round++) {
+      const household = await moveIn(ana, ben);
+      await overdueBill({ title: "Set" });
+      await overdueBill({ title: "Even", splitType: "equal" });
+      const leaving = round % 2 ? ben.agent.post("/api/households/leave").send({}) : ana.agent.delete(`/api/households/members/${ben.id}`);
+      const [, left] = await Promise.all([tick(), leaving, tick()]);
+      expect(left.status).toBe(200);
+      const all = await bills(ana);
+      // Whatever came first, a set share stops with Ben, and an even one goes on without.
+      expect(all.filter(({ title, nextOn }) => title === "Set" && nextOn)).toEqual([]);
+      const even = all.filter(({ title }) => title === "Even");
+      expect(new Set(even.map(({ date }) => date)).size).toBe(even.length);
+      expect(even.filter(({ nextOn }) => nextOn)).toHaveLength(1);
+      expect(household.id).toBe(all[0].householdId);
+    }
+  });
+
+  it("the timer and someone deleting or stopping the bill leave no half bills behind", async () => {
+    for (let round = 0; round < 8; round++) {
+      await moveIn(ana, ben);
+      const { id, dates } = await overdueBill();
+      const change = round % 2 ? ben.agent.delete(`/api/expenses/${id}`) : ben.agent.patch(`/api/expenses/${id}`).send({ repeats: null });
+      const [, { status }] = await Promise.all([tick(), change, tick()]);
+      const all = await bills(ana);
+      for (const one of all) expect(one.splits).toHaveLength(2);
+      if (round % 2) expect([[], dates.slice(1)]).toContainEqual(all.map(({ date }) => date).sort());
+      else if (status === 200) expect(all).toHaveLength(1);
+      else expect([status, all.map(({ date }) => date).sort()]).toEqual([409, dates]);
+    }
+  });
+
+  it("a chore finished by two people at once comes back once", async () => {
+    await moveIn(ana, ben);
+    const { body } = await ana.agent.post("/api/chores").send({ title: "Bins", assignedTo: ben.id, dueDate: new Date(), repeats: "daily" }).expect(200);
+    const finish = (person: Person) => person.agent.patch(`/api/chores/${body.id}`).send({ status: "done" }).then((res) => res.status);
+    expect(await Promise.all([finish(ana), finish(ben), finish(ana), finish(ben)])).toEqual([200, 200, 200, 200]);
+    expect((await ana.agent.get("/api/chores")).body).toHaveLength(2);
+  });
+
+  it("a chore finished while its person moves out comes back for anyone", async () => {
+    for (let round = 0; round < 8; round++) {
+      await moveIn(ana, ben);
+      const { body } = await ana.agent.post("/api/chores").send({ title: "Bins", assignedTo: ben.id, dueDate: new Date(), repeats: "daily" }).expect(200);
+      const [done, left] = await Promise.all([
+        ana.agent.patch(`/api/chores/${body.id}`).send({ status: "done" }),
+        ben.agent.post("/api/households/leave").send({}),
+      ]);
+      expect([done.status, left.status]).toEqual([200, 200]);
+      const open = (await ana.agent.get("/api/chores")).body.filter((chore: any) => chore.status !== "done");
+      expect(open).toEqual([expect.objectContaining({ assignedTo: null, repeats: "daily" })]);
+    }
+  });
+
+  it("an account can be deleted while bills, messages and the timer are busy with it", async () => {
+    for (let round = 0; round < 6; round++) {
+      const gone = await signUp(url, "Gone");
+      await moveIn(ana, gone);
+      const shared = () => bill(ana.id, { [ana.id]: 5, [gone.id]: 5 });
+      await ana.agent.post("/api/expenses").send(shared()).expect(200);
+      const [removed, ...others] = await Promise.all([
+        gone.agent.delete("/api/user").send({ password: "correct-horse" }),
+        ...Array.from({ length: 4 }, () => ana.agent.post("/api/expenses").send(shared())),
+        gone.agent.post("/api/messages").send({ content: "Bye" }),
+        ana.agent.post("/api/calendar").send({ title: "Party", startDate: new Date(), attendees: [gone.id] }),
+        tick().then(() => ({ status: 200 })),
+      ]);
+      expect(removed.status).toBe(200);
+      // Each one is saved or refused with a reason. None gets stuck.
+      for (const { status } of others) expect([200, 400, 401, 404]).toContain(status);
+      expect(JSON.stringify((await bills(ana)).concat((await ana.agent.get("/api/messages")).body))).not.toContain(gone.email);
+    }
+    await db.delete(calendarEvents);
   });
 
   it("a join waits for a bill that is being saved", async () => {

@@ -48,6 +48,14 @@ export const newPassword = z
   .min(8, "Password must be at least 8 characters")
   .max(128, "Password must be at most 128 characters");
 
+export const forgotPasswordSchema = z.object({ email });
+export const resetPasswordSchema = z.object({
+  token: z.string().min(1).max(200),
+  password: newPassword,
+  /** This device's address at the push service, if someone was signed in on it. */
+  endpoint: z.string().optional(),
+});
+
 export const registerSchema = z.object({
   email,
   password: newPassword,

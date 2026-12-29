@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, type UseMutationResult } from "@tanstack/react-query";
 import { Bell, Check, Copy, Edit3, LogOut, Moon, RefreshCw, Sun, Trash2, UserMinus } from "lucide-react";
 import { useLocation } from "wouter";
+import { showMoney, toCents } from "@shared/money";
 import type { HouseholdDetails, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
@@ -12,6 +13,7 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useTheme } from "@/lib/ThemeProvider";
 import BackButton from "@/components/back-button";
 import { Confirm } from "@/components/confirm";
+import { DeleteAccount } from "@/components/delete-account";
 import { ErrorNote } from "@/components/error-note";
 import { Field } from "@/components/field";
 import { NotificationSettings } from "@/components/notification-settings";
@@ -107,6 +109,7 @@ export default function Profile() {
             <LogOut size={20} aria-hidden />
             {logoutMutation.isPending ? "Signing out…" : "Sign Out"}
           </button>
+          <DeleteAccount />
         </Section>
       </div>
     </div>
@@ -280,7 +283,7 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
       </div>
       {household.rentAmount && (
         <p className="flex justify-between py-3" style={{ ...row, ...secondaryText }}>
-          Monthly Rent <span style={primaryText}>${household.rentAmount}</span>
+          Monthly Rent <span style={primaryText}>{showMoney(toCents(household.rentAmount))}</span>
         </p>
       )}
       {household.rentDueDay && (

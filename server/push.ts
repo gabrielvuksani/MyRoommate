@@ -11,7 +11,11 @@ export interface PushPayload {
   body: string;
   tag: string;
   url: string;
+  /** No use to anyone after this. Without it, a push waits for a day. */
+  until?: Date;
 }
+
+const DAY = 24 * 60 * 60;
 
 if (config.vapid) {
   webpush.setVapidDetails(config.vapid.subject, config.vapid.publicKey, config.vapid.privateKey);
@@ -19,7 +23,8 @@ if (config.vapid) {
 
 export const pushPublicKey = config.vapid?.publicKey ?? null;
 
-async function send(subscription: PushSubscriptionRow, payload: PushPayload): Promise<boolean> {
+async function send(subscription: PushSubscriptionRow, { until, ...payload }: PushPayload): Promise<boolean> {
+  const secondsLeft = until ? Math.ceil((until.getTime() - Date.now()) / 1000) : DAY;
   try {
     await webpush.sendNotification(
       {
@@ -27,7 +32,7 @@ async function send(subscription: PushSubscriptionRow, payload: PushPayload): Pr
         keys: { p256dh: subscription.p256dhKey, auth: subscription.authKey },
       },
       JSON.stringify(payload),
-      { urgency: "high", TTL: 24 * 60 * 60, topic: payload.tag },
+      { urgency: "high", TTL: Math.max(0, Math.min(DAY, secondsLeft)), topic: payload.tag, timeout: 10_000 },
     );
     return true;
   } catch (error: any) {
@@ -56,9 +61,18 @@ export function pushToUser(userId: string, payload: PushPayload): Promise<void> 
   return sendAll(() => storage.getUserPushSubscriptions(userId), payload);
 }
 
-export function pushToHousehold(householdId: string, exceptUserId: string, payload: PushPayload): Promise<void> {
+/** Reaches people who live there now: all of them, or only the ones named, and never the one left out. */
+export function pushToHousehold(
+  householdId: string,
+  payload: PushPayload,
+  exceptUserId?: string,
+  onlyUserIds: string[] | null = null,
+): Promise<void> {
   return sendAll(
-    async () => (await storage.getHouseholdPushSubscriptions(householdId)).filter((s) => s.userId !== exceptUserId),
+    async () =>
+      (await storage.getHouseholdPushSubscriptions(householdId)).filter(
+        ({ userId }) => userId !== exceptUserId && (!onlyUserIds || onlyUserIds.includes(userId)),
+      ),
     payload,
   );
 }

@@ -2,14 +2,16 @@ import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Calendar, DollarSign, Users } from "lucide-react";
 import { useLocation } from "wouter";
-import { formatCents, parseHundredths, sharesFor, type SplitType } from "@shared/money";
+import { billRepeats, isDay, nextBillDate, repeatName, type Repeats } from "@shared/dates";
+import { formatCents, parseHundredths, sharesFor, showMoney, toCents, type SplitType } from "@shared/money";
 import { expenseCategories } from "@/lib/categories";
-import { todayForInput } from "@/lib/dates";
+import { writeDate } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
 import { refresh } from "@/lib/live";
 import { ApiError, apiRequest } from "@/lib/queryClient";
-import { useHousehold } from "@/hooks/use-household";
+import { useHomeTime, useHousehold } from "@/hooks/use-household";
 import BackButton from "@/components/back-button";
+import { Choice } from "@/components/choice";
 import { Field, FieldError, focusFirstProblem, inputClass } from "@/components/field";
 import { waitingFor } from "@/components/load-state";
 import { SubmitBar } from "@/components/submit-bar";
@@ -35,6 +37,7 @@ const wrongAmount = "Use a number like 12.50, with at most two decimals";
 
 export default function AddExpense() {
   const [, setLocation] = useLocation();
+  const { today } = useHomeTime();
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const [triedToSave, setTriedToSave] = useState(false);
   // One id for this draft. If an answer gets lost and it is saved again, it is still one bill.
@@ -44,12 +47,12 @@ export default function AddExpense() {
     amount: "",
     category: "",
     notes: "",
-    date: todayForInput(),
+    date: today,
     paidBy: "",
     splitType: "equal" as SplitType,
     typedShares: {} as Record<string, string>,
     isRecurring: false,
-    recurrenceFrequency: "monthly",
+    frequency: "monthly" as Repeats,
   });
   const update = (changes: Partial<typeof draft>) => setDraft((current) => ({ ...current, ...changes }));
 
@@ -79,7 +82,7 @@ export default function AddExpense() {
       missing(draft.amount, "Enter the amount") ||
       (draft.amount.trim() !== "" && total === null && wrongAmount) ||
       (triedToSave && total === 0 && "The amount must be more than zero"),
-    date: missing(draft.date, "Choose a date"),
+    date: triedToSave && !isDay(draft.date) && "Choose a date",
     paidBy: missing(draft.paidBy, "Choose who paid"),
   };
 
@@ -95,8 +98,7 @@ export default function AddExpense() {
           date: draft.date,
           paidBy: draft.paidBy,
           splitType: draft.splitType,
-          isRecurring: draft.isRecurring,
-          recurrenceFrequency: draft.isRecurring ? draft.recurrenceFrequency : null,
+          repeats: draft.isRecurring ? draft.frequency : null,
         },
         splits: members
           .map(({ userId }, i) => ({ userId, amount: formatCents(amounts[i]) }))
@@ -114,7 +116,7 @@ export default function AddExpense() {
 
   const save = () => {
     setTriedToSave(true);
-    if (draft.title.trim() && draft.date && draft.paidBy && shares) createMutation.mutate(shares);
+    if (draft.title.trim() && isDay(draft.date) && draft.paidBy && shares) createMutation.mutate(shares);
     else focusFirstProblem();
   };
 
@@ -282,7 +284,7 @@ export default function AddExpense() {
                         {draft.splitType === "equal" ? (
                           <div className="flex justify-between font-medium">
                             <span>{name}</span>
-                            <span>{shares ? `$${formatCents(shares[i])}` : "$0.00"}</span>
+                            <span>{shares ? showMoney(shares[i]) : "$0.00"}</span>
                           </div>
                         ) : (
                           <Field
@@ -293,7 +295,7 @@ export default function AddExpense() {
                             {(field) => (
                               <div className="flex items-center gap-3">
                                 <span aria-hidden className="flex-1 min-w-0 truncate font-medium">{name}</span>
-                                {isPercent && shares && <span style={{ color: "var(--text-secondary)" }}>${formatCents(shares[i])}</span>}
+                                {isPercent && shares && <span style={{ color: "var(--text-secondary)" }}>{showMoney(shares[i])}</span>}
                                 <div className="relative w-28">
                                   <span
                                     aria-hidden
@@ -324,7 +326,7 @@ export default function AddExpense() {
                 {draft.splitType !== "equal" && !!total && !typed.includes(null) && (
                   <div>
                     <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
-                      {draft.splitType === "percentage" ? `Total ${typedTotal}% of 100%` : `Total $${typedTotal} of $${formatCents(total)}`}
+                      {draft.splitType === "percentage" ? `Total ${typedTotal}% of 100%` : `Total ${showMoney(toCents(typedTotal))} of ${showMoney(total)}`}
                     </p>
                     {triedToSave && !shares && <FieldError>The shares need to add up before you can save</FieldError>}
                   </div>
@@ -348,17 +350,14 @@ export default function AddExpense() {
                 </div>
 
                 {draft.isRecurring && (
-                  <Select value={draft.recurrenceFrequency} onValueChange={(recurrenceFrequency) => update({ recurrenceFrequency })}>
-                    <SelectTrigger aria-label="How often" className={inputClass}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="weekly">Weekly</SelectItem>
-                      <SelectItem value="monthly">Monthly</SelectItem>
-                      <SelectItem value="quarterly">Quarterly</SelectItem>
-                      <SelectItem value="yearly">Yearly</SelectItem>
-                    </SelectContent>
-                  </Select>
+                  <Choice
+                    label="How often"
+                    hideLabel
+                    value={draft.frequency}
+                    onChange={(frequency) => update({ frequency: frequency as Repeats })}
+                    options={billRepeats.map((repeats) => [repeats, repeatName(repeats)])}
+                    hint={isDay(draft.date) ? `A new bill is added on ${writeDate(nextBillDate(draft.date, draft.frequency, today), today)}, and so on.` : null}
+                  />
                 )}
               </CardContent>
             </Card>

@@ -1,6 +1,6 @@
 import { CheckCircle, Scale } from "lucide-react";
 import type { ExpenseDetails, HouseholdDetails, HouseholdUser, Sent } from "@shared/schema";
-import { debtsFor, formatCents } from "@shared/money";
+import { debtsFor, showMoney } from "@shared/money";
 import { Card, CardContent } from "@/components/ui/card";
 import { formatShortName } from "@/lib/nameUtils";
 import { QuickAvatar } from "./ProfileAvatar";
@@ -56,7 +56,7 @@ export default function BalanceBreakdown({ expenses, currentUserId, members }: B
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm break-words" style={{ color: "var(--text-primary)" }}>
                     {formatShortName(person?.firstName ?? null, null, person?.email)}
-                    {!livesHere.has(userId) && (
+                    {!livesHere.has(userId) && person?.email && ( // a former member has none
                       <span className="font-normal" style={{ color: "var(--text-secondary)" }}> (moved out)</span>
                     )}
                   </p>
@@ -66,15 +66,15 @@ export default function BalanceBreakdown({ expenses, currentUserId, members }: B
                   {owesYou > 0 && youOwe > 0 && (
                     <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
                       {net === 0
-                        ? `You each owe $${formatCents(youOwe)}`
-                        : `$${formatCents(owesYou)} to you, $${formatCents(youOwe)} from you`}
+                        ? `You each owe ${showMoney(youOwe)}`
+                        : `${showMoney(owesYou)} to you, ${showMoney(youOwe)} from you`}
                     </p>
                   )}
                 </div>
                 {net === 0 ? (
                   <Scale size={20} className="shrink-0" style={{ color }} aria-hidden />
                 ) : (
-                  <p className="shrink-0 font-bold text-lg leading-tight" style={{ color }}>${formatCents(Math.abs(net))}</p>
+                  <p className="shrink-0 font-bold text-lg leading-tight" style={{ color }}>{showMoney(Math.abs(net))}</p>
                 )}
               </li>
             );

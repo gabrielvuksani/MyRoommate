@@ -1,5 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
+import { dayOf } from "@shared/dates";
 import type { HouseholdDetails, Sent } from "@shared/schema";
+import { deviceZone } from "@/lib/dates";
 import { nullOn } from "@/lib/queryClient";
 import { useAuth } from "./use-auth";
 
@@ -11,4 +13,10 @@ export function useHousehold() {
     queryFn: nullOn(404),
     enabled: !!user,
   });
+}
+
+/** The time zone at home and what day it is there, so everyone who lives there sees the same days. */
+export function useHomeTime() {
+  const zone = useHousehold().data?.timeZone ?? deviceZone();
+  return { zone, today: dayOf(new Date(), zone) };
 }

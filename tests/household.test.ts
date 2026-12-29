@@ -39,7 +39,7 @@ describe("leaving a household", () => {
     expect(await roles(first.member)).toEqual({ [first.member.id]: "admin" });
     expect((await roles(second.admin))[first.admin.id]).toBe("member");
 
-    await second.admin.agent.post("/api/households").send({ name: "Fresh start" }).expect(200);
+    await second.admin.agent.post("/api/households").send({ name: "Fresh start", timeZone: "America/Toronto" }).expect(200);
     expect(await roles(second.member)).toEqual({ [second.member.id]: "admin", [first.admin.id]: "member" });
     expect(await roles(second.admin)).toEqual({ [second.admin.id]: "admin" });
   });
@@ -48,7 +48,7 @@ describe("leaving a household", () => {
     const elsewhere = await newHousehold(url, "Cleo", "Dov");
     const ways: ((person: Person, more: object) => request.Test)[] = [
       (person, more) => person.agent.post("/api/households/leave").send(more),
-      (person, more) => person.agent.post("/api/households").send({ name: "Next", ...more }),
+      (person, more) => person.agent.post("/api/households").send({ name: "Next", timeZone: "America/Toronto", ...more }),
       (person, more) => join(person, elsewhere.household.inviteCode, more),
     ];
     const { admin, member } = await newHousehold(url, "Ana", "Ben");

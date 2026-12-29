@@ -3,8 +3,9 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import { Link } from "wouter";
 import type { CalendarEventDetails, Sent } from "@shared/schema";
-import { useHousehold } from "@/hooks/use-household";
-import { forInput, happensOn } from "@/lib/dates";
+import { addDays, daysBetween } from "@shared/dates";
+import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { eventsDuring, writeDay } from "@/lib/dates";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import CalendarEventCard from "@/components/calendar-event-card";
@@ -14,10 +15,9 @@ import { Card, CardContent } from "@/components/ui/card";
 const monthButton = "w-11 h-11 rounded-full flex items-center justify-center btn-animated";
 
 export default function Calendar() {
-  const today = new Date();
+  const { zone, today } = useHomeTime();
   const [selected, setSelected] = useState(today);
-  // Always the first of a month, so stepping from the 31st never skips one.
-  const [month, setMonth] = useState(new Date(today.getFullYear(), today.getMonth(), 1));
+  const [month, setMonth] = useState(`${today.slice(0, 7)}-01`); // always the first of a month
   const [headerScrolled, setHeaderScrolled] = useState(false);
 
   useEffect(() => {
@@ -34,18 +34,14 @@ export default function Calendar() {
     onSuccess: () => refresh("events"),
   });
 
-  const eventsOn = (day: Date) => (eventsQuery.data ?? []).filter((event) => happensOn(event, day));
-  const step = (months: number) => setMonth(new Date(month.getFullYear(), month.getMonth() + months, 1));
-  const days = Array.from(
-    { length: new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate() },
-    (_, index) => new Date(month.getFullYear(), month.getMonth(), index + 1),
-  );
-  const isToday = (day: Date) => day.toDateString() === today.toDateString();
-  const isSelected = (day: Date) => day.toDateString() === selected.toDateString();
-  const longDay = (day: Date) => day.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  const eventsOn = (day: string) => eventsDuring(eventsQuery.data ?? [], day, 1, zone);
+  const nextMonth = `${addDays(month, 31).slice(0, 7)}-01`;
+  const lastMonth = `${addDays(month, -1).slice(0, 7)}-01`;
+  const days = Array.from({ length: daysBetween(month, nextMonth) }, (_, index) => addDays(month, index));
+  const longDay = (day: string) => writeDay(day, { weekday: "long", month: "long", day: "numeric" });
 
   const selectedEvents = eventsOn(selected);
-  const addPath = `/add-event?date=${forInput(selected)}`;
+  const addPath = `/add-event?date=${selected}`;
 
   return (
     <div className="page-container page-transition">
@@ -73,13 +69,13 @@ export default function Calendar() {
             <Card className="glass-card">
               <CardContent className="py-6 px-2">
                 <div className="flex items-center justify-between mb-4 px-1">
-                  <button type="button" onClick={() => step(-1)} aria-label="Previous month" className={monthButton}>
+                  <button type="button" onClick={() => setMonth(lastMonth)} aria-label="Previous month" className={monthButton}>
                     <ChevronLeft size={20} style={{ color: "var(--text-secondary)" }} aria-hidden />
                   </button>
                   <h2 aria-live="polite" className="text-2xl font-bold" style={{ color: "var(--text-primary)" }}>
-                    {month.toLocaleDateString("en-US", { month: "long", year: "numeric" })}
+                    {writeDay(month, { month: "long", year: "numeric" })}
                   </h2>
-                  <button type="button" onClick={() => step(1)} aria-label="Next month" className={monthButton}>
+                  <button type="button" onClick={() => setMonth(nextMonth)} aria-label="Next month" className={monthButton}>
                     <ChevronRight size={20} style={{ color: "var(--text-secondary)" }} aria-hidden />
                   </button>
                 </div>
@@ -92,31 +88,32 @@ export default function Calendar() {
                 <div className="grid grid-cols-7 gap-1 pt-3">
                   {days.map((day) => {
                     const count = eventsOn(day).length;
-                    const chosen = isSelected(day);
+                    const chosen = day === selected;
+                    const isToday = day === today;
                     return (
                       <button
-                        key={day.getDate()}
+                        key={day}
                         type="button"
                         onClick={() => setSelected(day)}
                         aria-label={`${longDay(day)}${count ? `, ${count} ${count === 1 ? "event" : "events"}` : ""}`}
                         aria-pressed={chosen}
-                        aria-current={isToday(day) ? "date" : undefined}
+                        aria-current={isToday ? "date" : undefined}
                         className="h-12 rounded-xl text-sm relative"
                         style={{
-                          gridColumnStart: day.getDate() === 1 ? day.getDay() + 1 : undefined,
+                          gridColumnStart: day === month ? new Date(day).getUTCDay() + 1 : undefined,
                           background: chosen
                             ? "var(--primary-fill)"
-                            : isToday(day)
+                            : isToday
                               ? "rgba(59, 130, 246, 0.1)"
                               : count
                                 ? "var(--surface-secondary)"
                                 : "transparent",
-                          color: chosen ? "#ffffff" : isToday(day) ? "var(--primary)" : count ? "var(--text-primary)" : "var(--text-secondary)",
-                          border: `1px solid ${isToday(day) ? "var(--primary)" : "transparent"}`,
-                          fontWeight: chosen || isToday(day) ? 600 : 500,
+                          color: chosen ? "#ffffff" : isToday ? "var(--primary)" : count ? "var(--text-primary)" : "var(--text-secondary)",
+                          border: `1px solid ${isToday ? "var(--primary)" : "transparent"}`,
+                          fontWeight: chosen || isToday ? 600 : 500,
                         }}
                       >
-                        {day.getDate()}
+                        {Number(day.slice(8))}
                         {count > 0 && !chosen && (
                           <span className="absolute top-1 right-1 w-2 h-2 rounded-full" style={{ background: "var(--primary)" }} />
                         )}
@@ -131,7 +128,7 @@ export default function Calendar() {
               <CardContent className="p-6">
                 <div className="flex items-center justify-between gap-3 mb-4">
                   <h2 className="text-xl font-bold" style={{ color: "var(--text-primary)" }}>
-                    {isToday(selected) ? "Today" : selected.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })}
+                    {selected === today ? "Today" : writeDay(selected, { weekday: "long", month: "short", day: "numeric" })}
                   </h2>
                   {selectedEvents.length > 0 && (
                     <Link
@@ -160,7 +157,7 @@ export default function Calendar() {
                 ) : (
                   <div className="space-y-4">
                     {selectedEvents.map((event) => (
-                      <CalendarEventCard key={event.id} event={event} members={members} onDelete={deleteMutation.mutate} />
+                      <CalendarEventCard key={event.id + event.startDate} event={event} members={members} onDelete={deleteMutation.mutate} />
                     ))}
                   </div>
                 )}

@@ -1,18 +1,22 @@
-import { randomBytes, scrypt, timingSafeEqual } from "crypto";
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "crypto";
 import path from "path";
 import { promisify } from "util";
-import type { Express, RequestHandler } from "express";
+import type { Express, Request, RequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
 import session from "express-session";
 import { nanoid } from "nanoid";
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { z } from "zod";
-import { loginSchema, registerSchema, updateUserSchema, type SessionUser, type User } from "@shared/schema";
+import {
+  forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema, updateUserSchema, type Account, type SessionUser,
+} from "@shared/schema";
 import { config } from "./config";
+import { sendEmail } from "./email";
 import { HttpError } from "./errors";
 import { found, isAuthenticated, route } from "./http";
-import { announce, disconnectSession } from "./realtime";
+import { movedOut } from "./news";
+import { announce, disconnectSession, disconnectUser } from "./realtime";
 import { storage } from "./storage";
 import { deleteImageByUrl, uploadImage } from "./supabase";
 import { imageUpload } from "./uploads";
@@ -24,7 +28,8 @@ declare global {
 }
 
 const scryptAsync = promisify(scrypt);
-const WEEK = 7 * 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const WEEK = 7 * 24 * HOUR;
 
 async function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
@@ -38,9 +43,38 @@ async function comparePasswords(supplied: string, stored: string) {
   return timingSafeEqual(Buffer.from(hashed, "hex"), suppliedBuf);
 }
 
-function toSessionUser(user: User): SessionUser {
+/** All that is kept of a reset link, so nobody can use one by reading the database. */
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+function toSessionUser(user: Account): SessionUser {
   const { password: _password, verificationToken: _token, ...rest } = user;
   return rest;
+}
+
+function signIn(req: Request, user: Account): Promise<void> {
+  return new Promise((resolve, reject) => req.login(toSessionUser(user), (err) => (err ? reject(err) : resolve())));
+}
+
+/** Ends this session and its live connections. The next person on this device must not get their notifications. */
+async function signOut(req: Request, endpoint?: string): Promise<void> {
+  if (req.user && endpoint) await storage.deletePushSubscription(req.user.id, endpoint);
+  const { sessionID } = req; // Signing out replaces it.
+  await new Promise<void>((resolve, reject) => req.logout((err) => (err ? reject(err) : resolve())));
+  disconnectSession(sessionID);
+}
+
+/** Emails a link for choosing a new password, if this address has an account. */
+async function sendResetLink(email: string): Promise<void> {
+  const token = randomBytes(32).toString("base64url");
+  const user = await storage.createPasswordReset(email, hashToken(token), new Date(Date.now() + HOUR));
+  if (!user) return;
+  // Browsers keep what comes after a # to themselves, so the token never shows up in a request or a log.
+  const link = new URL(`/reset-password#${token}`, config.email!.appUrl);
+  await sendEmail(
+    user.email,
+    "Choose a new myRoommate password",
+    `Someone asked for a new password for your myRoommate account. To choose one, open this link within an hour:\n\n${link}\n\nIf you did not ask for this, ignore this email. Your password stays the same.`,
+  );
 }
 
 /** Lets roommates see a new name, photo or colour. */
@@ -54,6 +88,18 @@ const signInLimit = rateLimit({
   limit: 20,
   skipSuccessfulRequests: true,
   message: { message: "Too many tries. Please wait a few minutes." },
+});
+const resetLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  message: { message: "Too many tries. Please wait a few minutes." },
+});
+// Counts the address asked for, whether or not it has an account, so nobody's inbox can be flooded.
+const inboxLimit = rateLimit({
+  windowMs: HOUR,
+  limit: 5,
+  keyGenerator: (req) => forgotPasswordSchema.safeParse(req.body).data?.email ?? "",
+  message: { message: "Too many tries for this address. Please wait an hour." },
 });
 
 /** Sets up sign-in and returns the session handler, which live updates also use. */
@@ -83,7 +129,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
         if (!user || !(await comparePasswords(password, user.password))) {
           return done(null, false, { message: "Invalid email or password" });
         }
-        return done(null, toSessionUser(user));
+        return done(null, user);
       } catch (error) {
         return done(error);
       }
@@ -113,30 +159,71 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
       verified: true, // There is no email check yet.
     });
     if (!user) throw new HttpError(400, "Email already registered");
-    const sessionUser = toSessionUser(user);
-    await new Promise<void>((resolve, reject) => req.login(sessionUser, (err) => (err ? reject(err) : resolve())));
-    res.status(201).json(sessionUser);
+    await signIn(req, user);
+    res.status(201).json(toSessionUser(user));
   }));
 
   app.post("/api/login", signInLimit, (req, res, next) => {
     const input = loginSchema.safeParse(req.body);
     if (!input.success) return next(new HttpError(400, input.error.issues[0].message));
     req.body = input.data;
-    passport.authenticate("local", (err: unknown, user: SessionUser | false, info?: { message: string }) => {
+    passport.authenticate("local", (err: unknown, user: Account | false, info?: { message: string }) => {
       if (err) return next(err);
       if (!user) return next(new HttpError(401, info?.message || "Invalid email or password"));
-      req.login(user, (loginError) => (loginError ? next(loginError) : res.json(user)));
+      finishLogin(req, user).then(() => res.json(toSessionUser(user)), next);
     })(req, res, next);
   });
 
-  app.post("/api/logout", route(async (req, res) => {
-    // The next person on this device must not get your notifications.
-    const { endpoint } = z.object({ endpoint: z.string().optional() }).parse(req.body ?? {});
-    if (req.user && endpoint) await storage.deletePushSubscription(req.user.id, endpoint);
-    const { sessionID } = req; // Signing out replaces it.
-    await new Promise<void>((resolve, reject) => req.logout((err) => (err ? reject(err) : resolve())));
-    disconnectSession(sessionID);
+  const finishLogin = async (req: Request, user: Account) => {
+    await signIn(req, user);
+    // The password may have been changed while this one was being checked, and that signs everyone out.
+    if ((await storage.getUser(user.id))?.password === user.password) return;
+    await signOut(req);
+    throw new HttpError(401, "Invalid email or password");
+  };
+
+  // Password reset. Both answers say nothing about who has an account.
+  const requireEmail: RequestHandler = (_req, _res, next) =>
+    next(config.email ? undefined : new HttpError(503, "This server cannot send emails, so passwords cannot be reset."));
+
+  app.get("/api/forgot-password", (_req, res) => res.json({ available: !!config.email }));
+
+  app.post("/api/forgot-password", requireEmail, resetLimit, inboxLimit, route(async (req, res) => {
+    const { email } = forgotPasswordSchema.parse(req.body);
     res.json({ success: true });
+    // Only looked up after the answer, so the time it takes gives nothing away either.
+    sendResetLink(email).catch((error) => console.error("Could not make a reset link:", error));
+  }));
+
+  app.post("/api/reset-password", requireEmail, resetLimit, route(async (req, res) => {
+    const { token, password, endpoint } = resetPasswordSchema.parse(req.body);
+    const user = await storage.resetPassword(hashToken(token), await hashPassword(password));
+    if (!user) throw new HttpError(400, "This link does not work any more. It lasts an hour and can be used once.");
+    disconnectUser(user.id);
+    if (req.user) await signOut(req, endpoint); // Someone else may have been using this device.
+    await signIn(req, user);
+    res.json(toSessionUser(user));
+  }));
+
+  app.post("/api/logout", route(async (req, res) => {
+    const { endpoint } = z.object({ endpoint: z.string().optional() }).parse(req.body ?? {});
+    await signOut(req, endpoint);
+    res.json({ success: true });
+  }));
+
+  app.delete("/api/user", signInLimit, isAuthenticated, route(async (req, res) => {
+    const body = z.object({ password: z.string().min(1, "Enter your password"), confirmDelete: z.boolean().optional() }).parse(req.body);
+    const user = found(await storage.getUser(req.user!.id), "User");
+    if (!(await comparePasswords(body.password, user.password))) throw new HttpError(403, "That is not your password");
+    const { left, photo } = await storage.deleteAccount(user.id, body.confirmDelete);
+    movedOut(user.id, left);
+    await signOut(req);
+    if (photo) await deleteImageByUrl(photo);
+    res.json({ success: true });
+  }));
+
+  app.get("/api/user/debts", isAuthenticated, route(async (req, res) => {
+    res.json(await storage.getDebts(req.user!.id));
   }));
 
   app.get("/api/user", isAuthenticated, (req, res) => res.json(req.user));
@@ -155,7 +242,11 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     const url = await uploadImage(req.file.buffer, fileName, req.file.mimetype);
     if (!url) throw new HttpError(503, "The photo could not be saved. Please try again.");
 
-    const updated = found(await storage.updateUserProfileImage(req.user!.id, url), "User");
+    const updated = await storage.updateUser(req.user!.id, { profileImageUrl: url });
+    if (!updated) {
+      await deleteImageByUrl(url); // The account was deleted while this was on its way.
+      throw new HttpError(401, "Please sign in again");
+    }
     if (req.user!.profileImageUrl) await deleteImageByUrl(req.user!.profileImageUrl);
     await announceMe(updated.id);
     res.json(toSessionUser(updated));
@@ -164,7 +255,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
   app.delete("/api/user/profile-image", isAuthenticated, route(async (req, res) => {
     const previous = req.user!.profileImageUrl;
     if (!previous) throw new HttpError(400, "No profile image to remove");
-    const updated = found(await storage.updateUserProfileImage(req.user!.id, null), "User");
+    const updated = found(await storage.updateUser(req.user!.id, { profileImageUrl: null }), "User");
     await deleteImageByUrl(previous);
     await announceMe(updated.id);
     res.json(toSessionUser(updated));

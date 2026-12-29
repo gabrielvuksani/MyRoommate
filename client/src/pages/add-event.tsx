@@ -3,9 +3,13 @@ import { useMutation } from "@tanstack/react-query";
 import { Bell, Calendar, Clock, FileText, MapPin, Users } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
-import { useHousehold } from "@/hooks/use-household";
+import {
+  addMinutes, eventRepeats, isDay, minutesBetween, momentAt, nextEventMoment, NO_TIME, outlastsRepeat, reminderMoment, reminderName, reminders,
+  repeatName, wallTime, type Reminder, type Repeats, type WallTime,
+} from "@shared/dates";
+import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { useReminderProblem } from "@/hooks/use-reminder-problem";
 import { eventTypes } from "@/lib/categories";
-import { addMinutes, dayFromParam, forInput, localMoment, minutesBetween, type WallTime } from "@/lib/dates";
 import { refresh } from "@/lib/live";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
@@ -16,30 +20,24 @@ import { FormSection } from "@/components/form-section";
 import { SubmitBar } from "@/components/submit-bar";
 import { Switch } from "@/components/ui/switch";
 
-const recurrences: [string, string][] = [
-  ["none", "Does not repeat"], ["daily", "Daily"], ["weekly", "Weekly"], ["biweekly", "Every 2 weeks"],
-  ["monthly", "Monthly"], ["yearly", "Yearly"],
-];
-const reminders: [string, string][] = [
-  ["none", "No reminder"], ["5min", "5 minutes before"], ["15min", "15 minutes before"], ["30min", "30 minutes before"],
-  ["1hour", "1 hour before"], ["2hours", "2 hours before"], ["1day", "1 day before"], ["1week", "1 week before"],
-];
 const colors = {
   "#3B82F6": "Blue", "#10B981": "Green", "#F59E0B": "Amber", "#EF4444": "Red", "#EC4899": "Pink",
   "#8B5CF6": "Purple", "#6366F1": "Indigo", "#14B8A6": "Teal", "#F97316": "Orange", "#6B7280": "Gray",
 };
 const DAY = 24 * 60;
-const longText ="w-full min-h-[100px] p-4 rounded-xl resize-none text-base";
+const longText = "w-full min-h-[100px] p-4 rounded-xl resize-none text-base";
 
 export function AddEvent() {
   const [, setLocation] = useLocation();
-  const chosenDay = dayFromParam(new URLSearchParams(useSearch()).get("date")) ?? new Date();
+  const { zone, today } = useHomeTime();
+  const chosenDay = new URLSearchParams(useSearch()).get("date");
   const user = useAuth().user!;
   const members = useHousehold().data?.members ?? [];
+  const reminderProblem = useReminderProblem("calendar");
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const [triedToSave, setTriedToSave] = useState(false);
 
-  const [start, setStart] = useState<WallTime>({ date: forInput(chosenDay), time: new Date().toTimeString().slice(0, 5) });
+  const [start, setStart] = useState<WallTime>(() => ({ date: isDay(chosenDay) ? chosenDay : today, time: wallTime(new Date(), zone).time }));
   const [end, setEnd] = useState<WallTime>(() => addMinutes(start, 60)!);
   const [length, setLength] = useState(60);
   const [event, setEvent] = useState({
@@ -49,7 +47,7 @@ export function AddEvent() {
     location: "",
     type: "meeting",
     attendees: [user.id],
-    recurrence: "none",
+    repeats: "none",
     reminder: "15min",
     color: "#3B82F6",
     notes: "",
@@ -85,23 +83,33 @@ export function AddEvent() {
   };
 
   const hasEnd = end.date !== "";
-  const startMissing = !start.date || (!event.allDay && !start.time);
+  const startMissing = !isDay(start.date) || (!event.allDay && !start.time);
   const endTimeMissing = hasEnd && !event.allDay && !end.time;
   const endsEarly = event.allDay ? hasEnd && end.date < start.date : (minutesBetween(start, end) ?? 0) < 0;
+
+  const endDayWrong = hasEnd && !isDay(end.date);
+  const isComplete = !startMissing && !endTimeMissing && !endDayWrong;
+  const repeats = event.repeats === "none" ? null : (event.repeats as Repeats);
+  const reminder = event.reminder === "none" ? null : (event.reminder as Reminder);
+  const times = () => ({
+    startDate: momentAt(event.allDay ? { ...start, time: "00:00" } : start, zone),
+    endDate: hasEnd ? momentAt(event.allDay ? { ...end, time: NO_TIME } : end, zone) : null,
+  });
+  const lastsTooLong = isComplete && !endsEarly && outlastsRepeat({ ...times(), repeats }, zone);
+  const nextMoment = isComplete ? nextEventMoment({ ...times(), repeats, allDay: event.allDay }, new Date(), zone) : null;
+  const isTooLate = !!reminder && !!nextMoment && reminderMoment(nextMoment, reminder, zone) <= new Date();
 
   const createMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", "/api/calendar", {
         title: event.title,
         description: event.description.trim(),
-        startDate: localMoment(start.date, event.allDay ? "00:00" : start.time),
-        endDate: hasEnd ? localMoment(end.date, event.allDay ? "23:59" : end.time) : null,
+        ...times(),
         type: event.type,
         allDay: event.allDay,
         location: event.location.trim(),
-        isRecurring: event.recurrence !== "none",
-        recurrencePattern: event.recurrence === "none" ? null : event.recurrence,
-        reminder: event.reminder,
+        repeats,
+        reminder,
         color: event.color,
         attendees: event.attendees,
         notes: event.notes.trim(),
@@ -113,7 +121,7 @@ export function AddEvent() {
   });
   const save = () => {
     setTriedToSave(true);
-    if (event.title.trim() && !startMissing && !endTimeMissing && !endsEarly) createMutation.mutate();
+    if (event.title.trim() && isComplete && !endsEarly && !lastsTooLong) createMutation.mutate();
     else focusFirstProblem();
   };
 
@@ -167,7 +175,7 @@ export function AddEvent() {
             <Switch checked={event.allDay} onCheckedChange={changeAllDay} />
             All-day event
           </label>
-          <Field label="Start Date" error={triedToSave && !start.date && "Choose a date"}>
+          <Field label="Start Date" error={triedToSave && !isDay(start.date) && "Choose a date"}>
             {(field) => <input {...field} type="date" value={start.date} onChange={(e) => changeStart({ date: e.target.value })} className={inputClass} />}
           </Field>
           {!event.allDay && (
@@ -175,7 +183,7 @@ export function AddEvent() {
               {(field) => <input {...field} type="time" value={start.time} onChange={(e) => changeStart({ time: e.target.value })} className={inputClass} />}
             </Field>
           )}
-          <Field label="End Date (Optional)" error={endsEarly && "The end is before the start"}>
+          <Field label="End Date (Optional)" error={endsEarly ? "The end is before the start" : triedToSave && endDayWrong && "Choose a date, or clear it"}>
             {(field) => <input {...field} type="date" value={end.date} onChange={(e) => changeEnd({ date: e.target.value })} className={inputClass} />}
           </Field>
           {!event.allDay && hasEnd && (
@@ -183,7 +191,13 @@ export function AddEvent() {
               {(field) => <input {...field} type="time" value={end.time} onChange={(e) => changeEnd({ time: e.target.value })} className={inputClass} />}
             </Field>
           )}
-          <Choice label="Recurrence" value={event.recurrence} onChange={(recurrence) => update({ recurrence })} options={recurrences} />
+          <Choice
+            label="Recurrence"
+            error={lastsTooLong && "It is still going on when it starts again. Make it shorter, or repeat it less often"}
+            value={event.repeats}
+            onChange={(repeats) => update({ repeats })}
+            options={[["none", "Does not repeat"], ...eventRepeats.map((repeats): [string, string] => [repeats, repeatName(repeats)])]}
+          />
         </FormSection>
 
         <FormSection Icon={MapPin} color="from-green-500 to-teal-500" title="Location" text="Where is the event?">
@@ -222,7 +236,17 @@ export function AddEvent() {
         </FormSection>
 
         <FormSection Icon={Bell} color="from-orange-500 to-red-500" title="Notifications & Style" text="Set reminders and appearance">
-          <Choice label="Reminder" value={event.reminder} onChange={(reminder) => update({ reminder })} options={reminders} />
+          <Choice
+            label="Reminder"
+            value={event.reminder}
+            onChange={(reminder) => update({ reminder })}
+            options={[["none", "No reminder"], ...reminders.map((reminder): [string, string] => [reminder, reminderName(reminder)])]}
+            hint={
+              reminder &&
+              (reminderProblem ??
+                (isTooLate ? `That moment has already passed, so ${repeats ? "the next time" : "this event"} gets no reminder.` : null))
+            }
+          />
           <fieldset>
             <legend className="text-sm font-medium mb-2" style={{ color: "var(--text-secondary)" }}>Event Color</legend>
             <div className="flex flex-wrap gap-3">

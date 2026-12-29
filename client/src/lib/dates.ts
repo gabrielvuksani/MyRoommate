@@ -1,103 +1,63 @@
-/** Whole calendar days from today, where the person is. Yesterday is -1, tomorrow is 1. */
-export function daysFromToday(value: string | Date, now = new Date()): number {
-  const date = new Date(value);
-  const midnight = (d: Date) => Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-  return Math.round((midnight(date) - midnight(now)) / 86_400_000);
+import { addDays, daysBetween, occurrences, repeatName, wallTime, type Occasion, type Repeats } from "@shared/dates";
+
+/** For people without a household. Everything at home uses the home's zone, see useHomeZone. */
+export const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/** Writes a day, such as "Jan 5", the same way wherever the person is. */
+export function writeDay(day: string, options: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" }): string {
+  return new Date(day).toLocaleDateString("en-US", { ...options, timeZone: "UTC" });
 }
 
-/** A day as YYYY-MM-DD for a date field, in the person's own time zone. */
-export function forInput(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+/** "Jan 5", with the year as well when it is not this one. */
+export function writeDate(day: string, today: string): string {
+  const sameYear = day.slice(0, 4) === today.slice(0, 4);
+  return writeDay(day, { month: "short", day: "numeric", year: sameYear ? undefined : "numeric" });
 }
 
-export function todayForInput(now = new Date()): string {
-  return forInput(now);
-}
-
-/** The day a YYYY-MM-DD in the address means, or null when it is not one. */
-export function dayFromParam(value: string | null): Date | null {
-  const date = new Date(`${value}T00:00`);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-export function startOfDay(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-export function addDays(date: Date, days: number): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + days);
-}
-
-interface Occasion {
-  startDate: string;
-  endDate: string | null;
-  allDay?: boolean | null;
+/** "7:00 PM" on a clock at home. */
+export function writeTime(moment: string | Date, zone: string): string {
+  return new Date(moment).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: zone });
 }
 
 /** "7:00 PM - 8:00 PM", "All day", or both days for something longer. No end shows only the start. */
-export function eventTime({ startDate, endDate, allDay }: Occasion): string {
-  const day = (date: Date) => date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-  const time = (date: Date) => date.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
-  const start = new Date(startDate);
-  const end = new Date(endDate ?? startDate);
-  const sameDay = start.toDateString() === end.toDateString();
-  if (allDay) return sameDay ? "All day" : `${day(start)} - ${day(end)}`;
-  if (start.getTime() === end.getTime()) return time(start);
-  return sameDay ? `${time(start)} - ${time(end)}` : `${day(start)} ${time(start)} - ${day(end)} ${time(end)}`;
+export function eventTime(
+  { startDate, endDate, allDay }: { startDate: string; endDate: string | null; allDay?: boolean | null },
+  zone: string,
+): string {
+  const time = (moment: string) => writeTime(moment, zone);
+  const [start, end] = [wallTime(startDate, zone), wallTime(endDate ?? startDate, zone)];
+  const [from, until] = [writeDay(start.date), writeDay(end.date)];
+  if (allDay) return start.date === end.date ? "All day" : `${from} - ${until}`;
+  if (!endDate || startDate === endDate) return time(startDate);
+  return start.date === end.date
+    ? `${time(startDate)} - ${time(endDate)}`
+    : `${from} ${time(startDate)} - ${until} ${time(endDate)}`;
 }
 
-/** Whether an event takes up any part of a day, or of several days in a row. Ending at midnight does not count. */
-export function happensOn(event: Occasion, day: Date, days = 1): boolean {
-  const from = startOfDay(day);
-  const start = new Date(event.startDate);
-  const end = new Date(event.endDate ?? event.startDate);
-  return start < addDays(day, days) && (end > from || start >= from);
-}
-
-/** What a date field and a time field say. Counting is done as if clocks never change. */
-export interface WallTime {
-  date: string;
-  time: string;
-}
-
-const wallClock = ({ date, time }: WallTime) => Date.parse(`${date}T${time}Z`);
-
-/** Null while either one is not filled in. */
-export function minutesBetween(start: WallTime, end: WallTime): number | null {
-  const minutes = (wallClock(end) - wallClock(start)) / 60_000;
-  return Number.isNaN(minutes) ? null : minutes;
-}
-
-export function addMinutes(start: WallTime, minutes: number): WallTime | null {
-  const moment = new Date(wallClock(start) + minutes * 60_000);
-  if (Number.isNaN(moment.getTime())) return null;
-  return { date: moment.toISOString().slice(0, 10), time: moment.toISOString().slice(11, 16) };
-}
-
-/** Turns a date field and a time field into the exact moment they mean here. */
-export function localMoment(date: string, time: string): string {
-  return new Date(`${date}T${time}`).toISOString();
-}
-
-const monthDay: Intl.DateTimeFormatOptions = { month: "short", day: "numeric" };
-
-export function dueLabel(value: string | Date, now = new Date()): string {
-  const days = daysFromToday(value, now);
+export function dueLabel(day: string, today: string): string {
+  const days = daysBetween(today, day);
   if (days < -1) return `${-days} days ago`;
   if (days === -1) return "Yesterday";
   if (days === 0) return "Today";
   if (days === 1) return "Tomorrow";
-  if (days <= 7) return `In ${days} days`;
-  return new Date(value).toLocaleDateString("en-US", monthDay);
+  return days <= 7 ? `In ${days} days` : writeDate(day, today);
 }
 
-export function pastLabel(value: string | Date, now = new Date()): string {
-  const days = -daysFromToday(value, now);
+export function pastLabel(day: string, today: string): string {
+  const days = daysBetween(day, today);
   if (days <= 0) return "Today";
   if (days === 1) return "Yesterday";
-  if (days < 7) return `${days} days ago`;
-  return new Date(value).toLocaleDateString("en-US", monthDay);
+  return days < 7 ? `${days} days ago` : writeDate(day, today);
+}
+
+export type Period = "week" | "month" | "all";
+
+/** Whether a day falls in the calendar week or month of today. Weeks start on Sunday. */
+export function within(period: Period, day: string, today: string): boolean {
+  if (period === "all") return true;
+  if (period === "month") return day.slice(0, 7) === today.slice(0, 7);
+  const sunday = (of: string) => addDays(of, -new Date(of).getUTCDay());
+  return sunday(day) === sunday(today);
 }
 
 export function availability(room: { availableFrom: string; availableTo: string | null }): string {
@@ -106,6 +66,16 @@ export function availability(room: { availableFrom: string; availableTo: string 
 }
 
 /** For a day with no time, such as a move-in date. It is the same day everywhere. */
-export function dayOnly(value: string | Date): string {
-  return new Date(value).toLocaleDateString("en-US", { ...monthDay, year: "numeric", timeZone: "UTC" });
+export function dayOnly(value: string): string {
+  return writeDay(value, { month: "short", day: "numeric", year: "numeric" });
 }
+
+/** Everything that takes place during some days in a row, in order. The calendar, Home and Dashboard all ask here. */
+export function eventsDuring<T extends Occasion>(events: T[], day: string, days: number, zone: string) {
+  return events
+    .flatMap((event) => occurrences(event, day, days, zone))
+    .sort((a, b) => a.startDate.localeCompare(b.startDate));
+}
+
+/** "Repeats every two weeks" */
+export const repeatText = (repeats: Repeats) => `Repeats ${repeatName(repeats).toLowerCase()}`;

@@ -8,18 +8,21 @@ It runs in the browser and can be added to a phone's home screen.
 
 ## What it does
 
-- **Chores:** who has what, when it is due and what is overdue.
-- **Bills:** split evenly, by amount or by percentage. See who owes whom.
-- **Calendar:** rent day, visitors and house meetings.
+- **Chores:** who has what, when it is due and what is overdue. A repeating chore comes back once it is done.
+- **Bills:** split evenly, by amount or by percentage. See who owes whom. Rent and other repeating bills add themselves.
+- **Calendar:** rent day, visitors and house meetings, once or every week, month or year.
+- **Reminders:** a notification before a chore is due or an event starts.
 - **Chat:** messages appear straight away for everyone at home.
 - **Room listings:** anyone can browse. You need an account to post.
 - **Notifications:** optional, and they work when the app is closed.
 
-People join a household with an invite code. Admins can remove members or delete the household.
+People join a household with an invite code. Admins can remove members or delete the household. Anyone can delete their own account. The bills and messages they shared stay, marked "Former member".
+
+A home has one time zone, taken from the browser of whoever sets it up. Days, due times and reminders follow it, wherever people are.
 
 ## Run it
 
-You need Node 22.12 or newer (but not 23) and a new, empty Postgres database.
+You need Node 22.12 or newer (but not 23) and a new, empty Postgres database. There is no way to bring over data from an older version.
 
 ```bash
 npm install
@@ -28,7 +31,13 @@ npm run db:push           # creates the tables
 npm run dev               # http://localhost:5000
 ```
 
-Everything else in `.env.example` is optional while you develop. Without the push keys, notifications are off. Without Supabase, profile photos cannot be saved. Photos of a room are kept in the database.
+Everything else in `.env.example` is optional while you develop:
+
+| Without | What happens |
+|---|---|
+| The push keys | No notifications and no reminders. The forms and Settings say so. |
+| `RESEND_API_KEY`, `EMAIL_FROM` and `APP_URL` | "Forgot your password?" is not shown. Set all three or none. |
+| Supabase | Profile photos cannot be saved. Photos of a room are kept in the database. |
 
 ## Put it online
 
@@ -42,6 +51,8 @@ Set `SESSION_SECRET` first, because the app will not start in production without
 If the database is on another machine, add `?sslmode=verify-full` to `DATABASE_URL`. This encrypts the connection and checks the certificate. A database on the same machine needs nothing extra.
 
 Run one copy of the server only. Live updates are kept in its memory, so people on a second copy would miss them.
+
+Pick a host that keeps the server running. Once a minute it adds repeating bills and sends reminders. If the host puts it to sleep, both wait until it wakes up. Missed bills are then added with their own dates. A late reminder is only sent if the chore or event has not started yet.
 
 ## Check your changes
 
@@ -57,8 +68,8 @@ The in-memory one handles a single request at a time, so the tests for two peopl
 | Folder | What is there |
 |---|---|
 | `client/` | The React app and its service worker |
-| `server/` | The Express API, sign-in, live updates and push |
-| `shared/` | The database tables and the rules for what may be sent to the API |
-| `tests/` | Privacy, access between households, live updates, notifications, listings, money and dates |
+| `server/` | The Express API, sign-in, live updates, push, email and the timer for bills and reminders |
+| `shared/` | The database tables, the rules for what may be sent to the API, and one way to count money and dates |
+| `tests/` | Privacy, access between households, accounts, live updates, notifications, repeats, listings, money and dates |
 
 Two rules keep households apart. Every query for household data takes the household id, so a row from another home is never found. Other people's details come from one short list of columns in `server/storage.ts`, so a new private column stays private unless someone adds it there.

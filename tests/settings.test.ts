@@ -1,0 +1,33 @@
+import type { Server } from "http";
+import request from "supertest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { startApp } from "./helpers";
+
+const email = { RESEND_API_KEY: "key", EMAIL_FROM: "hello@example.com", APP_URL: "https://home.example.com" };
+const load = async (settings: Partial<typeof email>) => {
+  vi.resetModules();
+  for (const name of Object.keys(email)) vi.stubEnv(name, settings[name as keyof typeof email] ?? "");
+  return (await import("../server/config")).config.email;
+};
+
+describe("the settings for email", () => {
+  it("are all there, or none of them", async () => {
+    expect(await load({})).toBeNull();
+    expect(await load(email)).toEqual({ apiKey: "key", from: "hello@example.com", appUrl: "https://home.example.com" });
+    for (const name of Object.keys(email)) await expect(load({ ...email, [name]: "" }), name).rejects.toThrow(/or none of them/);
+    for (const wrong of ["home.example.com", "javascript:alert(1)"]) await expect(load({ ...email, APP_URL: wrong })).rejects.toThrow(/web address/);
+  });
+});
+
+describe("a server that cannot send emails", () => {
+  let server: Server;
+  let url: string;
+  beforeAll(async () => void ({ server, url } = await startApp()));
+  afterAll(() => server.close());
+
+  it("says so, and does not pretend that a link is on its way", async () => {
+    expect((await request(url).get("/api/forgot-password").expect(200)).body).toEqual({ available: false });
+    await request(url).post("/api/forgot-password").send({ email: "ana@example.com" }).expect(503);
+    await request(url).post("/api/reset-password").send({ token: "x", password: "new-password" }).expect(503);
+  });
+});

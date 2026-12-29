@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { DollarSign, Plus } from "lucide-react";
 import { useLocation } from "wouter";
 import type { ExpenseDetails, Sent } from "@shared/schema";
-import { formatCents, isSettled, totalsFor } from "@shared/money";
+import { isSettled, showMoney, totalsFor } from "@shared/money";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import ExpenseCard from "@/components/expense-card";
@@ -36,6 +36,10 @@ export default function Expenses() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => apiRequest("DELETE", `/api/expenses/${id}`),
     onSuccess: () => refresh("bills"),
+  });
+  const stopMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("PATCH", `/api/expenses/${id}`, { repeats: null }),
+    onSettled: () => refresh("bills"), // also when a newer bill repeats by now
   });
   const settleMutation = useMutation({
     mutationFn: ({ splitId, settled }: { splitId: string; settled: boolean }) =>
@@ -87,11 +91,11 @@ export default function Expenses() {
                 </div>
                 <div className="grid grid-cols-2 gap-4">
                   <div className="text-center p-4 rounded-xl" style={{ background: "var(--surface-secondary)" }}>
-                    <div className="text-2xl font-bold" style={{ color: "var(--positive)" }}>${formatCents(owedToYouCents)}</div>
+                    <div className="text-2xl font-bold" style={{ color: "var(--positive)" }}>{showMoney(owedToYouCents)}</div>
                     <div className="text-sm" style={{ color: "var(--text-secondary)" }}>You're Owed</div>
                   </div>
                   <div className="text-center p-4 rounded-xl" style={{ background: "var(--surface-secondary)" }}>
-                    <div className="text-2xl font-bold" style={{ color: "var(--negative)" }}>${formatCents(youOweCents)}</div>
+                    <div className="text-2xl font-bold" style={{ color: "var(--negative)" }}>{showMoney(youOweCents)}</div>
                     <div className="text-sm" style={{ color: "var(--text-secondary)" }}>You Owe</div>
                   </div>
                 </div>
@@ -143,6 +147,7 @@ export default function Expenses() {
                     key={expense.id}
                     expense={expense}
                     onSettle={settleMutation.mutate}
+                    onStopRepeating={stopMutation.mutate}
                     onDelete={deleteMutation.mutate}
                   />
                 ))}

@@ -4,6 +4,7 @@ import { ArrowRight, CheckCircle, Home, Search, Users } from "lucide-react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
+import { deviceZone } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
 import BackButton from "@/components/back-button";
@@ -51,7 +52,7 @@ export default function Onboarding() {
     mutationFn: () => {
       const confirmDelete = isLastOne || undefined;
       return path === "create"
-        ? apiRequest("POST", "/api/households", { name, confirmDelete })
+        ? apiRequest("POST", "/api/households", { name, timeZone: deviceZone(), confirmDelete })
         : apiRequest("POST", "/api/households/join", { inviteCode, confirmDelete });
     },
     onSuccess: async () => {

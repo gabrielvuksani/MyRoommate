@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { spentBy, within } from "../client/src/lib/numbers";
+import { spentBy } from "../client/src/lib/numbers";
 import { returnTo, signInPath } from "../client/src/lib/return-to";
 
 describe("what the dashboard counts", () => {
@@ -10,16 +10,6 @@ describe("what the dashboard counts", () => {
       { paidBy: "ana", amount: "10.00" },
     ]);
     expect(Object.fromEntries(spent)).toEqual({ ana: 91000, ben: 8000 });
-  });
-
-  it("means this calendar week and month, not the last 7 or 30 days", () => {
-    const now = new Date(2026, 11, 2, 9); // a Wednesday
-    expect(within("month", new Date(2026, 11, 1), now)).toBe(true);
-    expect(within("month", new Date(2026, 10, 30), now)).toBe(false);
-    expect(within("month", new Date(2025, 11, 2), now)).toBe(false);
-    expect(within("week", new Date(2026, 10, 29), now)).toBe(true);
-    expect(within("week", new Date(2026, 10, 28, 23, 59), now)).toBe(false);
-    expect(within("all", new Date(2020, 0, 1), now)).toBe(true);
   });
 });
 

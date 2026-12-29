@@ -11,10 +11,12 @@ import {
   customType,
   decimal,
   uuid,
+  type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { nanoid } from "nanoid";
+import { billRepeats, choreRepeats, eventRepeats, isTimeZone, reminders as reminderChoices } from "./dates";
 import { formatCents, parseHundredths, splitTypes, toCents } from "./money";
 import { MAX_MESSAGE, moment, pushKinds, title, typedListingSchema, updateUserSchema } from "./rules";
 
@@ -32,10 +34,12 @@ export const sessions = pgTable(
   (table) => [index("IDX_session_expire").on(table.expire)],
 );
 
+// Someone who deletes their account keeps a row without an email or a password, so
+// the bills and messages they shared still have a name on them.
 export const users = pgTable("users", {
   id: varchar("id").primaryKey().notNull(),
-  email: varchar("email").unique().notNull(),
-  password: varchar("password").notNull(),
+  email: varchar("email").unique(),
+  password: varchar("password"),
   firstName: varchar("first_name"),
   lastName: varchar("last_name"),
   profileImageUrl: varchar("profile_image_url"),
@@ -50,12 +54,20 @@ export const users = pgTable("users", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+// The one link someone can use to choose a new password. Asking again replaces it.
+export const passwordResets = pgTable("password_resets", {
+  userId: varchar("user_id").primaryKey().references(() => users.id),
+  tokenHash: varchar("token_hash").unique().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 // Households table
 export const households = pgTable("households", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: varchar("name", { length: 255 }).notNull(),
   inviteCode: varchar("invite_code", { length: 8 }).unique().notNull(),
   createdBy: varchar("created_by").references(() => users.id).notNull(),
+  timeZone: varchar("time_zone").notNull(), // decides what day and what time it is at home
   rentAmount: decimal("rent_amount", { precision: 10, scale: 2 }),
   rentDueDay: integer("rent_due_day"),
   currency: varchar("currency", { length: 3 }).default("USD"),
@@ -81,8 +93,10 @@ export const chores = pgTable("chores", {
   status: varchar("status", { enum: ["todo", "doing", "done"] }).default("todo").notNull(),
   assignedTo: varchar("assigned_to").references(() => users.id),
   dueDate: timestamp("due_date", { withTimezone: true }),
-  recurrence: varchar("recurrence"), // daily, weekly, monthly, custom
-  recurrenceInterval: integer("recurrence_interval").default(1),
+  // Only the newest chore of a series repeats. Finishing it hands this on to the next one.
+  repeats: varchar("repeats", { enum: choreRepeats }),
+  repeatsFrom: timestamp("repeats_from", { withTimezone: true }), // the first due date, which every later one is counted from
+  previousId: uuid("previous_id").unique().references((): AnyPgColumn => chores.id, { onDelete: "set null" }),
   streak: integer("streak").default(0),
   completedAt: timestamp("completed_at", { withTimezone: true }), // set by the server when it becomes done
   priority: varchar("priority", { enum: ["low", "medium", "high", "urgent"] }).default("medium").notNull(),
@@ -90,7 +104,7 @@ export const chores = pgTable("chores", {
   estimatedDuration: integer("estimated_duration"), // in minutes
   notes: text("notes"),
   subtasks: text("subtasks").array(), // array of subtask strings
-  reminder: varchar("reminder"), // none, ontime, 15min, 30min, 1hour, 1day
+  reminder: varchar("reminder", { enum: reminderChoices }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -107,11 +121,13 @@ export const expenses = pgTable("expenses", {
   category: varchar("category"),
   splitType: varchar("split_type", { enum: splitTypes }).default("equal").notNull(),
   notes: text("notes"),
-  isRecurring: boolean("is_recurring").default(false),
-  recurrenceFrequency: varchar("recurrence_frequency"), // weekly, monthly, quarterly, yearly
+  // Only the newest bill of a series repeats. With no next date, it stopped because someone on it moved out.
+  repeats: varchar("repeats", { enum: billRepeats }),
+  repeatsFrom: date("repeats_from"), // the first date, which every later one is counted from
+  nextOn: date("next_on"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [index("idx_expenses_next_on").on(table.nextOn)]);
 
 // Expense splits
 export const expenseSplits = pgTable("expense_splits", {
@@ -135,14 +151,22 @@ export const calendarEvents = pgTable("calendar_events", {
   type: varchar("type"), // rent, utility, social, chore, bill, meeting, personal, other
   location: text("location"),
   attendees: text("attendees").array(), // array of user IDs
-  reminder: varchar("reminder"), // none, ontime, 15min, 30min, 1hour, 1day
-  isRecurring: boolean("is_recurring").default(false),
-  recurrencePattern: varchar("recurrence_pattern"), // daily, weekly, monthly, yearly
+  reminder: varchar("reminder", { enum: reminderChoices }),
+  repeats: varchar("repeats", { enum: eventRepeats }), // only the first time is stored
   allDay: boolean("all_day").default(false),
   notes: text("notes"),
   createdBy: varchar("created_by").references(() => users.id).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
+
+// The next reminder to send for a chore or an event. Sending it moves it on or removes it.
+export const reminders = pgTable("reminders", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  choreId: uuid("chore_id").unique().references(() => chores.id, { onDelete: "cascade" }),
+  eventId: uuid("event_id").unique().references(() => calendarEvents.id, { onDelete: "cascade" }),
+  startsAt: timestamp("starts_at", { withTimezone: true }).notNull(), // too late to remind anyone after this
+  sendAt: timestamp("send_at", { withTimezone: true }).notNull(),
+}, (table) => [index("idx_reminders_send_at").on(table.sendAt)]);
 
 // Messages table
 export const messages = pgTable("messages", {
@@ -232,6 +256,8 @@ export const listingPhotos = pgTable("listing_photos", {
 // Insert schemas
 export const insertHouseholdSchema = createInsertSchema(households, {
   name: z.string().trim().min(1, "Household name is required").max(255),
+  // Some browsers do not know where they are, and that should not keep anyone from moving in.
+  timeZone: z.string().transform((zone) => (isTimeZone(zone) ? zone : "UTC")),
 }).omit({
   id: true,
   inviteCode: true,
@@ -259,7 +285,7 @@ export const insertChoreSchema = createInsertSchema(chores, {
   status: true,
   assignedTo: true,
   dueDate: true,
-  recurrence: true,
+  repeats: true,
   priority: true,
   category: true,
   estimatedDuration: true,
@@ -285,9 +311,10 @@ export const insertExpenseSchema = createInsertSchema(expenses, {
   category: true,
   splitType: true,
   notes: true,
-  isRecurring: true,
-  recurrenceFrequency: true,
+  repeats: true,
 }).strict();
+// A saved bill stays as it is. The one thing that can change is that it stops repeating.
+export const stopRepeatingSchema = z.strictObject({ repeats: z.null() });
 
 export const insertExpenseSplitSchema = z.strictObject({ userId: z.string().min(1), amount: money });
 
@@ -319,8 +346,7 @@ export const insertCalendarEventSchema = createInsertSchema(calendarEvents, {
   location: true,
   attendees: true,
   reminder: true,
-  isRecurring: true,
-  recurrencePattern: true,
+  repeats: true,
   allDay: true,
   notes: true,
 }).strict().refine(({ startDate, endDate }) => !endDate || endDate >= startDate, "The end is before the start");
@@ -362,14 +388,17 @@ export const insertPushSubscriptionSchema = z.object({
 
 // Types
 export type User = typeof users.$inferSelect;
-export type NewUser = typeof users.$inferInsert;
+/** Someone who can sign in, as opposed to a former member. */
+export type Account = User & { email: string; password: string };
+export type NewAccount = typeof users.$inferInsert & { email: string; password: string };
 export type UpdateUser = z.infer<typeof updateUserSchema>;
 
 // What other people may see. Anything not listed here stays on the server.
 export type PublicUser = Pick<User, "id" | "firstName" | "lastName" | "profileImageUrl" | "profileColor">;
 export type HouseholdUser = PublicUser & Pick<User, "email">;
 // What someone may see about themselves.
-export type SessionUser = Omit<User, "password" | "verificationToken">;
+export type SessionUser = Omit<Account, "password" | "verificationToken">;
+export type Debt = { user: PublicUser; owesYou: number; youOwe: number };
 
 export type Household = typeof households.$inferSelect;
 export type InsertHousehold = z.infer<typeof insertHouseholdSchema>;

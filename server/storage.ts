@@ -12,8 +12,11 @@ import {
   roommateListings,
   listingPhotos,
   pushSubscriptions,
-  type User,
-  type NewUser,
+  passwordResets,
+  reminders,
+  sessions,
+  type Account,
+  type NewAccount,
   type UpdateUser,
   type Household,
   type InsertHousehold,
@@ -38,9 +41,14 @@ import {
   type UpdateRoommateListing,
   type PushSubscriptionRow,
   type InsertPushSubscription,
+  type Debt,
 } from "@shared/schema";
-import { totalsFor } from "@shared/money";
-import { and, asc, desc, eq, getTableColumns, inArray, or, sql, type SQL } from "drizzle-orm";
+import {
+  addDays, choreMoment, dayOf, momentAt, MORNING, nextBillDate, nextDateAfter, nextDueDate, nextEventMoment, outlastsRepeat,
+  reminderMoment, type Reminder,
+} from "@shared/dates";
+import { debtsFor, formatCents, splitEvenly, toCents, totalsFor } from "@shared/money";
+import { and, asc, desc, eq, exists, getTableColumns, gt, inArray, isNotNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { customAlphabet } from "nanoid";
 import { db } from "./db";
@@ -61,6 +69,31 @@ const publicUser = (table: typeof users) => ({
 });
 const householdUser = (table: typeof users) => ({ ...publicUser(table), email: table.email });
 
+// A deleted account keeps its row, so anything done as that person has to ask for this.
+const account = (id: string) => and(eq(users.id, id), isNotNull(users.email));
+const signedOut = () => new HttpError(401, "Please sign in again");
+
+/** What someone leaves behind: the household, and the names of bills that cannot repeat without them. */
+export interface Left {
+  householdId: string;
+  stoppedBills: string[];
+}
+
+export interface DueReminder {
+  id: string;
+  /** Until when it is ours to send. */
+  takenUntil: Date;
+  startsAt: Date;
+  kind: "chore" | "calendar";
+  itemId: string;
+  title: string;
+  hasTime: boolean;
+  householdId: string;
+  timeZone: string;
+  /** The people it is for, or null for everyone at home. */
+  userIds: string[] | null;
+}
+
 // A listing that is not active is only there for its owner.
 const visibleTo = (viewerId?: string) =>
   or(eq(roommateListings.isActive, true), viewerId ? eq(roommateListings.createdBy, viewerId) : undefined);
@@ -71,38 +104,93 @@ const visibleTo = (viewerId?: string) =>
  */
 export class DatabaseStorage {
   // Users
-  async getUser(id: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.id, id));
-    return user;
+  async getUser(id: string): Promise<Account | undefined> {
+    const [user] = await db.select().from(users).where(account(id));
+    return user as Account | undefined;
   }
 
-  async getUserByEmail(email: string): Promise<User | undefined> {
+  async getUserByEmail(email: string): Promise<Account | undefined> {
     const [user] = await db.select().from(users).where(eq(users.email, email));
-    return user;
+    return user as Account | undefined;
   }
 
   /** Undefined when the email already has an account. */
-  async createUser(user: NewUser): Promise<User | undefined> {
+  async createUser(user: NewAccount): Promise<Account | undefined> {
     const [created] = await db.insert(users).values(user).onConflictDoNothing({ target: users.email }).returning();
-    return created;
+    return created as Account | undefined;
   }
 
-  async updateUser(id: string, updates: UpdateUser): Promise<User | undefined> {
+  async updateUser(id: string, updates: UpdateUser | { profileImageUrl: string | null }): Promise<Account | undefined> {
     const [user] = await db
       .update(users)
       .set({ ...updates, updatedAt: new Date() })
-      .where(eq(users.id, id))
+      .where(account(id))
       .returning();
-    return user;
+    return user as Account | undefined;
   }
 
-  async updateUserProfileImage(id: string, profileImageUrl: string | null): Promise<User | undefined> {
-    const [user] = await db
-      .update(users)
-      .set({ profileImageUrl, updatedAt: new Date() })
-      .where(eq(users.id, id))
-      .returning();
-    return user;
+  /** Keeps an account from being deleted until something new for it is saved. */
+  private async holdAccount(tx: Transaction, id: string): Promise<void> {
+    const [user] = await tx.select({ id: users.id }).from(users).where(account(id)).for("key share");
+    if (!user) throw signedOut();
+  }
+
+  /** Replaces any link they had. Undefined when nobody has this email. */
+  async createPasswordReset(email: string, tokenHash: string, expiresAt: Date): Promise<Account | undefined> {
+    return db.transaction(async (tx) => {
+      const [user] = await tx.select().from(users).where(eq(users.email, email)).for("key share");
+      if (!user) return undefined;
+      await tx
+        .insert(passwordResets)
+        .values({ userId: user.id, tokenHash, expiresAt })
+        .onConflictDoUpdate({ target: passwordResets.userId, set: { tokenHash, expiresAt } });
+      return user as Account;
+    });
+  }
+
+  /** Uses up a link and signs the person out everywhere. Undefined when the link is not good any more. */
+  async resetPassword(tokenHash: string, password: string): Promise<Account | undefined> {
+    return db.transaction(async (tx) => {
+      const [link] = await tx.select().from(passwordResets).where(eq(passwordResets.tokenHash, tokenHash));
+      if (!link) return undefined;
+      // The person first, like everywhere else, and then the link, which only one of two tries can take.
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, link.userId)).for("update");
+      const [taken] = await tx
+        .delete(passwordResets)
+        .where(and(eq(passwordResets.tokenHash, tokenHash), gt(passwordResets.expiresAt, new Date())))
+        .returning();
+      if (!taken) return undefined;
+      const [user] = await tx.update(users).set({ password, updatedAt: new Date() }).where(account(link.userId)).returning();
+      await this.endSessions(tx, link.userId);
+      return user as Account;
+    });
+  }
+
+  /** Signs someone out on every device. Those devices get no more notifications either. */
+  private async endSessions(tx: Transaction, userId: string): Promise<void> {
+    await tx.delete(sessions).where(sql`${sessions.sess} -> 'passport' ->> 'user' = ${userId}`);
+    await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+  }
+
+  /** Removes everything about someone except their part in what the household shares. */
+  async deleteAccount(userId: string, confirmDelete?: boolean): Promise<{ left: Left | null; photo: string | null }> {
+    return db.transaction(async (tx) => {
+      const left = await this.moveOut(tx, userId, { confirmDelete });
+      // Held only now, because a bill being saved at home may still be waiting for this person.
+      const [{ photo }] = await tx.select({ photo: users.profileImageUrl }).from(users).where(eq(users.id, userId)).for("update");
+      await this.removeListings(tx, eq(roommateListings.createdBy, userId));
+      await tx.delete(passwordResets).where(eq(passwordResets.userId, userId));
+      await this.endSessions(tx, userId);
+      await tx
+        .update(users)
+        .set({
+          firstName: "Former member", lastName: null, email: null, password: null, phoneNumber: null, dateOfBirth: null,
+          profileImageUrl: null, profileColor: null, verificationToken: null, verified: false, idVerified: false,
+          wasKickedFromHousehold: false, updatedAt: new Date(),
+        })
+        .where(eq(users.id, userId));
+      return { left, photo };
+    });
   }
 
   async clearKickedFlag(id: string): Promise<void> {
@@ -112,17 +200,21 @@ export class DatabaseStorage {
   // Households
   /**
    * The one way out of a household: leaving, moving, being removed, and closing an
-   * account. Call it inside a transaction. Says which household people are still
-   * living in, or null when nobody is left behind.
+   * account. Call it inside a transaction. Null when nobody is left behind.
    */
   private async moveOut(
     tx: Transaction,
     userId: string,
     options: { from?: string; joining?: string; removed?: boolean; confirmDelete?: boolean } = {},
-  ): Promise<string | null> {
+  ): Promise<Left | null> {
     // Holding the person makes their own moves happen one after the other. Holding the
     // households, always in the same order, keeps two people from getting in each other's way.
-    await tx.update(users).set({ wasKickedFromHousehold: !!options.removed }).where(eq(users.id, userId));
+    const [person] = await tx
+      .update(users)
+      .set({ wasKickedFromHousehold: !!options.removed })
+      .where(account(userId))
+      .returning({ id: users.id });
+    if (!person && !options.from) throw signedOut();
     const [membership] = await tx.select().from(householdMembers).where(eq(householdMembers.userId, userId));
     if (options.from && membership?.householdId !== options.from) throw new HttpError(404, "Member not found in household");
     const ids = [membership?.householdId, options.joining].filter((id) => id !== undefined);
@@ -152,7 +244,58 @@ export class DatabaseStorage {
     }
     // A new code, so nobody walks back in with the old one.
     await tx.update(households).set({ inviteCode: newInviteCode(), updatedAt: new Date() }).where(eq(households.id, me.householdId));
-    return me.householdId;
+    // Whoever has time can do what they had left to do. What is done keeps their name.
+    await tx
+      .update(chores)
+      .set({ assignedTo: null })
+      .where(and(eq(chores.householdId, me.householdId), eq(chores.assignedTo, userId), ne(chores.status, "done")));
+    return { householdId: me.householdId, stoppedBills: await this.stopBillsWith(tx, me.householdId, userId) };
+  }
+
+  /** Bills they pay, or have a set share in, cannot go on without them. An even split can. */
+  private async stopBillsWith(tx: Transaction, householdId: string, userId: string): Promise<string[]> {
+    const share = tx
+      .select({ id: expenseSplits.id })
+      .from(expenseSplits)
+      .where(and(eq(expenseSplits.expenseId, expenses.id), eq(expenseSplits.userId, userId), gt(expenseSplits.amount, "0")));
+    const stopped = await tx
+      .update(expenses)
+      .set({ nextOn: null, updatedAt: new Date() })
+      .where(
+        and(
+          eq(expenses.householdId, householdId),
+          isNotNull(expenses.nextOn),
+          or(eq(expenses.paidBy, userId), and(ne(expenses.splitType, "equal"), exists(share))),
+        ),
+      )
+      .returning({ title: expenses.title });
+    return stopped.map(({ title }) => title);
+  }
+
+  /**
+   * Keeps everyone from moving in or out until this is saved, and says who lives here.
+   * Take it before any other lock, because moving out holds the household first too.
+   */
+  private async holdHome(tx: Transaction, householdId: string) {
+    const [home] = await tx
+      .select({ timeZone: households.timeZone })
+      .from(households)
+      .where(eq(households.id, householdId))
+      .for("key share");
+    if (!home) throw new HttpError(404, "No household found");
+    const members = await tx
+      .select({ userId: householdMembers.userId })
+      .from(householdMembers)
+      .where(eq(householdMembers.householdId, householdId))
+      .orderBy(asc(householdMembers.joinedAt), asc(householdMembers.id));
+    const ids = members.map(({ userId }) => userId);
+    return {
+      timeZone: home.timeZone,
+      members: ids,
+      requireAll(wanted: (string | null | undefined)[]) {
+        if (wanted.some((id) => id && !ids.includes(id))) throw new HttpError(400, "Everyone involved must be in your household");
+      },
+    };
   }
 
   async createHousehold(household: InsertHousehold, userId: string, confirmDelete?: boolean) {
@@ -181,12 +324,12 @@ export class DatabaseStorage {
     });
   }
 
-  async leaveHousehold(userId: string, confirmDelete?: boolean): Promise<string | null> {
+  async leaveHousehold(userId: string, confirmDelete?: boolean): Promise<Left | null> {
     return db.transaction((tx) => this.moveOut(tx, userId, { confirmDelete }));
   }
 
-  async removeMember(householdId: string, userId: string): Promise<void> {
-    await db.transaction((tx) => this.moveOut(tx, userId, { from: householdId, removed: true }));
+  async removeMember(householdId: string, userId: string): Promise<Left | null> {
+    return db.transaction((tx) => this.moveOut(tx, userId, { from: householdId, removed: true }));
   }
 
   async renameHousehold(id: string, name: string): Promise<Household> {
@@ -212,17 +355,6 @@ export class DatabaseStorage {
     return membership;
   }
 
-  /** True when every id belongs to someone in the household. */
-  async areHouseholdMembers(householdId: string, userIds: string[]): Promise<boolean> {
-    const wanted = Array.from(new Set(userIds));
-    if (wanted.length === 0) return true;
-    const found = await db
-      .selectDistinct({ userId: householdMembers.userId })
-      .from(householdMembers)
-      .where(and(eq(householdMembers.householdId, householdId), inArray(householdMembers.userId, wanted)));
-    return found.length === wanted.length;
-  }
-
   async deleteHousehold(householdId: string): Promise<void> {
     await db.transaction((tx) => this.wipeHousehold(tx, householdId));
   }
@@ -242,9 +374,19 @@ export class DatabaseStorage {
 
   // Chores
   async createChore(householdId: string, chore: InsertChore): Promise<Chore> {
-    const completedAt = chore.status === "done" ? new Date() : null;
-    const [created] = await db.insert(chores).values({ ...chore, householdId, completedAt }).returning();
-    return created;
+    return db.transaction(async (tx) => {
+      const home = await this.holdHome(tx, householdId);
+      home.requireAll([chore.assignedTo]);
+      requireDueDate(chore);
+      const isDone = chore.status === "done";
+      const [created] = await tx
+        .insert(chores)
+        .values({ ...chore, householdId, completedAt: isDone ? new Date() : null, repeatsFrom: chore.repeats ? chore.dueDate : null })
+        .returning();
+      if (isDone) return this.handOnRepeat(tx, created, home.timeZone);
+      await this.remindOfChore(tx, created, home.timeZone);
+      return created;
+    });
   }
 
   async getChores(householdId: string): Promise<ChoreDetails[]> {
@@ -257,15 +399,55 @@ export class DatabaseStorage {
   }
 
   async updateChore(householdId: string, id: string, updates: UpdateChore): Promise<Chore | undefined> {
-    // The moment it became done stays, even if it is marked done again.
-    const completedAt =
-      updates.status === undefined ? undefined : updates.status === "done" ? sql`coalesce(${chores.completedAt}, now())` : null;
-    const [updated] = await db
-      .update(chores)
-      .set({ ...updates, completedAt, updatedAt: new Date() })
-      .where(and(eq(chores.id, id), eq(chores.householdId, householdId)))
+    return db.transaction(async (tx) => {
+      const home = await this.holdHome(tx, householdId);
+      home.requireAll([updates.assignedTo]);
+      const mine = and(eq(chores.id, id), eq(chores.householdId, householdId));
+      const [before] = await tx.select().from(chores).where(mine).for("update");
+      if (!before) return undefined;
+
+      const next = { ...before, ...updates, updatedAt: new Date() };
+      requireDueDate(next);
+      if (updates.repeats !== undefined || updates.dueDate !== undefined) next.repeatsFrom = next.repeats ? next.dueDate : null;
+      const [wasDone, isDone] = [before.status === "done", next.status === "done"];
+      if (isDone && !wasDone) next.completedAt = new Date();
+      if (wasDone && !isDone) {
+        next.completedAt = null;
+        if (next.assignedTo && !home.members.includes(next.assignedTo)) next.assignedTo = null; // moved out since
+        // The one that came after it goes again, unless someone has done something with it.
+        const [undone] = await tx
+          .delete(chores)
+          .where(and(eq(chores.previousId, id), eq(chores.updatedAt, chores.createdAt)))
+          .returning();
+        if (undone && updates.repeats === undefined) Object.assign(next, { repeats: undone.repeats, repeatsFrom: undone.repeatsFrom });
+      }
+
+      const [updated] = await tx.update(chores).set(next).where(mine).returning();
+      if (isDone && !wasDone) return this.handOnRepeat(tx, updated, home.timeZone);
+      if (wasDone !== isDone || updates.dueDate !== undefined || updates.reminder !== undefined) {
+        await this.remindOfChore(tx, updated, home.timeZone);
+      }
+      return updated;
+    });
+  }
+
+  /** Once a chore is done, nobody needs reminding, and the next one of its series appears. */
+  private async handOnRepeat(tx: Transaction, done: Chore, timeZone: string): Promise<Chore> {
+    await tx.delete(reminders).where(eq(reminders.choreId, done.id));
+    if (!done.repeats || !done.repeatsFrom || !done.dueDate) return done;
+    const { title, description, assignedTo, priority, category, estimatedDuration, notes, subtasks, reminder, repeats, repeatsFrom } = done;
+    const [next] = await tx
+      .insert(chores)
+      .values({
+        title, description, assignedTo, priority, category, estimatedDuration, notes, subtasks, reminder, repeats, repeatsFrom,
+        householdId: done.householdId,
+        previousId: done.id,
+        dueDate: nextDueDate(repeatsFrom, repeats, done.dueDate, new Date(), timeZone),
+      })
       .returning();
-    return updated;
+    await this.remindOfChore(tx, next, timeZone);
+    const [ended] = await tx.update(chores).set({ repeats: null, repeatsFrom: null }).where(eq(chores.id, done.id)).returning();
+    return ended;
   }
 
   async deleteChore(householdId: string, id: string): Promise<boolean> {
@@ -285,11 +467,17 @@ export class DatabaseStorage {
     splits: InsertExpenseSplit[],
   ): Promise<{ expense: Expense; isNew: boolean }> {
     return db.transaction(async (tx) => {
-      // The new row refers to the household, so Postgres keeps anyone from joining or
-      // leaving (they lock it) until the shares are checked and saved.
+      const home = await this.holdHome(tx, householdId);
+      const { repeats, date } = expense;
       const [created] = await tx
         .insert(expenses)
-        .values({ ...expense, householdId, createdBy: userId })
+        .values({
+          ...expense,
+          householdId,
+          createdBy: userId,
+          repeatsFrom: repeats ? date : null,
+          nextOn: repeats ? nextBillDate(date, repeats, dayOf(new Date(), home.timeZone)) : null,
+        })
         .onConflictDoNothing({ target: expenses.id })
         .returning();
       if (!created) {
@@ -301,31 +489,103 @@ export class DatabaseStorage {
         return { expense: first, isNew: false };
       }
 
-      const rows = await tx
-        .select({ userId: householdMembers.userId })
-        .from(householdMembers)
-        .where(eq(householdMembers.householdId, householdId));
-      const members = new Set(rows.map((row) => row.userId));
-      const allLiveHere = splits.every((split) => members.has(split.userId));
-      if (expense.splitType === "equal" && !(allLiveHere && splits.length === members.size)) {
+      const allLiveHere = splits.every((split) => home.members.includes(split.userId));
+      if (expense.splitType === "equal" && !(allLiveHere && splits.length === home.members.length)) {
         throw new HttpError(409, "Someone joined or left. Check the shares and save again.");
       }
-      if (!allLiveHere || !members.has(expense.paidBy)) {
-        throw new HttpError(400, "Everyone involved must be in your household");
-      }
+      home.requireAll([expense.paidBy, ...splits.map((split) => split.userId)]);
       await tx.insert(expenseSplits).values(splits.map((split) => ({ ...split, expenseId: created.id })));
       return { expense: created, isNew: true };
     });
   }
 
-  async getExpenses(
-    householdId: string,
-  ): Promise<ExpenseDetails[]> {
+  /** Whether the next bill of a series should be there by now. It comes in the morning of its day. */
+  private isBillDue = ({ nextOn, timeZone }: { nextOn: string | null; timeZone: string }, now: Date) =>
+    nextOn !== null && momentAt({ date: nextOn, time: MORNING }, timeZone) <= now;
+
+  async dueBills(now: Date): Promise<string[]> {
+    // It can be a day later somewhere than it is here.
+    const soon = await db
+      .select({ id: expenses.id, nextOn: expenses.nextOn, timeZone: households.timeZone })
+      .from(expenses)
+      .innerJoin(households, eq(expenses.householdId, households.id))
+      .where(lte(expenses.nextOn, addDays(dayOf(now, "UTC"), 1)));
+    return soon.filter((bill) => this.isBillDue(bill, now)).map(({ id }) => id);
+  }
+
+  /**
+   * Adds the bill that follows this one, and hands the repeat on to it. Both happen or
+   * neither does, so however many servers try, or stop halfway, it is there once.
+   */
+  async addNextBill(id: string, now: Date): Promise<Expense | null> {
+    return db.transaction(async (tx) => {
+      const [bill] = await tx.select({ householdId: expenses.householdId }).from(expenses).where(eq(expenses.id, id));
+      if (!bill) return null;
+      const { members, timeZone } = await this.holdHome(tx, bill.householdId);
+      const [last] = await tx.select().from(expenses).where(eq(expenses.id, id)).for("update");
+      if (!last?.nextOn || !last.repeats || !last.repeatsFrom || !this.isBillDue({ ...last, timeZone }, now)) return null;
+
+      await tx.update(expenses).set({ repeats: null, repeatsFrom: null, nextOn: null }).where(eq(expenses.id, id));
+      const [next] = await tx
+        .insert(expenses)
+        .values({
+          ...last,
+          id: crypto.randomUUID(),
+          date: last.nextOn,
+          nextOn: nextDateAfter(last.repeatsFrom, last.repeats, last.nextOn),
+          createdAt: undefined,
+          updatedAt: undefined,
+        })
+        .returning();
+      const shares =
+        last.splitType === "equal"
+          ? splitEvenly(toCents(last.amount), members.length).map((cents, i) => ({ userId: members[i], amount: formatCents(cents) }))
+          : await tx
+              .select({ userId: expenseSplits.userId, amount: expenseSplits.amount })
+              .from(expenseSplits)
+              .where(and(eq(expenseSplits.expenseId, id), gt(expenseSplits.amount, "0")));
+      await tx.insert(expenseSplits).values(shares.map((share) => ({ ...share, expenseId: next.id })));
+      return next;
+    });
+  }
+
+  /** Undefined when there is no such bill. Says so when it was not repeating any more. */
+  async stopRepeatingBill(householdId: string, id: string): Promise<Expense | undefined> {
+    const mine = and(eq(expenses.id, id), eq(expenses.householdId, householdId));
+    const [stopped] = await db
+      .update(expenses)
+      .set({ repeats: null, repeatsFrom: null, nextOn: null, updatedAt: new Date() })
+      .where(and(mine, isNotNull(expenses.repeats)))
+      .returning();
+    if (stopped) return stopped;
+    const [bill] = await db.select({ id: expenses.id }).from(expenses).where(mine);
+    if (bill) throw new HttpError(409, "This bill does not repeat any more. If a newer one was just added, stop it there.");
+    return undefined;
+  }
+
+  getExpenses(householdId: string): Promise<ExpenseDetails[]> {
+    return this.expensesWhere(eq(expenses.householdId, householdId));
+  }
+
+  /** What is still open between someone and each other person, in every home they have lived in. */
+  async getDebts(userId: string): Promise<Debt[]> {
+    const share = db
+      .select({ id: expenseSplits.id })
+      .from(expenseSplits)
+      .where(and(eq(expenseSplits.expenseId, expenses.id), eq(expenseSplits.userId, userId)));
+    const bills = await this.expensesWhere(or(eq(expenses.paidBy, userId), exists(share)));
+    const debts = debtsFor(bills, userId);
+    if (debts.length === 0) return [];
+    const people = await db.select(publicUser(users)).from(users).where(inArray(users.id, debts.map((debt) => debt.userId)));
+    return debts.map(({ userId: id, ...debt }) => ({ ...debt, user: people.find((person) => person.id === id)! }));
+  }
+
+  private async expensesWhere(condition: SQL | undefined): Promise<ExpenseDetails[]> {
     const rows = await db
       .select({ ...getTableColumns(expenses), paidByUser: householdUser(users) })
       .from(expenses)
       .innerJoin(users, eq(expenses.paidBy, users.id))
-      .where(eq(expenses.householdId, householdId))
+      .where(condition)
       .orderBy(desc(expenses.createdAt));
     if (rows.length === 0) return [];
 
@@ -349,10 +609,12 @@ export class DatabaseStorage {
 
   async deleteExpense(householdId: string, id: string): Promise<boolean> {
     return db.transaction(async (tx) => {
+      await this.holdHome(tx, householdId);
       const [expense] = await tx
         .select({ id: expenses.id })
         .from(expenses)
-        .where(and(eq(expenses.id, id), eq(expenses.householdId, householdId)));
+        .where(and(eq(expenses.id, id), eq(expenses.householdId, householdId)))
+        .for("update"); // Either the next bill is added first, or it never is.
       if (!expense) return false;
       await tx.delete(expenseSplits).where(eq(expenseSplits.expenseId, id));
       await tx.delete(expenses).where(eq(expenses.id, id));
@@ -366,8 +628,17 @@ export class DatabaseStorage {
 
   // Calendar
   async createCalendarEvent(householdId: string, userId: string, event: InsertCalendarEvent): Promise<CalendarEvent> {
-    const [created] = await db.insert(calendarEvents).values({ ...event, householdId, createdBy: userId }).returning();
-    return created;
+    return db.transaction(async (tx) => {
+      const home = await this.holdHome(tx, householdId);
+      home.requireAll([userId, ...(event.attendees ?? [])]);
+      if (outlastsRepeat({ ...event, endDate: event.endDate ?? null }, home.timeZone)) {
+        throw new HttpError(400, "It is still going on when it starts again");
+      }
+      const [created] = await tx.insert(calendarEvents).values({ ...event, householdId, createdBy: userId }).returning();
+      const nextTime = (after: Date) => nextEventMoment(created, after, home.timeZone);
+      await this.setReminder(tx, { eventId: created.id }, created.reminder, nextTime, home.timeZone);
+      return created;
+    });
   }
 
   async getCalendarEvents(householdId: string): Promise<CalendarEventDetails[]> {
@@ -385,6 +656,72 @@ export class DatabaseStorage {
       .where(and(eq(calendarEvents.id, id), eq(calendarEvents.householdId, householdId)))
       .returning({ id: calendarEvents.id });
     return deleted.length > 0;
+  }
+
+  // Reminders
+  private async remindOfChore(tx: Transaction, chore: Chore, timeZone: string): Promise<void> {
+    const due = chore.dueDate && choreMoment(chore.dueDate, timeZone);
+    await tx.delete(reminders).where(eq(reminders.choreId, chore.id));
+    await this.setReminder(tx, { choreId: chore.id }, chore.reminder, (after) => (due && due > after ? due : null), timeZone);
+  }
+
+  /** Saves the first reminder that is still to come. One whose moment has passed already is not sent. */
+  private async setReminder(
+    tx: Transaction,
+    about: { choreId: string } | { eventId: string },
+    reminder: Reminder | null,
+    nextTime: (after: Date) => Date | null,
+    timeZone: string,
+  ): Promise<void> {
+    if (!reminder) return;
+    const now = new Date();
+    let startsAt = nextTime(now);
+    while (startsAt && reminderMoment(startsAt, reminder, timeZone) <= now) startsAt = nextTime(startsAt);
+    if (startsAt) await tx.insert(reminders).values({ ...about, startsAt, sendAt: reminderMoment(startsAt, reminder, timeZone) });
+  }
+
+  async dueReminders(now: Date): Promise<string[]> {
+    const due = await db.select({ id: reminders.id }).from(reminders).where(lte(reminders.sendAt, now)).orderBy(asc(reminders.sendAt));
+    return due.map(({ id }) => id);
+  }
+
+  /**
+   * Takes a reminder by moving it five minutes ahead, which only one server can do. If
+   * that server stops before finishReminder, it is due again after those five minutes.
+   */
+  async takeReminder(id: string, now: Date): Promise<DueReminder | null> {
+    const takenUntil = new Date(now.getTime() + 5 * 60_000);
+    const [taken] = await db
+      .update(reminders)
+      .set({ sendAt: takenUntil })
+      .where(and(eq(reminders.id, id), lte(reminders.sendAt, now)))
+      .returning();
+    if (!taken) return null;
+    const [found] = await db
+      .select({ chore: chores, event: calendarEvents, timeZone: households.timeZone })
+      .from(reminders)
+      .leftJoin(chores, eq(reminders.choreId, chores.id))
+      .leftJoin(calendarEvents, eq(reminders.eventId, calendarEvents.id))
+      .innerJoin(households, or(eq(chores.householdId, households.id), eq(calendarEvents.householdId, households.id)))
+      .where(eq(reminders.id, id));
+    const item = found?.chore ?? found?.event;
+    if (!item) return null; // deleted just now
+    const { chore, event, timeZone } = found;
+    return {
+      id, takenUntil, timeZone, startsAt: taken.startsAt, itemId: item.id, title: item.title, householdId: item.householdId,
+      kind: chore ? "chore" : "calendar",
+      hasTime: chore ? chore.dueDate!.getTime() === taken.startsAt.getTime() : !event!.allDay,
+      userIds: chore ? chore.assignedTo && [chore.assignedTo] : event!.attendees?.length ? event!.attendees : null,
+    } as DueReminder;
+  }
+
+  /** Moves a repeating event on to its next reminder, and forgets any other. */
+  async finishReminder({ id, takenUntil, startsAt, itemId, kind, timeZone }: DueReminder, now: Date): Promise<void> {
+    const mine = and(eq(reminders.id, id), eq(reminders.sendAt, takenUntil));
+    const [event] = kind === "calendar" ? await db.select().from(calendarEvents).where(eq(calendarEvents.id, itemId)) : [];
+    const next = event && nextEventMoment(event, startsAt > now ? startsAt : now, timeZone);
+    if (!next) await db.delete(reminders).where(mine);
+    else await db.update(reminders).set({ startsAt: next, sendAt: reminderMoment(next, event.reminder!, timeZone) }).where(mine);
   }
 
   // Messages
@@ -416,6 +753,7 @@ export class DatabaseStorage {
   // Roommate listings. Anyone can read these without signing in.
   async createRoommateListing(userId: string, listing: InsertRoommateListing, photos: Buffer[]): Promise<string> {
     return db.transaction(async (tx) => {
+      await this.holdAccount(tx, userId);
       // The newest listing is the featured one.
       await tx.update(roommateListings).set({ featured: false }).where(eq(roommateListings.featured, true));
       const [{ id }] = await tx
@@ -482,31 +820,34 @@ export class DatabaseStorage {
   }
 
   async deleteRoommateListing(userId: string, id: string): Promise<boolean> {
-    return db.transaction(async (tx) => {
-      const [deleted] = await tx
-        .delete(roommateListings)
-        .where(and(eq(roommateListings.id, id), eq(roommateListings.createdBy, userId)))
-        .returning({ featured: roommateListings.featured });
-      if (deleted?.featured) {
-        const newest = tx
-          .select({ id: roommateListings.id })
-          .from(roommateListings)
-          .where(eq(roommateListings.isActive, true))
-          .orderBy(desc(roommateListings.createdAt))
-          .limit(1);
-        await tx.update(roommateListings).set({ featured: true }).where(eq(roommateListings.id, newest));
-      }
-      return !!deleted;
-    });
+    return db.transaction((tx) => this.removeListings(tx, and(eq(roommateListings.id, id), eq(roommateListings.createdBy, userId))));
+  }
+
+  /** The photos go with them. Says whether there were any. */
+  private async removeListings(tx: Transaction, condition: SQL | undefined): Promise<boolean> {
+    const deleted = await tx.delete(roommateListings).where(condition).returning({ featured: roommateListings.featured });
+    if (deleted.some((listing) => listing.featured)) {
+      const newest = tx
+        .select({ id: roommateListings.id })
+        .from(roommateListings)
+        .where(eq(roommateListings.isActive, true))
+        .orderBy(desc(roommateListings.createdAt))
+        .limit(1);
+      await tx.update(roommateListings).set({ featured: true }).where(eq(roommateListings.id, newest));
+    }
+    return deleted.length > 0;
   }
 
   // Push subscriptions
   async savePushSubscription(userId: string, { endpoint, keys, kinds }: InsertPushSubscription): Promise<void> {
     const device = { userId, p256dhKey: keys.p256dh, authKey: keys.auth, kinds, isActive: true };
-    await db
-      .insert(pushSubscriptions)
-      .values({ endpoint, ...device })
-      .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: device });
+    await db.transaction(async (tx) => {
+      await this.holdAccount(tx, userId);
+      await tx
+        .insert(pushSubscriptions)
+        .values({ endpoint, ...device })
+        .onConflictDoUpdate({ target: pushSubscriptions.endpoint, set: device });
+    });
   }
 
   async deletePushSubscription(userId: string, endpoint: string): Promise<void> {
@@ -533,6 +874,10 @@ export class DatabaseStorage {
       .innerJoin(householdMembers, eq(pushSubscriptions.userId, householdMembers.userId))
       .where(and(eq(householdMembers.householdId, householdId), eq(pushSubscriptions.isActive, true)));
   }
+}
+
+function requireDueDate({ repeats, reminder, dueDate }: { repeats?: unknown; reminder?: unknown; dueDate?: Date | null }) {
+  if ((repeats || reminder) && !dueDate) throw new HttpError(400, "Choose a due date first");
 }
 
 export const storage = new DatabaseStorage();

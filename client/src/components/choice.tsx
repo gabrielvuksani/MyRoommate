@@ -5,6 +5,7 @@ interface ChoiceProps {
   label: string;
   hideLabel?: boolean;
   error?: string | false;
+  hint?: string | null;
   placeholder?: string;
   value: string;
   onChange: (value: string) => void;
@@ -13,9 +14,9 @@ interface ChoiceProps {
 }
 
 /** A labelled list to choose one thing from. */
-export function Choice({ label, hideLabel, error, placeholder, value, onChange, options }: ChoiceProps) {
+export function Choice({ label, hideLabel, error, hint, placeholder, value, onChange, options }: ChoiceProps) {
   return (
-    <Field label={label} hideLabel={hideLabel} error={error}>
+    <Field label={label} hideLabel={hideLabel} error={error} hint={hint}>
       {(field) => (
         <Select value={value} onValueChange={onChange}>
           <SelectTrigger {...field} className={inputClass}>

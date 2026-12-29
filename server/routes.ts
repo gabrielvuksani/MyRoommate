@@ -9,11 +9,13 @@ import {
   insertMessageSchema,
   insertPushSubscriptionSchema,
   insertRoommateListingSchema,
+  stopRepeatingSchema,
   updateChoreSchema,
   updateRoommateListingSchema,
 } from "@shared/schema";
 import { HttpError } from "./errors";
 import { found, isAuthenticated, requireHousehold, route } from "./http";
+import { billAdded, movedOut } from "./news";
 import { pushPublicKey, pushToHousehold, pushToUser, testDevice } from "./push";
 import { announce, broadcast, disconnectUser } from "./realtime";
 import { storage } from "./storage";
@@ -36,19 +38,6 @@ const joinLimit = rateLimit({
   message: { message: "Too many tries. Please wait a few minutes." },
 });
 
-async function requireMembers(householdId: string, userIds: (string | null | undefined)[]) {
-  const ids = userIds.filter((id): id is string => !!id);
-  if (!(await storage.areHouseholdMembers(householdId, ids))) {
-    throw new HttpError(400, "Everyone involved must be in your household");
-  }
-}
-
-/** After someone has moved out: their live connections end, and the people who stay find out. */
-function moved(userId: string, left: string | null) {
-  disconnectUser(userId);
-  if (left) announce(left, "members");
-}
-
 export function registerRoutes(app: Express) {
   // Households. The last person to go has to say that the household may be deleted.
   const confirmDelete = z.boolean().optional();
@@ -56,21 +45,21 @@ export function registerRoutes(app: Express) {
   app.post("/api/households", isAuthenticated, route(async (req, res) => {
     const { confirmDelete: confirmed, ...data } = insertHouseholdSchema.extend({ confirmDelete }).parse(req.body);
     const { household, left } = await storage.createHousehold(data, req.user!.id, confirmed);
-    moved(req.user!.id, left);
+    movedOut(req.user!.id, left);
     res.json(household);
   }));
 
   app.post("/api/households/join", joinLimit, isAuthenticated, route(async (req, res) => {
     const body = z.object({ inviteCode: z.string().trim().min(1, "Invite code is required"), confirmDelete }).parse(req.body);
     const { household, left } = await storage.joinHousehold(body.inviteCode.toUpperCase(), req.user!.id, body.confirmDelete);
-    moved(req.user!.id, left);
+    movedOut(req.user!.id, left);
     announce(household.id, "members");
     res.json(household);
   }));
 
   app.post("/api/households/leave", isAuthenticated, route(async (req, res) => {
     const body = z.object({ confirmDelete }).parse(req.body);
-    moved(req.user!.id, await storage.leaveHousehold(req.user!.id, body.confirmDelete));
+    movedOut(req.user!.id, await storage.leaveHousehold(req.user!.id, body.confirmDelete));
     res.json({ success: true });
   }));
 
@@ -101,8 +90,7 @@ export function registerRoutes(app: Express) {
     const { household, role } = await requireHousehold(req);
     if (role !== "admin") throw new HttpError(403, "Only household admins can remove members");
     if (targetId === req.user!.id) throw new HttpError(400, "You cannot remove yourself from the household");
-    await storage.removeMember(household.id, targetId);
-    moved(targetId, household.id);
+    movedOut(targetId, await storage.removeMember(household.id, targetId));
     void pushToUser(targetId, {
       title: "Removed from household",
       body: `${req.user!.firstName || "An admin"} removed you from ${household.name}`,
@@ -122,7 +110,6 @@ export function registerRoutes(app: Express) {
   app.post("/api/chores", isAuthenticated, route(async (req, res) => {
     const data = insertChoreSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    await requireMembers(household.id, [data.assignedTo]);
     const chore = await storage.createChore(household.id, data);
 
     announce(household.id, "chores");
@@ -142,18 +129,17 @@ export function registerRoutes(app: Express) {
     const id = uuid.parse(req.params.id);
     const updates = updateChoreSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    await requireMembers(household.id, [updates.assignedTo]);
     const chore = found(await storage.updateChore(household.id, id, updates), "Chore");
 
     announce(household.id, "chores");
     if (updates.status === "done") {
-      void pushToHousehold(household.id, req.user!.id, {
+      void pushToHousehold(household.id, {
         title: "Chore done",
         body: `${req.user!.firstName || "Someone"} finished ${chore.title}`,
         kind: "chore",
         tag: "chore-completed",
         url: "/chores",
-      });
+      }, req.user!.id);
     }
     res.json(chore);
   }));
@@ -177,16 +163,16 @@ export function registerRoutes(app: Express) {
     const { household } = await requireHousehold(req);
     const { expense, isNew } = await storage.createExpense(household.id, req.user!.id, data, splits);
 
-    if (isNew) {
-      announce(household.id, "bills");
-      void pushToHousehold(household.id, req.user!.id, {
-        title: "New expense",
-        body: `${expense.title}: $${expense.amount}`,
-        kind: "expense",
-        tag: "new-expense",
-        url: "/expenses",
-      });
-    }
+    if (isNew) billAdded(expense, req.user!.id);
+    res.json(expense);
+  }));
+
+  app.patch("/api/expenses/:id", isAuthenticated, route(async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    stopRepeatingSchema.parse(req.body);
+    const { household } = await requireHousehold(req);
+    const expense = found(await storage.stopRepeatingBill(household.id, id), "Expense");
+    announce(household.id, "bills");
     res.json(expense);
   }));
 
@@ -221,17 +207,16 @@ export function registerRoutes(app: Express) {
   app.post("/api/calendar", isAuthenticated, route(async (req, res) => {
     const data = insertCalendarEventSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    await requireMembers(household.id, data.attendees ?? []);
     const event = await storage.createCalendarEvent(household.id, req.user!.id, data);
 
     announce(household.id, "events");
-    void pushToHousehold(household.id, req.user!.id, {
+    void pushToHousehold(household.id, {
       title: "New event",
       body: event.title, // No day: the server does not know what day it is for them.
       kind: "calendar",
       tag: "calendar-event",
       url: "/calendar",
-    });
+    }, req.user!.id);
     res.json(event);
   }));
 
@@ -256,13 +241,13 @@ export function registerRoutes(app: Express) {
     const message = await storage.createMessage(household.id, req.user!.id, content);
 
     broadcast(household.id, { type: "new_message", message });
-    void pushToHousehold(household.id, req.user!.id, {
+    void pushToHousehold(household.id, {
       title: message.user.firstName || "New message",
       body: content.length > 100 ? `${content.slice(0, 100)}…` : content,
       kind: "message",
       tag: "message-notification",
       url: "/messages",
-    });
+    }, req.user!.id);
     res.json(message);
   }));
 

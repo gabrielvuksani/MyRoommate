@@ -2,9 +2,10 @@ import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Bell, CalendarDays, CheckSquare, FileText, ListTodo, User } from "lucide-react";
 import { useLocation } from "wouter";
-import { useHousehold } from "@/hooks/use-household";
+import { choreMoment, choreReminders, choreRepeats, isDay, momentAt, NO_TIME, reminderMoment, reminderName, repeatName, type Reminder } from "@shared/dates";
+import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { useReminderProblem } from "@/hooks/use-reminder-problem";
 import { choreCategories, priorities } from "@/lib/categories";
-import { localMoment, todayForInput } from "@/lib/dates";
 import { refresh } from "@/lib/live";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
@@ -18,18 +19,13 @@ const durations: [string, string][] = [
   ["15", "15 minutes"], ["30", "30 minutes"], ["45", "45 minutes"], ["60", "1 hour"],
   ["90", "1.5 hours"], ["120", "2 hours"], ["180", "3 hours"], ["240", "4 hours"],
 ];
-const recurrences: [string, string][] = [
-  ["none", "One-time task"], ["daily", "Daily"], ["weekly", "Weekly"], ["biweekly", "Bi-weekly"], ["monthly", "Monthly"],
-];
-const reminders: [string, string][] = [
-  ["none", "No reminder"], ["5min", "5 minutes before"], ["15min", "15 minutes before"], ["30min", "30 minutes before"],
-  ["1hour", "1 hour before"], ["2hours", "2 hours before"], ["1day", "1 day before"],
-];
 const longText = "w-full min-h-[100px] p-4 rounded-xl resize-none text-base";
 
 export function AddChore() {
   const [, setLocation] = useLocation();
   const members = useHousehold().data?.members ?? [];
+  const { zone, today } = useHomeTime();
+  const reminderProblem = useReminderProblem("chore");
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const [triedToSave, setTriedToSave] = useState(false);
   const [subtask, setSubtask] = useState("");
@@ -37,10 +33,10 @@ export function AddChore() {
     title: "",
     description: "",
     assignedTo: "",
-    dueDate: todayForInput(),
+    dueDate: today,
     dueTime: "",
     priority: "medium",
-    recurrence: "none",
+    repeats: "none",
     category: "general",
     estimatedDuration: "30",
     reminder: "none",
@@ -56,18 +52,22 @@ export function AddChore() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
+  const dueMoment = () => momentAt({ date: chore.dueDate, time: chore.dueTime || NO_TIME }, zone);
+  const reminder = chore.reminder === "none" ? null : (chore.reminder as Reminder);
+  const isTooLate = !!reminder && isDay(chore.dueDate) && reminderMoment(choreMoment(dueMoment(), zone), reminder, zone) <= new Date();
+
   const createMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", "/api/chores", {
         title: chore.title,
         description: chore.description.trim(),
         assignedTo: chore.assignedTo,
-        dueDate: localMoment(chore.dueDate, chore.dueTime || "23:59"),
+        dueDate: dueMoment(),
         priority: chore.priority,
-        recurrence: chore.recurrence,
+        repeats: chore.repeats === "none" ? null : chore.repeats,
         category: chore.category,
         estimatedDuration: Number(chore.estimatedDuration),
-        reminder: chore.reminder,
+        reminder,
         notes: chore.notes.trim(),
         // One that was typed but not added yet still counts.
         subtasks: [...chore.subtasks, subtask.trim()].filter(Boolean),
@@ -79,7 +79,7 @@ export function AddChore() {
   });
   const save = () => {
     setTriedToSave(true);
-    if (chore.title.trim() && chore.assignedTo && chore.dueDate) createMutation.mutate();
+    if (chore.title.trim() && chore.assignedTo && isDay(chore.dueDate)) createMutation.mutate();
     else focusFirstProblem();
   };
   const addSubtask = () => {
@@ -138,18 +138,31 @@ export function AddChore() {
         </FormSection>
 
         <FormSection Icon={CalendarDays} color="from-blue-500 to-cyan-500" title="Schedule" text="When is it due?">
-          <Field label="Due Date" error={triedToSave && !chore.dueDate && "Choose a date"}>
+          <Field label="Due Date" error={triedToSave && !isDay(chore.dueDate) && "Choose a date"}>
             {(field) => <input {...field} type="date" value={chore.dueDate} onChange={(e) => update({ dueDate: e.target.value })} className={inputClass} />}
           </Field>
           <Field label="Due Time (Optional)">
             {(field) => <input {...field} type="time" value={chore.dueTime} onChange={(e) => update({ dueTime: e.target.value })} className={inputClass} />}
           </Field>
           <Choice label="Estimated Duration" value={chore.estimatedDuration} onChange={(estimatedDuration) => update({ estimatedDuration })} options={durations} />
-          <Choice label="Recurrence" value={chore.recurrence} onChange={(recurrence) => update({ recurrence })} options={recurrences} />
+          <Choice
+            label="Recurrence"
+            value={chore.repeats}
+            onChange={(repeats) => update({ repeats })}
+            options={[["none", "One-time task"], ...choreRepeats.map((repeats): [string, string] => [repeats, repeatName(repeats)])]}
+            hint={chore.repeats === "none" ? null : "The next one appears once this one is done."}
+          />
         </FormSection>
 
         <FormSection Icon={Bell} color="from-orange-500 to-red-500" title="Reminders" text="Get notified before it's due">
-          <Choice label="Reminder" hideLabel value={chore.reminder} onChange={(reminder) => update({ reminder })} options={reminders} />
+          <Choice
+            label="Reminder"
+            hideLabel
+            value={chore.reminder}
+            onChange={(reminder) => update({ reminder })}
+            options={[["none", "No reminder"], ...choreReminders.map((reminder): [string, string] => [reminder, reminderName(reminder)])]}
+            hint={reminder && (reminderProblem ?? (isTooLate ? "That moment has already passed, so this one gets no reminder." : null))}
+          />
         </FormSection>
 
         <FormSection Icon={CheckSquare} color="from-green-500 to-teal-500" title="Subtasks" text="Break it down into smaller steps">

@@ -2,9 +2,10 @@ import { useEffect, useMemo, useState, type ComponentProps } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Calendar, Camera, GraduationCap, Heart, Home, Mail, MapPin, Users, X } from "lucide-react";
 import { useLocation } from "wouter";
+import { dayOf } from "@shared/dates";
 import { MAX_LISTING_PHOTOS, typedListingSchema } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
-import { todayForInput } from "@/lib/dates";
+import { deviceZone } from "@/lib/dates";
 import { listingPaths, refreshListings } from "@/lib/listings";
 import { apiRequest } from "@/lib/queryClient";
 import { shrinkPhoto } from "@/lib/shrink-photo";
@@ -45,7 +46,7 @@ export default function AddListing() {
   const [isShrinking, setIsShrinking] = useState(false);
   const [form, setForm] = useState({
     title: "", description: "", rent: "", utilities: "", location: "", city: "", state: "", zipCode: "", university: "",
-    distanceToCampus: "", availableFrom: todayForInput(), availableTo: "", contactInfo: user.email,
+    distanceToCampus: "", availableFrom: dayOf(new Date(), deviceZone()), availableTo: "", contactInfo: user.email,
     roomType: "private", housingType: "apartment", genderPreference: "any", studentYear: "any", studyHabits: "flexible",
     socialPreferences: "balanced", lifestylePreferences: [] as string[], amenities: [] as string[],
   });

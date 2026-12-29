@@ -1,11 +1,13 @@
 import { useId, useMemo, useState, type ReactNode } from "react";
 import {
-  AlertTriangle, Calendar, CheckCircle2, ChevronDown, Circle, Clock, FileText, PlayCircle, Timer, Trash2, User,
+  AlertTriangle, Calendar, CheckCircle2, ChevronDown, Circle, Clock, FileText, PlayCircle, Repeat, Timer, Trash2, User,
 } from "lucide-react";
 import { Link } from "wouter";
+import { NO_TIME, reminderName, wallTime } from "@shared/dates";
 import type { ChoreDetails, Sent } from "@shared/schema";
+import { useHomeTime } from "@/hooks/use-household";
 import { choreCategory } from "@/lib/categories";
-import { dueLabel } from "@/lib/dates";
+import { dueLabel, repeatText, writeTime } from "@/lib/dates";
 import { Confirm } from "./confirm";
 
 type ChoreRow = Sent<ChoreDetails>;
@@ -14,6 +16,7 @@ type Status = ChoreRow["status"];
 interface ChoreBoardProps {
   chores: ChoreRow[];
   onChangeStatus: (change: { id: string; status: Status }) => void;
+  onStopRepeating: (id: string) => void;
   onDelete: (id: string) => void;
 }
 
@@ -37,7 +40,7 @@ const statuses = {
   done: { Icon: CheckCircle2, look: "text-emerald-700 dark:text-emerald-300 bg-emerald-500/10", next: "todo", say: (t: string) => `Reopen ${t}` },
 } as const;
 
-export default function ChoreBoard({ chores, onChangeStatus, onDelete }: ChoreBoardProps) {
+export default function ChoreBoard({ chores, ...actions }: ChoreBoardProps) {
   const sorted = useMemo(() => [...chores].sort(byUrgency), [chores]);
 
   if (sorted.length === 0) {
@@ -59,23 +62,21 @@ export default function ChoreBoard({ chores, onChangeStatus, onDelete }: ChoreBo
   return (
     <div className="space-y-3">
       {sorted.map((chore) => (
-        <ChoreCard key={chore.id} chore={chore} onChangeStatus={onChangeStatus} onDelete={onDelete} />
+        <ChoreCard key={chore.id} chore={chore} {...actions} />
       ))}
     </div>
   );
 }
 
-function ChoreCard({ chore, onChangeStatus, onDelete }: Omit<ChoreBoardProps, "chores"> & { chore: ChoreRow }) {
+function ChoreCard({ chore, onChangeStatus, onStopRepeating, onDelete }: Omit<ChoreBoardProps, "chores"> & { chore: ChoreRow }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const detailsId = useId();
   const { Icon, look, next, say } = statuses[chore.status];
   const isDone = chore.status === "done";
   const late = isLate(chore);
-  const due = chore.dueDate ? new Date(chore.dueDate) : null;
-  // 23:59 stands for "that day, no time given".
-  const dueTime = due && !(due.getHours() === 23 && due.getMinutes() === 59)
-    ? due.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
-    : null;
+  const { zone, today } = useHomeTime();
+  const due = chore.dueDate ? wallTime(chore.dueDate, zone) : null;
+  const dueTime = due && due.time !== NO_TIME ? writeTime(chore.dueDate!, zone) : null;
 
   return (
     <div
@@ -117,8 +118,14 @@ function ChoreCard({ chore, onChangeStatus, onDelete }: Omit<ChoreBoardProps, "c
                 </span>
                 {due && (
                   <span className="flex items-center gap-1" style={late ? { color: "var(--negative)", fontWeight: 500 } : undefined}>
-                    <Calendar size={12} aria-hidden />
-                    {late ? `Overdue: ${dueLabel(due)}` : dueLabel(due)}
+                    <Calendar size={12} className="shrink-0" aria-hidden />
+                    {late ? `Overdue: ${dueLabel(due.date, today)}` : dueLabel(due.date, today)}
+                  </span>
+                )}
+                {chore.repeats && (
+                  <span className="flex items-center gap-1">
+                    <Repeat size={12} className="shrink-0" aria-hidden />
+                    {repeatText(chore.repeats)}
                   </span>
                 )}
               </span>
@@ -145,10 +152,7 @@ function ChoreCard({ chore, onChangeStatus, onDelete }: Omit<ChoreBoardProps, "c
             <Detail label="Category">{choreCategory(chore.category).label}</Detail>
             <Detail label="Priority"><span className="capitalize">{chore.priority}</span></Detail>
             {dueTime && <Detail label="Time" Icon={Clock}>{dueTime}</Detail>}
-            {chore.recurrence && chore.recurrence !== "none" && (
-              <Detail label="Recurrence"><span className="capitalize">{chore.recurrence}</span></Detail>
-            )}
-            {chore.reminder && chore.reminder !== "none" && <Detail label="Reminder">{chore.reminder}</Detail>}
+            {chore.reminder && <Detail label="Reminder">{reminderName(chore.reminder)}</Detail>}
             {chore.estimatedDuration && <Detail label="Duration" Icon={Timer}>{chore.estimatedDuration} minutes</Detail>}
           </dl>
 
@@ -175,6 +179,28 @@ function ChoreCard({ chore, onChangeStatus, onDelete }: Omit<ChoreBoardProps, "c
             </div>
           )}
 
+          {chore.repeats && (
+            <div className="flex items-center justify-between gap-3 mb-4 text-xs font-medium" style={{ color: "var(--text-primary)" }}>
+              {repeatText(chore.repeats)}
+              <Confirm
+                trigger={
+                  <button
+                    type="button"
+                    aria-label={`Stop repeating ${chore.title}`}
+                    className="min-h-11 shrink-0 px-4 rounded-lg text-xs font-semibold"
+                    style={{ color: "var(--text-secondary)", border: "1px solid var(--border-strong)" }}
+                  >
+                    Stop repeating
+                  </button>
+                }
+                title={`Stop repeating “${chore.title}”?`}
+                description="This one stays, and no new one appears when it is done."
+                action="Stop repeating"
+                onConfirm={() => onStopRepeating(chore.id)}
+              />
+            </div>
+          )}
+
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -197,7 +223,7 @@ function ChoreCard({ chore, onChangeStatus, onDelete }: Omit<ChoreBoardProps, "c
                 </button>
               }
               title={`Delete “${chore.title}”?`}
-              description="It goes away for everyone in the household."
+              description={`It goes away for everyone in the household${chore.repeats ? ", and stops repeating" : ""}.`}
               action="Delete chore"
               onConfirm={() => onDelete(chore.id)}
             />
