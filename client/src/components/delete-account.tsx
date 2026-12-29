@@ -6,11 +6,10 @@ import type { Debt } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { refresh } from "@/lib/live";
-import { ApiError } from "@/lib/queryClient";
 import { PasswordInput, passwordStyle } from "@/components/auth-card";
 import { ErrorNote } from "@/components/error-note";
 import { Field, focusFirstProblem } from "@/components/field";
-import { waitingFor } from "@/components/load-state";
+import { LoadFailed, waitingFor } from "@/components/load-state";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 const primaryText = { color: "var(--text-primary)" };
@@ -23,6 +22,8 @@ export function DeleteAccount() {
     <Dialog
       open={isOpen}
       onOpenChange={(open) => {
+        // It cannot be called back once it is on its way, and what went wrong has to be seen.
+        if (deleteMutation.isPending) return;
         setIsOpen(open);
         deleteMutation.reset();
       }}
@@ -34,7 +35,7 @@ export function DeleteAccount() {
         <Trash2 size={20} aria-hidden />
         Delete my account
       </DialogTrigger>
-      <DialogContent role="alertdialog" className="p-6 max-h-[90dvh] overflow-y-auto">
+      <DialogContent role="alertdialog" hideClose={deleteMutation.isPending} className="p-6 max-h-[90dvh] overflow-y-auto">
         <Question />
       </DialogContent>
     </Dialog>
@@ -44,8 +45,11 @@ export function DeleteAccount() {
 function Question() {
   const { user, deleteMutation } = useAuth();
   const household = useHousehold().data;
-  const debtsQuery = useQuery<Debt[]>({ queryKey: ["/api/user/debts"] });
-  const waiting = waitingFor("what is still owed", debtsQuery);
+  // Never from the last time this was open, and not after a failed refresh either.
+  const debtsQuery = useQuery<Debt[]>({ queryKey: ["/api/user/debts"], gcTime: 0 });
+  const waiting = debtsQuery.isError
+    ? <LoadFailed what="what is still owed" error={debtsQuery.error} onRetry={() => void debtsQuery.refetch()} />
+    : waitingFor("what is still owed", debtsQuery);
   const [password, setPassword] = useState("");
   const [isEmpty, setIsEmpty] = useState(false);
   const isLastOne = household?.members.length === 1;
@@ -56,9 +60,9 @@ function Question() {
     setIsEmpty(!password);
     if (!password) return focusFirstProblem();
     deleteMutation.mutate(
-      { password, confirmDelete: isLastOne || undefined },
-      // Someone moved out meanwhile, so this has to say something else now.
-      { onError: (error) => void (error instanceof ApiError && error.status === 409 && refresh("members")) },
+      { password, home: household?.id ?? null, confirmDelete: isLastOne || undefined },
+      // Someone may have moved meanwhile, so this may have to say something else now.
+      { onError: () => refresh("members") },
     );
   };
 
@@ -85,6 +89,7 @@ function Question() {
                     {...field}
                     type={type}
                     required
+                    readOnly={deleteMutation.isPending}
                     autoComplete="current-password"
                     value={password}
                     onChange={(event) => {
@@ -99,22 +104,26 @@ function Question() {
             )}
           </PasswordInput>
           {deleteMutation.isError && <ErrorNote>{deleteMutation.error.message}</ErrorNote>}
-          <div className="flex gap-3">
-            <DialogClose
-              type="button"
-              className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold"
-              style={{ background: "var(--surface-secondary)", ...primaryText, border: "1px solid var(--border-strong)" }}
-            >
-              Keep it
-            </DialogClose>
-            <button
-              type="submit"
-              disabled={deleteMutation.isPending}
-              className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold text-white bg-red-700 disabled:opacity-60"
-            >
-              {deleteMutation.isPending ? "Deleting…" : "Delete account"}
-            </button>
-          </div>
+          {deleteMutation.isPending ? (
+            <p role="status" className="min-h-12 flex items-center justify-center font-semibold" style={primaryText}>Deleting your account…</p>
+          ) : (
+            <div className="flex gap-3">
+              <DialogClose
+                type="button"
+                className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold"
+                style={{ background: "var(--surface-secondary)", ...primaryText, border: "1px solid var(--border-strong)" }}
+              >
+                Keep it
+              </DialogClose>
+              <button
+                type="submit"
+                disabled={debtsQuery.isFetching}
+                className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold text-white bg-red-700 disabled:opacity-60"
+              >
+                Delete account
+              </button>
+            </div>
+          )}
         </form>
       )}
     </>

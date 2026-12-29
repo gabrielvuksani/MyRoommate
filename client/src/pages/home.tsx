@@ -10,6 +10,8 @@ import { showMoney } from "@shared/money";
 import type { CalendarEventDetails, ChoreDetails, HouseholdDetails, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { eventColor } from "@/lib/categories";
+import { doneBy } from "@/lib/chores";
 import { dueLabel, eventsDuring, eventTime } from "@/lib/dates";
 import { listingPaths, type Listing } from "@/lib/listings";
 import { formatShortName } from "@/lib/nameUtils";
@@ -44,7 +46,7 @@ export default function Home() {
           <div className="flex items-center justify-between gap-3">
             <div className="flex-1 min-w-0">
               <h1 className="page-title break-words">
-                {household ? greeting : "Welcome back"}, {formatShortName(user.firstName, null, user.email)}
+                {household ? greeting : "Welcome back"}, {formatShortName(user.firstName, user.email)}
               </h1>
               <p className="page-subtitle truncate">{household ? household.name : "Find a room or a household"}</p>
             </div>
@@ -240,7 +242,7 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
             <p className="rounded-xl p-4 text-sm" style={{ background: "var(--surface-overlay)", color: "var(--text-secondary)" }}>{summary}</p>
             <TodayList href="/calendar" Icon={Calendar} title="Today's Events" empty="No events today">
               {events.slice(0, 3).map((event) => (
-                <TodayItem key={event.id + event.startDate} color={event.color ?? "#3B82F6"} title={event.title} text={eventTime(event, zone)} />
+                <TodayItem key={event.id + event.startDate} color={eventColor(event)} title={event.title} text={eventTime(event, zone)} />
               ))}
             </TodayList>
             <TodayList href="/chores" Icon={CheckSquare} title="Next Chores" empty="No chores to do">
@@ -327,15 +329,15 @@ function TodayItem({ color, title, text }: { color: string; title: string; text:
 }
 
 function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; members: Sent<HouseholdDetails>["members"] }) {
-  const doneShare = (list: typeof chores) => {
-    const done = list.filter((chore) => chore.status === "done").length;
-    return { done, total: list.length, percent: list.length ? Math.round((done / list.length) * 100) : 0 };
-  };
-  const everyone = doneShare(chores);
   const { zone, today } = useHomeTime();
-  const lastWeek = chores.filter((chore) => chore.completedAt && daysBetween(dayOf(chore.completedAt, zone), today) < 7).length;
-  const people = members.map((member) => ({ ...member, ...doneShare(chores.filter((chore) => chore.assignedTo === member.userId)) }));
-  const top = [...people].sort((a, b) => b.percent - a.percent || b.done - a.done)[0];
+  const done = chores.filter((chore) => chore.status === "done");
+  const lastWeek = done.filter((chore) => daysBetween(dayOf(chore.completedAt!, zone), today) < 7).length;
+  const people = members.map((member) => ({
+    ...member,
+    done: doneBy(done, member.userId).length,
+    open: chores.filter((chore) => chore.status !== "done" && chore.assignedTo === member.userId).length,
+  }));
+  const top = [...people].sort((a, b) => b.done - a.done)[0];
 
   return (
     <div className="space-y-6">
@@ -343,7 +345,7 @@ function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; membe
         <Card className="glass-card">
           <CardContent className="p-5">
             <TrendingUp className="w-10 h-10 p-2.5 mb-4 rounded-xl text-white bg-gradient-to-br from-emerald-400 to-emerald-600" aria-hidden />
-            <p className="text-3xl font-bold mb-1" style={primaryText}>{everyone.percent}%</p>
+            <p className="text-3xl font-bold mb-1" style={primaryText}>{done.length}</p>
             <p className="text-sm" style={secondaryText}>Chores done</p>
             <p className="mt-3 pt-3 border-t text-xs" style={{ ...secondaryText, borderColor: "var(--border-strong)" }}>{lastWeek} in the last 7 days</p>
           </CardContent>
@@ -353,7 +355,7 @@ function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; membe
             <Award className="w-10 h-10 p-2.5 mb-4 rounded-xl text-white bg-gradient-to-br from-blue-400 to-blue-600" aria-hidden />
             <p className="text-xl font-bold mb-1 truncate" style={primaryText}>{top.done > 0 ? top.user.firstName : "Nobody yet"}</p>
             <p className="text-sm" style={secondaryText}>Top Performer</p>
-            <p className="mt-3 pt-3 border-t text-xs" style={{ ...secondaryText, borderColor: "var(--border-strong)" }}>{top.done} of {top.total} chores</p>
+            <p className="mt-3 pt-3 border-t text-xs" style={{ ...secondaryText, borderColor: "var(--border-strong)" }}>{top.done} {top.done === 1 ? "chore" : "chores"} done</p>
           </CardContent>
         </Card>
       </div>
@@ -371,14 +373,14 @@ function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; membe
                   <div className="flex items-center space-x-3 min-w-0">
                     <QuickAvatar user={person.user} size="sm" />
                     <div className="min-w-0">
-                      <p className="font-medium truncate" style={primaryText}>{formatShortName(person.user.firstName, null, person.user.email)}</p>
-                      <p className="text-xs" style={secondaryText}>{person.done} of {person.total} done</p>
+                      <p className="font-medium truncate" style={primaryText}>{formatShortName(person.user.firstName, person.user.email)}</p>
+                      <p className="text-xs" style={secondaryText}>{person.open} still open</p>
                     </div>
                   </div>
-                  <span className="text-sm font-medium" style={primaryText}>{person.percent}%</span>
+                  <span className="shrink-0 text-sm font-medium" style={primaryText}>{person.done} done</span>
                 </div>
                 <div className="h-2 rounded-full overflow-hidden" style={{ background: "var(--surface-secondary)" }}>
-                  <div className="h-full bg-gradient-to-r from-blue-400 to-cyan-500" style={{ width: `${person.percent}%` }} />
+                  <div className="h-full bg-gradient-to-r from-blue-400 to-cyan-500" style={{ width: `${(person.done / Math.max(done.length, 1)) * 100}%` }} />
                 </div>
               </li>
             ))}

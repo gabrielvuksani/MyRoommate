@@ -2,14 +2,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, type UseMutationResult } from "@tanstack/react-query";
 import { Bell, Check, Copy, Edit3, LogOut, Moon, RefreshCw, Sun, Trash2, UserMinus } from "lucide-react";
 import { useLocation } from "wouter";
-import { showMoney, toCents } from "@shared/money";
 import type { HouseholdDetails, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
+import { movedHome } from "@/lib/home";
 import { refresh } from "@/lib/live";
 import { formatShortName } from "@/lib/nameUtils";
 import { notice } from "@/lib/notice";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useTheme } from "@/lib/ThemeProvider";
 import { zoneChoice } from "@/lib/time-zones";
 import BackButton from "@/components/back-button";
@@ -47,12 +47,6 @@ export default function Profile() {
     onSuccess: () => refresh("members"),
     meta: { inline: true },
   });
-
-  const reload = async () => {
-    // The saved copy of the app goes, the choices made on this device stay.
-    if ("caches" in window) for (const name of await caches.keys()) await caches.delete(name);
-    window.location.reload();
-  };
 
   return (
     <div className="page-container page-transition">
@@ -100,7 +94,7 @@ export default function Profile() {
         {household && <HouseholdSettings household={household} userId={user.id} />}
 
         <Section title="Troubleshooting">
-          <button type="button" onClick={reload} className={`${wideButton} bg-blue-600`}>
+          <button type="button" onClick={() => window.location.reload()} className={`${wideButton} bg-blue-600`}>
             <RefreshCw size={20} aria-hidden />
             Refresh app
           </button>
@@ -237,21 +231,25 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
     onSuccess: () => refresh("members"),
     meta: { inline: true },
   });
+  // Each one names the household on the screen. When that is not true any more, the server says so and the screen catches up.
+  const home = household.id;
   const removeMutation = useMutation({
-    mutationFn: (id: string) => apiRequest("DELETE", `/api/households/members/${id}`),
-    onSuccess: () => refresh("members"),
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/households/members/${id}`, { home }),
+    onSettled: () => refresh("members"),
   });
-  const goHome = async () => {
+  const goHome = () => {
     setLocation("/");
-    await queryClient.invalidateQueries();
+    return movedHome();
   };
   const leaveMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/households/leave", { confirmDelete: isLastOne || undefined }),
+    mutationFn: () => apiRequest("POST", "/api/households/leave", { home, confirmDelete: isLastOne || undefined }),
     onSuccess: goHome,
+    onError: () => refresh("members"),
   });
   const deleteMutation = useMutation({
-    mutationFn: () => apiRequest("DELETE", "/api/households/current"),
+    mutationFn: () => apiRequest("DELETE", "/api/households/current", { home }),
     onSuccess: goHome,
+    onError: () => refresh("members"),
   });
 
   const copyInviteCode = async () => {
@@ -294,20 +292,9 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
           {isAdmin && <TimeZoneDialog zone={timeZone} className={roundButton} />}
         </div>
       </div>
-      {household.rentAmount && (
-        <p className="flex justify-between py-3" style={{ ...row, ...secondaryText }}>
-          Monthly Rent <span style={primaryText}>{showMoney(toCents(household.rentAmount))}</span>
-        </p>
-      )}
-      {household.rentDueDay && (
-        <p className="flex justify-between py-3" style={{ ...row, ...secondaryText }}>
-          Rent Due Day <span style={primaryText}>{household.rentDueDay}</span>
-        </p>
-      )}
-
       <ul>
         {members.map((member) => {
-          const name = formatShortName(member.user.firstName, null, member.user.email);
+          const name = formatShortName(member.user.firstName, member.user.email);
           return (
             <li key={member.id} className="flex items-center gap-3 py-3" style={row}>
               <QuickAvatar user={member.user} size="md" />

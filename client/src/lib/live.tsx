@@ -21,7 +21,7 @@ const LiveContext = createContext<Live | null>(null);
 
 /** What to fetch again when something changes. Names and roles appear everywhere, so members refresh it all. */
 const refreshes: Record<Changed, string[] | "everything"> = {
-  bills: ["/api/expenses", "/api/balance"],
+  bills: ["/api/expenses", "/api/balance", "/api/user/debts"],
   chores: ["/api/chores"],
   events: ["/api/calendar"],
   members: "everything",

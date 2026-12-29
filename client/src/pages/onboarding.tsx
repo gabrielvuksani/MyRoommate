@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { ArrowRight, CheckCircle, Home, Search, Users } from "lucide-react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { deviceZone } from "@/lib/dates";
+import { movedHome } from "@/lib/home";
+import { refresh } from "@/lib/live";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
 import BackButton from "@/components/back-button";
@@ -39,7 +41,6 @@ export default function Onboarding() {
   const [name, setName] = useState("");
   const [inviteCode, setInviteCode] = useState("");
   const [, setLocation] = useLocation();
-  const queryClient = useQueryClient();
   const user = useAuth().user!;
   const home = useHousehold().data;
   const isLastOne = home?.members.length === 1;
@@ -50,16 +51,16 @@ export default function Onboarding() {
 
   const moveMutation = useMutation({
     mutationFn: () => {
-      const confirmDelete = isLastOne || undefined;
+      const move = { home: home?.id ?? null, confirmDelete: isLastOne || undefined };
       return path === "create"
-        ? apiRequest("POST", "/api/households", { name, timeZone: deviceZone(), confirmDelete })
-        : apiRequest("POST", "/api/households/join", { inviteCode, confirmDelete });
+        ? apiRequest("POST", "/api/households", { name, timeZone: deviceZone(), ...move })
+        : apiRequest("POST", "/api/households/join", { inviteCode, ...move });
     },
-    onSuccess: async () => {
-      // Everything on the other screens belongs to the last household.
-      await queryClient.invalidateQueries();
+    onSuccess: () => {
       setLocation("/");
+      return movedHome();
     },
+    onError: () => refresh("members"), // They may have moved on another device, and then the question is a different one.
     meta: { inline: true },
   });
   const choose = (next: Path) => {
@@ -99,7 +100,7 @@ export default function Onboarding() {
                 <Home size={32} className="text-white" aria-hidden />
               </div>
               <h1 className="font-bold text-[22px] leading-tight mb-3 break-words" style={{ color: "var(--text-primary)" }}>
-                Welcome to myRoommate, {formatShortName(user.firstName, null, user.email)}!
+                Welcome to myRoommate, {formatShortName(user.firstName, user.email)}!
               </h1>
               <p className="text-base leading-relaxed mb-8" style={{ color: "var(--text-secondary)" }}>
                 Set up your household, join one, or look for a room.

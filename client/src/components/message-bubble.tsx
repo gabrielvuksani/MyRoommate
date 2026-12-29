@@ -18,7 +18,7 @@ export default function MessageBubble({ message, isOwn }: { message: Sent<Messag
         <div className={`flex items-center gap-3 mb-2 ${isOwn ? "flex-row-reverse" : ""}`}>
           <QuickAvatar user={user} size="sm" className="shadow-lg" />
           <span className="text-xs font-semibold" style={{ color: "var(--text-secondary)" }}>
-            {formatDisplayName(user.firstName, user.lastName, user.email?.split("@")[0])}
+            {formatDisplayName(user.firstName, user.lastName)}
           </span>
           <span className="text-xs font-medium" style={{ color: "var(--text-tertiary)" }}>{sentAt(message.createdAt)}</span>
         </div>

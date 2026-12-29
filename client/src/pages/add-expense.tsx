@@ -253,7 +253,7 @@ export default function AddExpense() {
                       <SelectContent>
                         {members.map((member) => (
                           <SelectItem key={member.userId} value={member.userId}>
-                            {formatShortName(member.user.firstName, null, member.user.email)}
+                            {formatShortName(member.user.firstName, member.user.email)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -277,7 +277,7 @@ export default function AddExpense() {
 
                 <ul className="space-y-3">
                   {members.map((member, i) => {
-                    const name = formatShortName(member.user.firstName, null, member.user.email);
+                    const name = formatShortName(member.user.firstName, member.user.email);
                     const isPercent = draft.splitType === "percentage";
                     return (
                       <li key={member.userId} className="text-sm" style={{ color: "var(--text-primary)" }}>

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "../server/db";
-import { listingPhotos, roommateListings } from "../shared/schema";
+import { listingPhotos, typedListingSchema } from "../shared/schema";
 import { signUp, startApp, type Person } from "./helpers";
 
 let server: Server;
@@ -48,25 +48,12 @@ describe("reading listings", () => {
       expect(Object.keys(creator).sort()).toEqual(["firstName", "id", "lastName", "profileColor", "profileImageUrl"]);
     }
   });
-
-  it("hides one that is not active from everyone but its owner, photos too", async () => {
-    const { id, images } = (await post(ana, {}, [jpeg()]).expect(200)).body;
-    await db.update(roommateListings).set({ isActive: false }).where(eq(roommateListings.id, id));
-    for (const path of [`/api/roommate-listings/${id}`, images[0]]) {
-      await request(url).get(path).expect(404);
-      await ben.agent.get(path).expect(404);
-      await ana.agent.get(path).expect(200);
-    }
-    expect((await list()).some((l: any) => l.id === id)).toBe(false);
-  });
 });
 
-describe("changing listings", () => {
+describe("removing listings", () => {
   it("is for whoever posted them", async () => {
     const { id } = (await post(ben).expect(200)).body;
-    await ana.agent.patch(`/api/roommate-listings/${id}`).send({ title: "Mine now" }).expect(404);
     await ana.agent.delete(`/api/roommate-listings/${id}`).expect(404);
-    await ben.agent.patch(`/api/roommate-listings/${id}`).send({ title: "Sunnier room" }).expect(200);
     await ben.agent.delete(`/api/roommate-listings/${id}`).expect(200);
     await request(url).get(`/api/roommate-listings/${id}`).expect(404);
   });
@@ -81,11 +68,17 @@ describe("changing listings", () => {
     expect(await db.select().from(listingPhotos).where(eq(listingPhotos.listingId, second.id))).toEqual([]);
   });
 
-  it("cannot set what only the server decides, or hide a listing", async () => {
-    for (const field of [{ verified: true }, { featured: true }, { isActive: false }, { images: ["x"] }]) {
-      await post(ana, field).expect(400);
-    }
-    await ana.agent.patch(`/api/roommate-listings/${(await list())[0].id}`).send({ isActive: false }).expect(400);
+  it("cannot set what only the server decides", async () => {
+    for (const field of [{ createdBy: ben.id }, { featured: true }, { images: ["x"] }]) await post(ana, field).expect(400);
+  });
+
+  it("cannot be free until a day before it is free from", async () => {
+    const until = (availableTo: string | null) => post(ana, { availableFrom: "2027-08-01", availableTo });
+    expect((await until("2027-05-01").expect(400)).body.message).toBe("This is before the day it is free from");
+    for (const fine of ["2027-08-01", "2028-08-01", null]) await until(fine).expect(200);
+    // The form says it along with whatever else is wrong.
+    const { error } = typedListingSchema.safeParse({ availableFrom: "2027-08-01", availableTo: "2027-05-01" });
+    expect(error!.issues.map(({ path }) => path[0])).toEqual(expect.arrayContaining(["rent", "city", "availableTo"]));
   });
 
   it("needs whole dollars, a rent above zero and an email", async () => {

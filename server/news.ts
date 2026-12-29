@@ -1,8 +1,8 @@
 import { showMoney, toCents } from "@shared/money";
 import type { Expense } from "@shared/schema";
-import { pushToHousehold } from "./push";
+import { pushToHousehold, tagFor } from "./push";
 import { announce, disconnectUser } from "./realtime";
-import type { Left } from "./storage";
+import type { Moved } from "./storage";
 
 /** Tells everyone at home about a new bill, except whoever added it. The timer adds bills for nobody in particular. */
 export function billAdded(bill: Expense, byUserId?: string) {
@@ -11,22 +11,22 @@ export function billAdded(bill: Expense, byUserId?: string) {
     title: "New expense",
     body: `${bill.title}: ${showMoney(toCents(bill.amount))}`,
     kind: "expense",
-    tag: "new-expense",
+    tag: tagFor(bill.id),
     url: "/expenses",
-  }, byUserId);
+  }, { except: byUserId });
 }
 
-/** After someone has moved out: their live connections end, and the people who stay find out. */
-export function movedOut(userId: string, left: Left | null) {
+/** After someone has moved: their live connections end, and the people at both homes find out. */
+export function movedOut(userId: string, { from, stoppedBills, addedBills }: Moved) {
   disconnectUser(userId);
-  if (!left) return;
-  announce(left.householdId, "members");
-  const bills = left.stoppedBills;
-  if (bills.length === 0) return;
-  const [it, name] = bills.length === 1 ? ["it", `“${bills[0]}”`] : ["them", `${bills.length} bills`];
-  void pushToHousehold(left.householdId, {
+  for (const bill of addedBills) billAdded(bill);
+  if (!from) return;
+  announce(from, "members");
+  if (stoppedBills.length === 0) return;
+  const [it, name] = stoppedBills.length === 1 ? ["it", `“${stoppedBills[0]}”`] : ["them", `${stoppedBills.length} bills`];
+  void pushToHousehold(from, {
     title: `${name} stopped repeating`,
-    body: `${bills.length > 1 ? `${bills.join(", ")}. ` : ""}Someone on ${it} moved out. Add ${it} again to keep ${it} going.`,
+    body: `${stoppedBills.length > 1 ? `${stoppedBills.join(", ")}. ` : ""}Someone on ${it} moved out. Add ${it} again to keep ${it} going.`,
     kind: "expense",
     tag: "bill-stopped",
     url: "/expenses",

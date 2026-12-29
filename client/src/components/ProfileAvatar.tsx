@@ -4,7 +4,7 @@ import { Camera, Palette, Upload, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { getProfileInitials } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
-import { avatarColor, checkPhoto, photoTypes } from "@/lib/avatars";
+import { avatarColor, shrinkAvatar, uploadAvatar, useCanUploadAvatar } from "@/lib/avatars";
 import { Confirm } from "./confirm";
 import { ProfileColorPicker } from "./ProfileColorPicker";
 
@@ -45,18 +45,19 @@ export function QuickAvatar({ user, size = "md", className = "" }: QuickAvatarPr
 const menuItem = "file-pick w-full min-h-11 flex items-center px-3 rounded-xl text-sm font-medium cursor-pointer";
 const menuItemStyle = { background: "var(--surface-secondary)", border: "1px solid var(--border)", color: "var(--text-primary)" };
 
-/** Your own avatar, with a menu to change the photo or colour. */
+/** Your own avatar, with a menu to change the photo or color. */
 export function ProfileAvatar({ user }: { user: AvatarUser }) {
   const [menu, setMenu] = useState<"closed" | "options" | "colors">("closed");
   const queryClient = useQueryClient();
+  const canUpload = useCanUploadAvatar();
+  // Without either there is only the color to choose, so the menu goes straight there.
+  const hasPhotoOptions = canUpload || !!user.profileImageUrl;
 
   const change = useMutation({
     mutationFn: async (next: { photo: File | null } | { color: string }) => {
       if ("color" in next) return apiRequest("PATCH", "/api/user", { profileColor: next.color });
       if (!next.photo) return apiRequest("DELETE", "/api/user/profile-image");
-      const form = new FormData();
-      form.append("profileImage", checkPhoto(next.photo));
-      return apiRequest("POST", "/api/user/profile-image", form);
+      return uploadAvatar(await shrinkAvatar(next.photo));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/user"] });
@@ -70,10 +71,10 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
       <QuickAvatar user={user} size="xl" className="rounded-3xl" />
       <button
         type="button"
-        aria-label="Change photo or colour"
+        aria-label={hasPhotoOptions ? "Change photo or color" : "Change color"}
         aria-expanded={menu !== "closed"}
         disabled={change.isPending}
-        onClick={() => setMenu(menu === "closed" ? "options" : "closed")}
+        onClick={() => setMenu(menu !== "closed" ? "closed" : hasPhotoOptions ? "options" : "colors")}
         className="absolute -bottom-3 -right-3 w-11 h-11 flex items-center justify-center rounded-full"
       >
         <span className="w-8 h-8 rounded-full flex items-center justify-center bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 shadow-lg">
@@ -92,20 +93,22 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
         >
           {menu === "options" ? (
             <>
-              <label className={menuItem} style={menuItemStyle}>
-                <input
-                  type="file"
-                  accept={photoTypes}
-                  className="sr-only"
-                  onChange={(event) => {
-                    const photo = event.target.files?.[0];
-                    event.target.value = "";
-                    if (photo) change.mutate({ photo });
-                  }}
-                />
-                <Upload className="w-4 h-4 mr-2" aria-hidden />
-                Upload Photo
-              </label>
+              {canUpload && (
+                <label className={menuItem} style={menuItemStyle}>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="sr-only"
+                    onChange={(event) => {
+                      const photo = event.target.files?.[0];
+                      event.target.value = "";
+                      if (photo) change.mutate({ photo });
+                    }}
+                  />
+                  <Upload className="w-4 h-4 mr-2" aria-hidden />
+                  Upload Photo
+                </label>
+              )}
               {user.profileImageUrl && (
                 <Confirm
                   trigger={

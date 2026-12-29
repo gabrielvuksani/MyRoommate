@@ -55,6 +55,8 @@ export const eventTypes: Category[] = [
   { value: "other", label: "Other", Icon: CalendarDays, color: "#6B7280" },
 ];
 export const eventType = pick(eventTypes, "other");
+/** The color someone chose, everywhere the event shows. */
+export const eventColor = (event: { color: string | null; type: string | null }): string => event.color ?? eventType(event.type).color;
 
 export const priorities = [
   { value: "low", label: "Low" },

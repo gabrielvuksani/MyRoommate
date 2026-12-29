@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Upload, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { avatarColor, photoTypes } from "@/lib/avatars";
+import { avatarColor, useCanUploadAvatar } from "@/lib/avatars";
 import { getProfileInitials } from "@/lib/nameUtils";
 import { ProfileColorPicker } from "./ProfileColorPicker";
 
@@ -10,7 +10,8 @@ interface SignupAvatarSelectorProps {
   lastName: string;
   email: string;
   profileColor: string;
-  profileImage: File | null;
+  profileImage: Blob | null;
+  isPreparing: boolean;
   onColorChange: (color: string) => void;
   onImageChange: (file: File | null) => void;
 }
@@ -19,7 +20,8 @@ const action = "file-pick w-full min-h-11 flex items-center justify-center px-3 
 const actionStyle = { background: "var(--surface)", border: "1px solid var(--border)", color: "var(--text-primary)" };
 
 export function SignupAvatarSelector(props: SignupAvatarSelectorProps) {
-  const { firstName, lastName, email, profileColor, profileImage, onColorChange, onImageChange } = props;
+  const { firstName, lastName, email, profileColor, profileImage, isPreparing, onColorChange, onImageChange } = props;
+  const canUpload = useCanUploadAvatar();
   const [showColors, setShowColors] = useState(false);
   const preview = useMemo(() => (profileImage ? URL.createObjectURL(profileImage) : null), [profileImage]);
   useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
@@ -39,11 +41,12 @@ export function SignupAvatarSelector(props: SignupAvatarSelectorProps) {
             <X className="w-4 h-4 mr-2" aria-hidden />
             Remove Photo
           </button>
-        ) : (
+        ) : canUpload && (
           <label className={action} style={actionStyle}>
             <input
               type="file"
-              accept={photoTypes}
+              accept="image/*"
+              disabled={isPreparing}
               className="sr-only"
               onChange={(event) => {
                 onImageChange(event.target.files?.[0] ?? null);
@@ -51,7 +54,7 @@ export function SignupAvatarSelector(props: SignupAvatarSelectorProps) {
               }}
             />
             <Upload className="w-4 h-4 mr-2" aria-hidden />
-            Upload Photo
+            {isPreparing ? "Getting it ready…" : "Upload Photo"}
           </label>
         )}
         <button type="button" onClick={() => setShowColors(!showColors)} aria-expanded={showColors} className={action} style={actionStyle}>

@@ -13,7 +13,7 @@ interface ExpenseCardProps {
   expense: Sent<ExpenseDetails>;
   onSettle: (change: { splitId: string; settled: boolean }) => void;
   onStopRepeating: (id: string) => void;
-  onDelete: (id: string) => void;
+  onDelete: (bill: { id: string; repeats: boolean }) => void;
 }
 
 export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDelete }: ExpenseCardProps) {
@@ -218,7 +218,7 @@ export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDele
                   (expense.nextOn ? " It also stops repeating." : "")
                 }
                 action="Delete bill"
-                onConfirm={() => onDelete(expense.id)}
+                onConfirm={() => onDelete({ id: expense.id, repeats: !!expense.nextOn })}
               />
             </div>
           </div>

@@ -18,7 +18,7 @@ export function formatDisplayName(firstName: string | null, lastName: string | n
   return `${firstName} ${lastInitial}`;
 }
 
-export function formatShortName(firstName: string | null, lastName: string | null, email?: string | null): string {
+export function formatShortName(firstName: string | null, email?: string | null): string {
   if (firstName) {
     return firstName;
   }

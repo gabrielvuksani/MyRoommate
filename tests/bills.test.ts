@@ -1,7 +1,10 @@
 import type { Server } from "http";
-import webpush from "web-push";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { bill, connect, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
+import { db } from "../server/db";
+import * as pushService from "../server/deliver";
+import { tick } from "../server/timer";
+import { expenses, reminders } from "../shared/schema";
+import { addDevice, bill, connect, join, leave, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -36,7 +39,7 @@ describe("saving a bill", () => {
   });
 
   it("makes one bill and one alert when saved twice", async () => {
-    const send = vi.spyOn(webpush, "sendNotification").mockResolvedValue({ statusCode: 201, body: "", headers: {} });
+    const send = vi.spyOn(pushService, "deliver").mockResolvedValue(201);
     await ben.agent
       .post("/api/push/subscribe")
       .send({ endpoint: "https://push.example/ben", keys: { p256dh: "key", auth: "auth" } })
@@ -80,7 +83,7 @@ describe("saving a bill", () => {
     const even = { splitType: "equal" };
     const draft = bill(ana.id, { [ana.id]: 30, [ben.id]: 30 }, even);
     const cleo = await signUp(url, "Cleo");
-    await cleo.agent.post("/api/households/join").send({ inviteCode: home.inviteCode }).expect(200);
+    await join(cleo, home.inviteCode);
 
     const { body } = await ana.agent.post("/api/expenses").send(draft).expect(409);
     expect(body.message).toBe("Someone joined or left. Check the shares and save again.");
@@ -101,9 +104,87 @@ describe("saving a bill", () => {
     const draft = bill(ana.id, { [ana.id]: 30, [ben.id]: 30 }, { splitType: "equal" });
     await ana.agent.post("/api/expenses").send(draft).expect(200);
     const cleo = await signUp(url, "Cleo");
-    await cleo.agent.post("/api/households/join").send({ inviteCode: home.inviteCode }).expect(200);
+    await join(cleo, home.inviteCode);
     await ana.agent.post("/api/expenses").send(draft).expect(200);
     expect(await bills(ana)).toHaveLength(1);
+  });
+});
+
+describe("saving a draft again", () => {
+  it("says what was saved, and changes nothing, when something is different now", async () => {
+    const draft = bill(ana.id, { [ana.id]: 45, [ben.id]: 45 }, { title: "Groceries" });
+    await ana.agent.post("/api/expenses").send(draft).expect(200);
+    const corrected = { ...bill(ana.id, { [ana.id]: 65, [ben.id]: 65 }, { ...draft.expense, amount: 130, notes: "And the cake" }) };
+    for (const changed of [corrected, { ...draft, expense: { ...draft.expense, notes: "Receipt on the fridge" } }]) {
+      const { body } = await ana.agent.post("/api/expenses").send(changed).expect(409);
+      expect(body.message).toBe("This was saved already, as “Groceries”, $90.00. Your changes were not. To make them, delete that one and add it again.");
+    }
+    expect(await bills(ben)).toEqual([expect.objectContaining({ amount: "90.00", notes: null })]);
+    // The same draft is still the same, in whatever order the shares come.
+    await ana.agent.post("/api/expenses").send({ ...draft, splits: draft.splits.toReversed() }).expect(200);
+    // And once that one is gone, there is room for the corrected one.
+    await ben.agent.delete(`/api/expenses/${draft.expense.id}`).send({ repeats: false }).expect(200);
+    await ana.agent.post("/api/expenses").send(corrected).expect(200);
+    expect(await bills(ben)).toEqual([expect.objectContaining({ amount: "130.00", notes: "And the cake" })]);
+  });
+
+  it("knows it again after it was paid, stopped, or repeated", async () => {
+    const draft = bill(ana.id, { [ana.id]: 5, [ben.id]: 5 }, { repeats: "weekly", date: "2026-12-01" });
+    await ana.agent.post("/api/expenses").send(draft).expect(200);
+    await db.update(expenses).set({ nextOn: "2026-12-08" });
+    await tick(() => new Date("2026-12-10T17:00:00Z"));
+    const [{ splits }] = (await bills(ana)).filter(({ id }: any) => id === draft.expense.id);
+    await ana.agent.patch(`/api/expense-splits/${splits[0].id}`).send({ settled: true }).expect(200);
+    const again = await ana.agent.post("/api/expenses").send(draft).expect(200);
+    expect(again.body).toMatchObject({ id: draft.expense.id, repeats: null });
+    expect(await bills(ana)).toHaveLength(2);
+    await ana.agent.post("/api/expenses").send({ ...draft, expense: { ...draft.expense, repeats: null } }).expect(409);
+  });
+
+  it("makes one chore and one event too, with one alert", async () => {
+    const send = vi.spyOn(pushService, "deliver").mockResolvedValue(201);
+    await addDevice(ben);
+    const [id, other] = [crypto.randomUUID(), crypto.randomUUID()];
+    const [chore, event] = [
+      { id, title: "Bins", assignedTo: ben.id, dueDate: "2027-01-05T23:00:00Z", repeats: "weekly", reminder: "1hour", timeZone: "America/Toronto" },
+      { id: other, title: "Dinner", startDate: "2027-01-06T00:00:00Z", repeats: "weekly", reminder: "1hour", attendees: [ana.id, ben.id], timeZone: "America/Toronto" },
+    ];
+    for (const [path, draft] of [["chores", chore], ["calendar", event]] as const) {
+      const save = (changes: object = {}, person = ana) => person.agent.post(`/api/${path}`).send({ ...draft, ...changes });
+      const first = await save().expect(200);
+      expect((await save().expect(200)).body.id).toBe(first.body.id);
+      const { body } = await save({ title: "Something else" }).expect(409);
+      expect(body.message).toBe(`This was saved already, as “${draft.title}”. Your changes were not. To make them, delete that one and add it again.`);
+      expect((await ana.agent.get(`/api/${path}`)).body).toHaveLength(1);
+      // Nobody in another home finds out about it by its id.
+      const stranger = await newHousehold(url, "Cleo", "Dov");
+      const refused = await stranger.admin.agent.post(`/api/${path}`).send({ id: draft.id, title: "Guess", startDate: path === "calendar" ? "2027-01-06" : undefined }).expect(409);
+      expect(refused.text).not.toContain(draft.title);
+    }
+    await settle();
+    expect(send).toHaveBeenCalledTimes(2);
+    expect((await db.select().from(reminders)).length).toBe(2);
+    await ana.agent.post("/api/calendar").send({ ...event, attendees: [ben.id, ana.id] }).expect(200); // ticked in another order
+
+    // The clock at home changed in between, and the form with it. It still says 7 PM.
+    await ana.agent.patch("/api/households/current/time-zone").send({ timeZone: "America/Vancouver" }).expect(200);
+    await ana.agent.post("/api/calendar").send({ ...event, startDate: "2027-01-06T03:00:00Z", timeZone: "America/Vancouver" }).expect(200);
+    // Once it is done, it is still the same draft.
+    await ben.agent.patch(`/api/chores/${id}`).send({ status: "done" }).expect(200);
+    await ana.agent.post("/api/chores").send(chore).expect(200);
+    expect((await ana.agent.get("/api/chores")).body).toHaveLength(2);
+    send.mockRestore();
+  });
+});
+
+describe("an even split", () => {
+  it("is worked out here, whatever the request says", async () => {
+    await ana.agent.post("/api/expenses").send(bill(ana.id, { [ana.id]: 1, [ben.id]: 89 }, { splitType: "equal" })).expect(200);
+    expect((await bills(ana))[0].splits.map((split: any) => split.amount)).toEqual(["45.00", "45.00"]);
+    // The cent that is left over goes to whoever has lived there longest, as the form shows it.
+    await ana.agent.post("/api/expenses").send(bill(ana.id, { [ben.id]: "0.01", [ana.id]: 0 }, { splitType: "equal" })).expect(200);
+    const [odd] = (await bills(ana)).filter(({ amount }: any) => amount === "0.01");
+    expect(Object.fromEntries(odd.splits.map((split: any) => [split.userId, split.amount]))).toEqual({ [ana.id]: "0.01", [ben.id]: "0.00" });
   });
 });
 
@@ -124,7 +205,7 @@ describe("paying back", () => {
 
   it("is still owed after someone moves out, with their name", async () => {
     await ana.agent.post("/api/expenses").send(bill(ana.id, { [ben.id]: "10.01" })).expect(200);
-    await ben.agent.post("/api/households/leave").send({}).expect(200);
+    await leave(ben);
     expect(await balance(ana)).toEqual({ owedToYouCents: 1001, youOweCents: 0 });
     expect((await bills(ana))[0].splits[0].user.firstName).toBe("Ben");
   });

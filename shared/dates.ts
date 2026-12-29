@@ -161,11 +161,13 @@ export interface Occasion {
 }
 type At<T> = Omit<T, "startDate" | "endDate"> & { startDate: string; endDate: string | null };
 
-/** An event at the same clock times in another zone. One that clocks changing there would turn around has no length. */
+/** The end of an event. One that would be before its start, in the night when clocks go forward, has no length instead. */
+export const endAfter = (start: Date, end: Date): Date => (end < start ? start : end);
+
+/** An event at the same clock times in another zone. */
 export function eventOnClock<T extends { startDate: Date; endDate?: Date | null }>(event: T, from: string, to: string) {
   const startDate = sameClock(event.startDate, from, to);
-  const endDate = event.endDate ? sameClock(event.endDate, from, to) : null;
-  return { ...event, startDate, endDate: endDate && endDate < startDate ? startDate : endDate };
+  return { ...event, startDate, endDate: event.endDate ? endAfter(startDate, sameClock(event.endDate, from, to)) : null };
 }
 
 /** Whether an event would still be going on when it starts again. */
@@ -203,10 +205,11 @@ export function occurrences<T extends Occasion>(event: T, day: string, days: num
   for (let index = indexFrom(start.date, event.repeats, addDays(day, -Math.ceil(length / 1440))); ; index++) {
     const begins = { date: dateInSeries(start.date, event.repeats, index), time: start.time };
     if (begins.date >= addDays(day, days)) return found;
+    const startDate = momentAt(begins, zone);
     const time = {
       ...event,
-      startDate: momentAt(begins, zone).toISOString(),
-      endDate: event.endDate && momentAt(addMinutes(begins, length)!, zone).toISOString(),
+      startDate: startDate.toISOString(),
+      endDate: event.endDate && endAfter(startDate, momentAt(addMinutes(begins, length)!, zone)).toISOString(),
     };
     if (covers(time, from, until)) found.push(time);
   }
@@ -229,26 +232,20 @@ export const reminders = Object.keys(leads) as [Reminder, ...Reminder[]];
 export const choreReminders = reminders.filter((reminder) => reminder !== "1week");
 export const reminderName = (reminder: Reminder): string => leads[reminder].name;
 
-/** What a chore is saved with when it has a day but no time. */
-export const NO_TIME = "23:59";
+/** The last minute of a day, which something that takes all day lasts until. */
+export const DAY_END = "23:59";
 /** When a day with no time of its own counts from. */
 export const MORNING = "09:00";
 
-/** The moment a chore counts from: when it is due, or that morning if it has no time. */
-export function choreMoment(due: Date | string, zone: string): Date {
-  const wall = wallTime(due, zone);
-  return wall.time === NO_TIME ? momentAt({ ...wall, time: MORNING }, zone) : new Date(due);
-}
-
-/** The moment an event counts from: its start, or that morning if it lasts all day. */
-export function eventMoment(start: Date | string, allDay: boolean | null, zone: string): Date {
-  return allDay ? momentAt({ date: dayOf(start, zone), time: MORNING }, zone) : new Date(start);
+/** The moment a chore or an event counts from: when it is due or starts, or that morning if it only has a day. */
+export function momentOf(moment: Date | string, allDay: boolean | null, zone: string): Date {
+  return allDay ? momentAt({ date: dayOf(moment, zone), time: MORNING }, zone) : new Date(moment);
 }
 
 /** The first time an event takes place after a moment, counted from the same point as its reminder. */
 export function nextEventMoment(event: Occasion & { allDay: boolean | null }, after: Date, zone: string): Date | null {
   if (!event.repeats) {
-    const only = eventMoment(event.startDate, event.allDay, zone);
+    const only = momentOf(event.startDate, event.allDay, zone);
     return only > after ? only : null;
   }
   const { date: first, time } = wallTime(event.startDate, zone);

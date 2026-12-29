@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { spentBy } from "../client/src/lib/numbers";
 import { returnTo, signInPath } from "../client/src/lib/return-to";
-import { findZones, timeIn, zoneChoice, zoneChoices } from "../client/src/lib/time-zones";
+import { doneBy, sortChores, type ChoreRow } from "../client/src/lib/chores";
+import { findZones, homeClock, timeIn, zoneChoice, zoneChoices } from "../client/src/lib/time-zones";
 import { isCityZone } from "../shared/dates";
 
 describe("what the dashboard counts", () => {
@@ -12,6 +13,39 @@ describe("what the dashboard counts", () => {
       { paidBy: "ana", amount: "10.00" },
     ]);
     expect(Object.fromEntries(spent)).toEqual({ ana: 91000, ben: 8000 });
+  });
+});
+
+describe("the list of chores", () => {
+  const chore = (title: string, more: object) => ({ title, status: "todo", priority: "medium", dueDate: null, completedAt: null, completedBy: null, ...more }) as unknown as ChoreRow;
+  const done = (title: string, completedAt: string, completedBy: string) => chore(title, { status: "done", completedAt, completedBy });
+
+  it("starts with what is most urgent, and has the one just finished first among the finished", () => {
+    const { open, done: finished } = sortChores([
+      done("In November", "2026-11-30T10:00:00Z", "ana"), done("Just now", "2026-12-29T10:00:00Z", "ben"), done("Yesterday", "2026-12-28T10:00:00Z", "ana"),
+      chore("Some time", {}), chore("Late", { dueDate: "2020-01-01T10:00:00Z" }), chore("High", { priority: "high" }),
+    ]);
+    expect(open.map(({ title }) => title)).toEqual(["Late", "High", "Some time"]);
+    expect(finished.map(({ title }) => title)).toEqual(["Just now", "Yesterday", "In November"]);
+  });
+
+  it("credits whoever did it", () => {
+    const all = [{ ...done("Bins", "2026-12-28T10:00:00Z", "ana"), assignedTo: "ben" }, chore("Mop", { assignedTo: "ben" })];
+    expect([doneBy(all, "ana").length, doneBy(all, "ben").length]).toEqual([1, 0]);
+  });
+});
+
+describe("whose clock a time is on", () => {
+  const own = process.env.TZ;
+  afterEach(() => void (process.env.TZ = own));
+
+  it("is only said when a clock here shows something else", () => {
+    const [winter, summer] = [new Date("2027-01-05T00:00:00Z"), new Date("2027-07-05T00:00:00Z")];
+    const note = (device: string, moment = winter, home = "America/Toronto") => ((process.env.TZ = device), homeClock(home, moment));
+    expect([note("America/Vancouver"), note("Europe/London"), note("Asia/Kolkata")]).toEqual(Array(3).fill("Toronto time"));
+    expect([note("America/Toronto"), note("America/New_York")]).toEqual([null, null]);
+    // Phoenix has the time of Denver in winter only.
+    expect([note("America/Phoenix", winter, "America/Denver"), note("America/Phoenix", summer, "America/Denver")]).toEqual([null, "Denver time"]);
   });
 });
 

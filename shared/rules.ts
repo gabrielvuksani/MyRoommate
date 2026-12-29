@@ -5,7 +5,7 @@ import { z } from "zod";
 export const MAX_MESSAGE = 5000;
 export const MESSAGE_PAGE = 50;
 export const MAX_LISTING_PHOTOS = 10;
-export const MAX_LISTING_PHOTO_BYTES = 1024 * 1024;
+export const MAX_PHOTO_BYTES = 1024 * 1024;
 
 export const pushKinds = ["message", "chore", "expense", "calendar", "household"] as const;
 export type PushKind = (typeof pushKinds)[number];
@@ -15,6 +15,13 @@ export const title = z.string().trim().min(1, "Give it a title").max(255);
 export const moment = z.union([z.iso.datetime({ offset: true }), z.iso.date()], "Choose a date").transform((value) => new Date(value));
 
 const wholeDollars = z.number("Use whole dollars, such as 950").int("Use whole dollars, without cents").max(1_000_000, "That is too much");
+
+/** A room cannot be free until a day before it is free from. For the end of a schema, as .refine(...freeInOrder). */
+export const freeInOrder: [(room: { availableFrom: Date; availableTo?: Date | null }) => boolean, { path: string[]; message: string; when: () => boolean }] = [
+  ({ availableFrom: from, availableTo: to }) => !(from instanceof Date && to instanceof Date) || to >= from,
+  // Said along with whatever else is wrong, and not only once the rest is right.
+  { path: ["availableTo"], message: "This is before the day it is free from", when: () => true },
+];
 
 /** The parts of a listing that people type in. The rest is chosen from a list. */
 export const typedListingSchema = z.object({
@@ -26,7 +33,7 @@ export const typedListingSchema = z.object({
   availableFrom: moment,
   availableTo: moment.nullish(),
   contactInfo: z.email("Please enter a valid email address for contact"),
-});
+}).refine(...freeInOrder);
 
 export const updateUserSchema = z.object({
   firstName: z.string().trim().min(1, "First name is required").max(100),
@@ -63,8 +70,6 @@ export const registerSchema = z.object({
   firstName: updateUserSchema.shape.firstName.unwrap(),
   lastName: updateUserSchema.shape.lastName.unwrap(),
   profileColor: updateUserSchema.shape.profileColor,
-  phoneNumber: z.string().optional().nullable(),
-  dateOfBirth: z.string().optional().nullable(),
 }).refine((data) => !data.confirmPassword || data.password === data.confirmPassword, {
   message: "Passwords don't match",
   path: ["confirmPassword"],

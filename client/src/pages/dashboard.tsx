@@ -6,6 +6,7 @@ import { dayOf } from "@shared/dates";
 import { showMoney, toCents } from "@shared/money";
 import type { CalendarEventDetails, ChoreDetails, ExpenseDetails, HouseholdDetails, Sent } from "@shared/schema";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { doneBy } from "@/lib/chores";
 import { eventsDuring, pastLabel, within, type Period } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
 import { spentBy } from "@/lib/numbers";
@@ -69,12 +70,11 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
   const open = chores.filter((chore) => chore.status !== "done");
   const bills = expenses.filter((expense) => within(period, expense.date, today));
   const comingUp = eventsDuring(events, today, 7, zone);
-  const donePercent = done.length + open.length > 0 ? Math.round((done.length / (done.length + open.length)) * 100) : 0;
 
   const spent = spentBy(bills);
   const people = household.members.map((member) => ({
     ...member,
-    choresDone: done.filter((chore) => chore.assignedTo === member.userId).length,
+    choresDone: doneBy(done, member.userId).length,
     paidCents: spent.get(member.userId) ?? 0,
   }));
   const top = [...people].sort((a, b) => b.choresDone - a.choresDone)[0];
@@ -83,13 +83,13 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
     ...done.map((chore) => ({
       id: chore.id,
       title: chore.title,
-      who: chore.assignedUser?.firstName ?? "Someone",
+      who: chore.completedByUser?.firstName ?? "Someone",
       day: dayOf(chore.completedAt!, zone),
       at: chore.completedAt!,
       Icon: CheckCircle,
       color: "from-emerald-400 to-emerald-600",
     })),
-    ...bills.map((expense) => ({
+    ...bills.filter((expense) => expense.date <= today).map((expense) => ({
       id: expense.id,
       title: `${showMoney(toCents(expense.amount))} - ${expense.title}`,
       who: expense.paidByUser.firstName ?? "Someone",
@@ -116,7 +116,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
       />
 
       <div className="grid grid-cols-2 gap-4">
-        <Metric href="/chores" Icon={CheckCircle} color="from-emerald-400 to-emerald-600" label="Chores done" value={`${donePercent}%`} detail={`${done.length} of ${done.length + open.length}`} />
+        <Metric href="/chores" Icon={CheckCircle} color="from-emerald-400 to-emerald-600" label="Chores done" value={done.length} detail={`${open.length} still open`} />
         <Metric
           href="/expenses"
           Icon={DollarSign}
@@ -137,7 +137,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
               <div className="flex items-center space-x-3 mb-3">
                 <QuickAvatar user={person.user} size="md" />
                 <div className="min-w-0">
-                  <h3 className="font-semibold truncate" style={primaryText}>{formatShortName(person.user.firstName, null, person.user.email)}</h3>
+                  <h3 className="font-semibold truncate" style={primaryText}>{formatShortName(person.user.firstName, person.user.email)}</h3>
                   <p className="text-xs" style={secondaryText}>{person.role === "admin" ? "Admin" : "Member"}</p>
                 </div>
               </div>
@@ -181,7 +181,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
           <div className="flex items-center space-x-4 p-4 rounded-2xl" style={{ background: "var(--surface-secondary)" }}>
             <QuickAvatar user={top.user} size="lg" />
             <div className="min-w-0">
-              <h3 className="font-semibold truncate" style={primaryText}>{formatShortName(top.user.firstName, null, top.user.email)}</h3>
+              <h3 className="font-semibold truncate" style={primaryText}>{formatShortName(top.user.firstName, top.user.email)}</h3>
               <p className="text-sm" style={secondaryText}>
                 {top.choresDone} {top.choresDone === 1 ? "chore" : "chores"} done {period === "all" ? "so far" : `this ${period}`}
               </p>

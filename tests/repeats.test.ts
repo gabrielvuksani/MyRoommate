@@ -1,11 +1,12 @@
 import type { Server } from "http";
-import webpush from "web-push";
+import * as pushService from "../server/deliver";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
+import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { momentAt, wallTime } from "../shared/dates";
 import { pushSubscriptions } from "../shared/schema";
-import { addDevice, bill, connect, moveIn, newHousehold, settle, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, bill, connect, createHome, deleteAccount, join, leave, moveIn, newHousehold, removeMember, settle, signUp, startApp, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -13,8 +14,8 @@ let port: number;
 let ana: Person;
 let ben: Person;
 let home: { inviteCode: string };
-const send = vi.spyOn(webpush, "sendNotification").mockResolvedValue({ statusCode: 201, body: "", headers: {} });
-const pushes = () => send.mock.calls.map(([, body]) => JSON.parse(body as string));
+const send = vi.spyOn(pushService, "deliver").mockResolvedValue(201);
+const pushes = () => send.mock.calls.map(([, body]) => JSON.parse(body));
 
 const at = (date: string, time = "12:00") => momentAt({ date, time }, ZONE);
 /** Only the date is made up. Everything else takes as long as it takes. */
@@ -54,57 +55,57 @@ describe("a bill that repeats", () => {
     const details = { category: "rent", notes: "To the landlord", amount: "30.01" };
     for (const [repeats, date] of Object.entries(next)) {
       const { id } = await addBill({ [ana.id]: "10.01", [ben.id]: 20 }, { repeats, ...details });
-      await tick(at(date, "08:59"));
+      await tick(() => at(date, "08:59"));
       expect((await bills()).map((one) => one.id), repeats).toEqual([id]);
-      await tick(at(date, "09:00"));
+      await tick(() => at(date, "09:00"));
       const [first, second] = await bills();
       expect(first).toMatchObject({ id, repeats: null, nextOn: null });
       expect(second).toMatchObject({ ...details, title: "Rent", date, repeats, paidBy: ana.id, createdBy: ana.id, splitType: "custom" });
       expect(shares(second)).toEqual({ [ana.id]: "10.01", [ben.id]: "20.00" });
-      for (const one of [first, second]) await ana.agent.delete(`/api/expenses/${one.id}`).expect(200);
+      for (const one of [first, second]) await ana.agent.delete(`/api/expenses/${one.id}`).send({ repeats: !!one.nextOn }).expect(200);
     }
   });
 
   it("remembers the 31st, and adds every bill it missed with its own date", async () => {
     await addBill({ [ben.id]: 5 });
-    await tick(at("2027-05-02"));
+    await tick(() => at("2027-05-02"));
     expect(await dates()).toEqual(["2027-01-31", "2027-02-28", "2027-03-31", "2027-04-30"]);
     expect((await bills()).map(({ repeats, nextOn }) => [repeats, nextOn])).toEqual([[null, null], [null, null], [null, null], ["monthly", "2027-05-31"]]);
-    await tick(at("2027-05-02"));
+    await tick(() => at("2027-05-02"));
     expect(await dates()).toHaveLength(4);
   });
 
   it("catches up after a missed week, on both sides of a clock change", async () => {
     await addBill({ [ben.id]: 5 }, { date: "2027-03-07", repeats: "weekly" });
-    await tick(new Date("2027-03-14T12:59:00Z")); // 8:59 there, now that clocks have gone forward
+    await tick(() => new Date("2027-03-14T12:59:00Z")); // 8:59 there, now that clocks have gone forward
     expect(await dates()).toEqual(["2027-03-07"]);
-    await tick(new Date("2027-03-14T13:00:00Z"));
+    await tick(() => new Date("2027-03-14T13:00:00Z"));
     expect(await dates()).toEqual(["2027-03-07", "2027-03-14"]);
-    await tick(at("2027-03-29"));
+    await tick(() => at("2027-03-29"));
     expect(await dates()).toEqual(["2027-03-07", "2027-03-14", "2027-03-21", "2027-03-28"]);
   });
 
   it("goes by the day at home, not the server's", async () => {
-    const { body } = await ana.agent.post("/api/households").send({ name: "Island", timeZone: "Pacific/Kiritimati" }).expect(200);
+    const { body } = await createHome(ana, { name: "Island", timeZone: "Pacific/Kiritimati" });
     expect(body.timeZone).toBe("Pacific/Kiritimati");
     await addBill({ [ana.id]: 5 }, { date: "2027-02-01", repeats: "weekly" });
-    await tick(new Date("2027-02-07T18:59:00Z")); // 8:59 on the 8th there
+    await tick(() => new Date("2027-02-07T18:59:00Z")); // 8:59 on the 8th there
     expect(await dates()).toEqual(["2027-02-01"]);
-    await tick(new Date("2027-02-07T19:00:00Z"));
+    await tick(() => new Date("2027-02-07T19:00:00Z"));
     expect(await dates()).toEqual(["2027-02-01", "2027-02-08"]);
   });
 
   it("splits evenly between whoever lives there on the day", async () => {
     await addBill({ [ana.id]: 50, [ben.id]: 50 }, evenly);
     const cleo = await signUp(url, "Cleo");
-    await cleo.agent.post("/api/households/join").send({ inviteCode: home.inviteCode }).expect(200);
-    await tick(at("2027-02-28"));
+    await join(cleo, home.inviteCode);
+    await tick(() => at("2027-02-28"));
     const three = shares((await bills())[1]);
     expect(Object.keys(three).sort()).toEqual([ana.id, ben.id, cleo.id].sort());
     expect(Object.values(three).sort()).toEqual(["33.33", "33.33", "33.34"]);
 
-    await ben.agent.post("/api/households/leave").send({}).expect(200);
-    await tick(at("2027-03-31"));
+    await leave(ben);
+    await tick(() => at("2027-03-31"));
     expect(shares((await bills())[2])).toEqual({ [ana.id]: "50.00", [cleo.id]: "50.00" });
   });
 
@@ -118,17 +119,28 @@ describe("a bill that repeats", () => {
     await settle();
     send.mockClear();
 
-    await tick(at("2027-02-28"));
+    await tick(() => at("2027-02-28"));
     await settle();
     expect((await bills())[1].splits.map((split: any) => split.settled)).toEqual([false, false]);
     expect(listener.received).toContainEqual({ type: "changed", what: "bills" });
     expect(pushes()).toEqual(Array(2).fill(expect.objectContaining({ title: "New expense", body: "Rent: $1,200.50", url: "/expenses" })));
+
+    // The same topic would replace the other one on a phone that is off.
+    await addBill({ [ben.id]: 5 }, { title: "Power", date: "2027-02-28" });
+    await settle();
+    send.mockClear();
+    await tick(() => at("2027-03-31"));
+    await settle();
+    const topics = new Map(send.mock.calls.map(([, body, { topic }]) => [JSON.parse(body).body, topic!]));
+    expect([...topics.keys()].sort()).toEqual(["Power: $5.00", "Rent: $1,200.50"]);
+    expect(new Set(topics.values()).size).toBe(2);
+    for (const topic of topics.values()) expect(topic).toMatch(/^[\w-]{1,32}$/);
     listener.socket.close();
   });
 
   it("stops as soon as the payer or someone with a set share moves out, and the others are told", async () => {
     const cleo = await signUp(url, "Cleo");
-    await cleo.agent.post("/api/households/join").send({ inviteCode: home.inviteCode }).expect(200);
+    await join(cleo, home.inviteCode);
     await addBill({ [ana.id]: 5, [ben.id]: 5 }, { title: "Shared" });
     await addBill({ [cleo.id]: 5 }, { title: "Paid by Ben", paidBy: ben.id });
     await addBill({ [ana.id]: 5, [cleo.id]: 5, [ben.id]: 0 }, { title: "Nothing to do with Ben" });
@@ -136,7 +148,7 @@ describe("a bill that repeats", () => {
     await addDevice(ana);
     send.mockClear();
 
-    await ben.agent.post("/api/households/leave").send({}).expect(200);
+    await leave(ben);
     await settle();
     expect(pushes()).toEqual([expect.objectContaining({ title: "2 bills stopped repeating", kind: "expense" })]);
     expect(pushes()[0].body).toMatch(/Shared/);
@@ -144,7 +156,7 @@ describe("a bill that repeats", () => {
     const nextOn = async () => Object.fromEntries((await bills()).map((one) => [one.title, one.nextOn]));
     expect(await nextOn()).toEqual({ Shared: null, "Paid by Ben": null, "Nothing to do with Ben": "2027-02-28", Even: "2027-02-28" });
 
-    await tick(at("2027-02-28"));
+    await tick(() => at("2027-02-28"));
     const added = (await bills()).filter(({ date }) => date === "2027-02-28");
     expect(added.map(({ title }) => title).sort()).toEqual(["Even", "Nothing to do with Ben"]);
     for (const one of added) expect(Object.keys(shares(one)).sort()).toEqual([ana.id, cleo.id].sort());
@@ -159,16 +171,111 @@ describe("a bill that repeats", () => {
     expect((await stop(ben).expect(409)).body.message).toMatch(/does not repeat any more/);
 
     const other = await addBill({ [ben.id]: 5 });
-    await ana.agent.delete(`/api/expenses/${other.id}`).expect(200);
-    await tick(at("2027-06-01"));
+    await ana.agent.delete(`/api/expenses/${other.id}`).send({ repeats: true }).expect(200);
+    await tick(() => at("2027-06-01"));
     expect(await dates()).toEqual(["2027-01-31"]);
+  });
+
+  it("says so when a newer one has taken over from the one being deleted", async () => {
+    const { id } = await addBill({ [ben.id]: 5 });
+    const remove = (bill: string, repeats: boolean) => ben.agent.delete(`/api/expenses/${bill}`).send({ repeats });
+    // It was still the newest when they were asked, with "It also stops repeating".
+    await tick(() => at("2027-02-28"));
+    expect((await remove(id, true).expect(409)).body.message).toMatch(/does not repeat any more. If a newer one was just added, look there/);
+    expect(await dates()).toEqual(["2027-01-31", "2027-02-28"]);
+    // Old ones can go, and the series goes on without them.
+    await remove(id, false).expect(200);
+    await tick(() => at("2027-03-31"));
+    expect(await dates()).toEqual(["2027-02-28", "2027-03-31"]);
+    await ben.agent.delete(`/api/expenses/${id}`).send({}).expect(400);
   });
 
   it("does not add bills for days that had passed when it was made", async () => {
     await addBill({ [ben.id]: 5 }, { date: "2026-10-15" });
-    await tick(at("2027-01-31"));
+    await tick(() => at("2027-01-31"));
     expect(await dates()).toEqual(["2026-10-15"]);
     expect((await bills())[0].nextOn).toBe("2027-02-15");
+  });
+});
+
+describe("a bill that is due when people move", () => {
+  // The server was off, or could not reach the database, when its day came.
+  const due = { date: "2027-01-24", repeats: "weekly" };
+  const overdue = async (shares: Record<string, number>, more: object = {}) => {
+    itIsNow("2027-01-24");
+    await addBill(shares, { ...due, ...more });
+    itIsNow("2027-01-31", "10:00"); // an hour after it should have been there
+  };
+  const sharesOn = async (date: string, person = ana) => Object.values((await bills(person)).filter((one) => one.date === date)[0]?.splits.map((split: any) => split.userId) ?? []).sort();
+  const [both, newcomer] = [() => [ana.id, ben.id].sort(), async () => signUp(url, "Cleo")];
+
+  it("is for the people who lived there on the day, not for someone who has just joined", async () => {
+    await overdue({ [ana.id]: 45, [ben.id]: 45 }, evenly);
+    const cleo = await newcomer();
+    const line = connect(port, { Cookie: ben.cookie });
+    await line.opened;
+    await join(cleo, home.inviteCode);
+    expect(await sharesOn("2027-01-31")).toEqual(both());
+    await settle();
+    expect(line.received).toContainEqual({ type: "changed", what: "bills" });
+    line.socket.close();
+    await tick(() => at("2027-02-07"));
+    expect(await dates()).toEqual(["2027-01-24", "2027-01-31", "2027-02-07"]);
+    expect(await sharesOn("2027-02-07")).toHaveLength(3);
+  });
+
+  it("is still charged to someone who leaves, is removed, moves or closes their account", async () => {
+    const ways = {
+      leave: (person: Person) => leave(person),
+      removed: (person: Person) => removeMember(ana, person),
+      moves: (person: Person) => createHome(person),
+      account: (person: Person) => deleteAccount(person),
+    };
+    for (const [name, go] of Object.entries(ways)) {
+      itIsNow("2027-01-24");
+      const cleo = await newcomer();
+      home = await moveIn(ana, cleo);
+      await overdue({ [cleo.id]: 90 }, { title: "Set" });
+      await overdue({ [ana.id]: 45, [cleo.id]: 45 }, { title: "Even", ...evenly });
+      await go(cleo);
+      const all = await bills();
+      const last = (title: string) => all.filter((one) => one.title === title).map(({ date, nextOn, splits }) => [date, nextOn, splits.length]);
+      expect(last("Set"), name).toEqual([["2027-01-24", null, 1], ["2027-01-31", null, 1]]);
+      expect(last("Even"), name).toEqual([["2027-01-24", null, 2], ["2027-01-31", "2027-02-07", 2]]);
+    }
+  });
+
+  it("goes by the old clock when the time zone changes", async () => {
+    itIsNow("2027-01-24");
+    await addBill({ [ben.id]: 5 }, due);
+    // Half past nine in Toronto, and half past six in Vancouver.
+    itIsNow("2027-01-31", "09:30");
+    await ana.agent.patch("/api/households/current/time-zone").send({ timeZone: "America/Vancouver" }).expect(200);
+    expect(await dates()).toEqual(["2027-01-24", "2027-01-31"]);
+    await tick();
+    expect(await dates()).toHaveLength(2);
+  });
+
+  it("keeps everyone where they are when it cannot be added", async () => {
+    await overdue({ [ana.id]: 45, [ben.id]: 45 }, evenly);
+    const cleo = await newcomer();
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const changes: [Person, string, string, object][] = [
+      [cleo, "post", "households/join", { home: null, inviteCode: home.inviteCode }],
+      [ben, "post", "households/leave", { home: (home as any).id }],
+      [ben, "delete", "user", { home: (home as any).id, password: "correct-horse" }],
+      [ana, "delete", `households/members/${ben.id}`, { home: (home as any).id }],
+      [ana, "patch", "households/current/time-zone", { timeZone: "America/Vancouver" }],
+    ];
+    for (const [person, method, path, body] of changes) {
+      const spy = vi.spyOn(storage, "dueBills").mockRejectedValueOnce(new Error("no database"));
+      await (person.agent as any)[method](`/api/${path}`).send(body).expect(500);
+      spy.mockRestore();
+    }
+    const { members, timeZone } = (await ana.agent.get("/api/households/current")).body;
+    expect([members.map((member: any) => member.userId).sort(), timeZone]).toEqual([both(), ZONE]);
+    expect(await dates()).toEqual(["2027-01-24"]);
+    quiet.mockRestore();
   });
 });
 
@@ -178,7 +285,7 @@ describe("a chore that repeats", () => {
   const change = async (id: string, updates: object) => (await ben.agent.patch(`/api/chores/${id}`).send(updates).expect(200)).body;
   const add = async (more: object = {}) => {
     const chore = { title: "Bins", assignedTo: ben.id, dueDate: at("2027-02-01", "18:00"), repeats: "weekly", notes: "Both of them", subtasks: ["Green"], priority: "high", reminder: "1hour" };
-    return (await ana.agent.post("/api/chores").send({ ...chore, ...more }).expect(200)).body;
+    return (await ana.agent.post("/api/chores").send({ id: crypto.randomUUID(), ...chore, ...more }).expect(200)).body;
   };
   const due = (chore: any) => Object.values(wallTime(chore.dueDate, ZONE)).join(" ");
 
@@ -186,7 +293,7 @@ describe("a chore that repeats", () => {
     const next = { daily: "2027-02-02", weekly: "2027-02-08", biweekly: "2027-02-15", monthly: "2027-03-01" };
     for (const [repeats, date] of Object.entries(next)) {
       const first = await add({ repeats });
-      await tick(at("2027-01-31"));
+      await tick(() => at("2027-01-31"));
       expect(await open()).toHaveLength(1);
       itIsNow("2027-02-01", "20:00");
       expect(await change(first.id, { status: "done" })).toMatchObject({ status: "done", repeats: null });
@@ -232,9 +339,52 @@ describe("a chore that repeats", () => {
     expect(await chores()).toHaveLength(2);
   });
 
+  it("credits whoever did it, and not the person it was for", async () => {
+    const { id } = await add();
+    const who = async (chore = id) => (await chores()).filter((one) => one.id === chore).map(({ assignedUser, completedByUser }) => [assignedUser.firstName, completedByUser?.firstName ?? null])[0];
+    await ana.agent.patch(`/api/chores/${id}`).send({ status: "done" }).expect(200);
+    expect(await who()).toEqual(["Ben", "Ana"]);
+    expect(await who((await open())[0].id)).toEqual(["Ben", null]);
+    // Marking it again does not hand the credit over. Reopening takes it back.
+    await change(id, { status: "done" });
+    expect(await who()).toEqual(["Ben", "Ana"]);
+    await change(id, { status: "todo" });
+    expect(await who()).toEqual(["Ben", null]);
+    await change(id, { status: "done" });
+    expect(await who()).toEqual(["Ben", "Ben"]);
+    await leave(ben);
+    expect(await who()).toEqual(["Ben", "Ben"]);
+  });
+
+  it("stays for anyone when it was made for anyone, and reminds everyone at home", async () => {
+    const { id } = await add({ assignedTo: null });
+    await change(id, { status: "done" });
+    const [next] = await open();
+    expect(next).toMatchObject({ assignedTo: null, assignedUser: null, repeats: "weekly" });
+    await Promise.all([addDevice(ana), addDevice(ben)]);
+    send.mockClear();
+    await tick(() => at("2027-02-08", "17:00"));
+    expect(send.mock.calls.map(([{ endpoint }]) => endpoint.split("/")[3]).sort()).toEqual([ana.id, ben.id].sort());
+  });
+
+  it("says so when a newer one has taken over from the one being stopped or deleted", async () => {
+    const { id } = await add();
+    await change(id, { status: "done" });
+    for (const request of [ana.agent.patch(`/api/chores/${id}`).send({ repeats: null }), ana.agent.delete(`/api/chores/${id}`).send({ repeats: true })]) {
+      expect((await request.expect(409)).body.message).toMatch(/does not repeat any more. If a newer one was just added, look there/);
+    }
+    expect(await open()).toEqual([expect.objectContaining({ repeats: "weekly" })]);
+    // Reopened in the meantime, so deleting it would end the series, which the question did not say.
+    await change(id, { status: "todo" });
+    expect((await ana.agent.delete(`/api/chores/${id}`).send({ repeats: false }).expect(409)).body.message).toMatch(/repeats again/);
+    await change(id, { status: "done" });
+    await ana.agent.delete(`/api/chores/${id}`).send({ repeats: false }).expect(200);
+    expect(await chores()).toEqual([expect.objectContaining({ repeats: "weekly", status: "todo" })]);
+  });
+
   it("needs a due date", async () => {
     for (const wrong of [{ repeats: "weekly" }, { reminder: "1day" }]) {
-      const { body } = await ana.agent.post("/api/chores").send({ title: "Mop", ...wrong }).expect(400);
+      const { body } = await ana.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Mop", ...wrong }).expect(400);
       expect(body.message).toBe("Choose a due date first");
     }
     await ana.agent.patch(`/api/chores/${(await add()).id}`).send({ dueDate: null }).expect(400);
@@ -243,7 +393,7 @@ describe("a chore that repeats", () => {
   it("goes to anyone when its person moves out, and what they finished keeps their name", async () => {
     const [done, left] = [await add({ title: "Done", repeats: null }), await add({ title: "Left" })];
     await change(done.id, { status: "done" });
-    await ben.agent.post("/api/households/leave").send({}).expect(200);
+    await leave(ben);
     const who = async () => Object.fromEntries((await chores()).map((chore) => [chore.title, chore.assignedUser?.firstName ?? null]));
     expect(await who()).toEqual({ Done: "Ben", Left: null });
 
@@ -257,11 +407,11 @@ describe("a chore that repeats", () => {
 
 describe("an event that repeats", () => {
   it("is stored once, and has to end before it starts again", async () => {
-    const event = { title: "Yoga", startDate: at("2027-02-01", "19:00"), endDate: at("2027-02-01", "20:00"), repeats: "daily" };
+    const event = { id: crypto.randomUUID(), title: "Yoga", startDate: at("2027-02-01", "19:00"), endDate: at("2027-02-01", "20:00"), repeats: "daily" };
     await ana.agent.post("/api/calendar").send(event).expect(200);
-    await tick(at("2027-02-20"));
+    await tick(() => at("2027-02-20"));
     expect((await ana.agent.get("/api/calendar")).body).toHaveLength(1);
-    const { body } = await ana.agent.post("/api/calendar").send({ ...event, endDate: at("2027-02-02", "19:01") }).expect(400);
+    const { body } = await ana.agent.post("/api/calendar").send({ ...event, id: crypto.randomUUID(), endDate: at("2027-02-02", "19:01") }).expect(400);
     expect(body.message).toBe("It is still going on when it starts again");
   });
 });

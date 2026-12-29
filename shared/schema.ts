@@ -18,7 +18,7 @@ import { z } from "zod";
 import { nanoid } from "nanoid";
 import { billRepeats, choreRepeats, eventRepeats, isCityZone, isTimeZone, reminders as reminderChoices } from "./dates";
 import { formatCents, parseHundredths, splitTypes, toCents } from "./money";
-import { MAX_MESSAGE, moment, pushKinds, title, typedListingSchema, updateUserSchema } from "./rules";
+import { freeInOrder, MAX_MESSAGE, moment, pushKinds, title, typedListingSchema, updateUserSchema } from "./rules";
 
 // In the browser, import these from ./rules, so the tables are not downloaded too.
 export * from "./rules";
@@ -44,14 +44,8 @@ export const users = pgTable("users", {
   lastName: varchar("last_name"),
   profileImageUrl: varchar("profile_image_url"),
   profileColor: varchar("profile_color").default('blue'),
-  verified: boolean("verified").default(false),
-  verificationToken: varchar("verification_token"),
-  phoneNumber: varchar("phone_number"),
-  dateOfBirth: date("date_of_birth"),
-  idVerified: boolean("id_verified").default(false),
   wasKickedFromHousehold: boolean("was_kicked_from_household").default(false),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // The one link someone can use to choose a new password. Asking again replaces it.
@@ -61,18 +55,19 @@ export const passwordResets = pgTable("password_resets", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
 
+// Photos in the photo storage that nobody uses, or that are still being saved. The timer removes them.
+export const unusedPhotos = pgTable("unused_photos", {
+  url: varchar("url").primaryKey(),
+  removeAfter: timestamp("remove_after", { withTimezone: true }).notNull(),
+});
+
 // Households table
 export const households = pgTable("households", {
   id: uuid("id").primaryKey().defaultRandom(),
   name: varchar("name", { length: 255 }).notNull(),
   inviteCode: varchar("invite_code", { length: 8 }).unique().notNull(),
-  createdBy: varchar("created_by").references(() => users.id).notNull(),
   timeZone: varchar("time_zone").notNull(), // decides what day and what time it is at home
-  rentAmount: decimal("rent_amount", { precision: 10, scale: 2 }),
-  rentDueDay: integer("rent_due_day"),
-  currency: varchar("currency", { length: 3 }).default("USD"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // Household members
@@ -86,25 +81,27 @@ export const householdMembers = pgTable("household_members", {
 
 // Chores table
 export const chores = pgTable("chores", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id: uuid("id").primaryKey().defaultRandom(), // made by the form, like the id of a bill
   householdId: uuid("household_id").references(() => households.id).notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   description: text("description"),
   status: varchar("status", { enum: ["todo", "doing", "done"] }).default("todo").notNull(),
   assignedTo: varchar("assigned_to").references(() => users.id),
   dueDate: timestamp("due_date", { withTimezone: true }),
+  allDay: boolean("all_day").default(false).notNull(), // due on a day, at no time in particular
   // Only the newest chore of a series repeats. Finishing it hands this on to the next one.
   repeats: varchar("repeats", { enum: choreRepeats }),
   repeatsFrom: timestamp("repeats_from", { withTimezone: true }), // the first due date, which every later one is counted from
   previousId: uuid("previous_id").unique().references((): AnyPgColumn => chores.id, { onDelete: "set null" }),
-  streak: integer("streak").default(0),
   completedAt: timestamp("completed_at", { withTimezone: true }), // set by the server when it becomes done
+  completedBy: varchar("completed_by").references(() => users.id), // whoever marked it as done
   priority: varchar("priority", { enum: ["low", "medium", "high", "urgent"] }).default("medium").notNull(),
   category: varchar("category").default("general"), // general, cleaning, cooking, maintenance, shopping, finance
   estimatedDuration: integer("estimated_duration"), // in minutes
   notes: text("notes"),
   subtasks: text("subtasks").array(), // array of subtask strings
   reminder: varchar("reminder", { enum: reminderChoices }),
+  draft: varchar("draft"), // see expenses
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -125,8 +122,10 @@ export const expenses = pgTable("expenses", {
   repeats: varchar("repeats", { enum: billRepeats }),
   repeatsFrom: date("repeats_from"), // the first date, which every later one is counted from
   nextOn: date("next_on"),
+  // A fingerprint of what the form sent, to tell the same draft saved again from one that was changed.
+  // Empty for what the server adds by itself.
+  draft: varchar("draft"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index("idx_expenses_next_on").on(table.nextOn)]);
 
 // Expense splits
@@ -141,13 +140,13 @@ export const expenseSplits = pgTable("expense_splits", {
 
 // Calendar events
 export const calendarEvents = pgTable("calendar_events", {
-  id: uuid("id").primaryKey().defaultRandom(),
+  id: uuid("id").primaryKey(), // made by the form, like the id of a bill
   householdId: uuid("household_id").references(() => households.id).notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   description: text("description"),
   startDate: timestamp("start_date", { withTimezone: true }).notNull(),
   endDate: timestamp("end_date", { withTimezone: true }),
-  color: varchar("color").default("#007AFF"),
+  color: varchar("color"), // such as #3B82F6
   type: varchar("type"), // rent, utility, social, chore, bill, meeting, personal, other
   location: text("location"),
   attendees: text("attendees").array(), // array of user IDs
@@ -156,6 +155,7 @@ export const calendarEvents = pgTable("calendar_events", {
   allDay: boolean("all_day").default(false),
   notes: text("notes"),
   createdBy: varchar("created_by").references(() => users.id).notNull(),
+  draft: varchar("draft"), // see expenses
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -166,6 +166,7 @@ export const reminders = pgTable("reminders", {
   eventId: uuid("event_id").unique().references(() => calendarEvents.id, { onDelete: "cascade" }),
   startsAt: timestamp("starts_at", { withTimezone: true }).notNull(), // too late to remind anyone after this
   sendAt: timestamp("send_at", { withTimezone: true }).notNull(),
+  sentTo: text("sent_to").array().default([]).notNull(), // the devices that have this one already, while others are tried again
 }, (table) => [index("idx_reminders_send_at").on(table.sendAt)]);
 
 // Messages table
@@ -174,22 +175,6 @@ export const messages = pgTable("messages", {
   householdId: uuid("household_id").references(() => households.id).notNull(),
   userId: varchar("user_id").references(() => users.id).notNull(),
   content: text("content").notNull(),
-  type: varchar("type").default("text"), // text, system, attachment
-  linkedTo: varchar("linked_to"), // bill_id, chore_id, event_id, grocery_id
-  linkedType: varchar("linked_type"), // bill, chore, event, grocery
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
-// Shopping list items
-export const shoppingItems = pgTable("shopping_items", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  householdId: uuid("household_id").references(() => households.id).notNull(),
-  name: varchar("name", { length: 255 }).notNull(),
-  quantity: integer("quantity").default(1),
-  completed: boolean("completed").default(false),
-  completedBy: varchar("completed_by").references(() => users.id),
-  completedAt: timestamp("completed_at", { withTimezone: true }),
-  createdBy: varchar("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -203,8 +188,7 @@ export const pushSubscriptions = pgTable("push_subscriptions", {
   p256dhKey: text("p256dh_key").notNull(),
   authKey: text("auth_key").notNull(),
   kinds: text("kinds", { enum: pushKinds }).array().notNull(), // what this device wants to hear about
-  isActive: boolean("is_active").default(true).notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  lastUsedAt: timestamp("last_used_at", { withTimezone: true }).defaultNow().notNull(), // when the app last started on it
 }, (table) => [
   index("idx_push_subscriptions_user_id").on(table.userId),
 ]);
@@ -232,12 +216,9 @@ export const roommateListings = pgTable("roommate_listings", {
   lifestylePreferences: text("lifestyle_preferences").array(), // ["non_smoking", "pet_friendly", "vegetarian", etc.]
   amenities: text("amenities").array(),
   contactInfo: text("contact_info"),
-  verified: boolean("verified").default(false).notNull(), // Student verification status
-  isActive: boolean("is_active").default(true).notNull(),
   featured: boolean("featured").default(false).notNull(),
   createdBy: text("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 const bytea = customType<{ data: Buffer; driverData: Uint8Array }>({
@@ -258,12 +239,16 @@ export const insertHouseholdSchema = createInsertSchema(households, {
   name: z.string().trim().min(1, "Household name is required").max(255),
   // Some browsers do not know where they are, and that should not keep anyone from moving in.
   timeZone: z.string().transform((zone) => (isTimeZone(zone) ? zone : "UTC")),
-}).omit({
-  id: true,
-  inviteCode: true,
-  createdBy: true,
-  createdAt: true,
-  updatedAt: true,
+}).pick({ name: true, timeZone: true });
+
+/**
+ * For every way out of a household. It names the one that was on the screen when they said yes, or null
+ * for none, because the answer only counts there, however late it arrives.
+ */
+export const moveSchema = z.object({
+  home: z.uuid("Refresh the app and try again").nullable(),
+  /** They know that the household is deleted when nobody else lives there. */
+  confirmDelete: z.boolean().optional(),
 });
 
 export const changeTimeZoneSchema = z.object({ timeZone: z.string().refine(isCityZone, "Choose a time zone from the list") });
@@ -281,15 +266,18 @@ const money = z.union([z.string(), z.number()]).transform((value, ctx) => {
 const typedIn = { timeZone: z.string().refine(isTimeZone, "There is no such time zone").optional() };
 
 export const insertChoreSchema = createInsertSchema(chores, {
+  id: z.uuid(),
   title,
   dueDate: moment.nullish(),
   assignedTo: z.string().nullish().transform((id) => (id === "" ? null : id)),
 }).pick({
+  id: true,
   title: true,
   description: true,
   status: true,
   assignedTo: true,
   dueDate: true,
+  allDay: true,
   repeats: true,
   priority: true,
   category: true,
@@ -298,7 +286,7 @@ export const insertChoreSchema = createInsertSchema(chores, {
   subtasks: true,
   reminder: true,
 }).extend(typedIn).strict();
-export const updateChoreSchema = insertChoreSchema.partial();
+export const updateChoreSchema = insertChoreSchema.omit({ id: true }).partial();
 
 export const insertExpenseSchema = createInsertSchema(expenses, {
   id: z.uuid(),
@@ -337,11 +325,14 @@ export const createExpenseRequestSchema = z.strictObject({
 });
 
 export const insertCalendarEventSchema = createInsertSchema(calendarEvents, {
+  id: z.uuid(),
   title,
   startDate: moment,
   endDate: moment.nullish(),
   attendees: z.array(z.string()).max(100).nullish(),
+  color: z.string().regex(/^#[0-9a-f]{6}$/i, "Choose a color from the list").nullish(),
 }).pick({
+  id: true,
   title: true,
   description: true,
   startDate: true,
@@ -382,8 +373,7 @@ export const insertRoommateListingSchema = createInsertSchema(roommateListings, 
   lifestylePreferences: true,
   amenities: true,
   contactInfo: true,
-}).strict();
-export const updateRoommateListingSchema = insertRoommateListingSchema.partial();
+}).strict().refine(...freeInOrder);
 
 export const insertPushSubscriptionSchema = z.object({
   endpoint: z.url({ protocol: /^https$/ }).max(2000),
@@ -400,13 +390,17 @@ export type UpdateUser = z.infer<typeof updateUserSchema>;
 
 // What other people may see. Anything not listed here stays on the server.
 export type PublicUser = Pick<User, "id" | "firstName" | "lastName" | "profileImageUrl" | "profileColor">;
-export type HouseholdUser = PublicUser & Pick<User, "email">;
+/** On things a household shares, which stay after someone has gone. */
+export type SharedUser = PublicUser & { hasLeftApp: boolean };
+/** Someone who lives there now. Nobody else gets to see an email. */
+export type MemberUser = PublicUser & Pick<User, "email">;
 // What someone may see about themselves.
-export type SessionUser = Omit<Account, "password" | "verificationToken">;
+export type SessionUser = Omit<Account, "password">;
 export type Debt = { user: PublicUser; owesYou: number; youOwe: number };
 
 export type Household = typeof households.$inferSelect;
 export type InsertHousehold = z.infer<typeof insertHouseholdSchema>;
+export type MoveRequest = z.infer<typeof moveSchema>;
 export type HouseholdMember = typeof householdMembers.$inferSelect;
 export type Chore = typeof chores.$inferSelect;
 export type InsertChore = z.infer<typeof insertChoreSchema>;
@@ -421,14 +415,14 @@ export type Message = typeof messages.$inferSelect;
 export type RoommateListing = typeof roommateListings.$inferSelect;
 
 // What the API answers with, once other people's details are cut down to the lists above.
-export type HouseholdDetails = Household & { members: (HouseholdMember & { user: HouseholdUser })[] };
-export type ChoreDetails = Chore & { assignedUser: HouseholdUser | null };
+export type HouseholdDetails = Household & { members: (HouseholdMember & { user: MemberUser })[] };
+export type ChoreDetails = Chore & { assignedUser: SharedUser | null; completedByUser: SharedUser | null };
 export type ExpenseDetails = Expense & {
-  paidByUser: HouseholdUser;
-  splits: (ExpenseSplit & { user: HouseholdUser })[];
+  paidByUser: SharedUser;
+  splits: (ExpenseSplit & { user: SharedUser })[];
 };
-export type CalendarEventDetails = CalendarEvent & { creator: HouseholdUser };
-export type MessageDetails = Message & { user: HouseholdUser };
+export type CalendarEventDetails = CalendarEvent & { creator: SharedUser };
+export type MessageDetails = Message & { user: SharedUser };
 export type ListingDetails = RoommateListing & {
   creator: PublicUser | null;
   /** The address of each photo. */
@@ -438,6 +432,5 @@ export type ListingDetails = RoommateListing & {
 export type Sent<T> = T extends Date ? string : T extends object ? { [K in keyof T]: Sent<T[K]> } : T;
 
 export type InsertRoommateListing = z.infer<typeof insertRoommateListingSchema>;
-export type UpdateRoommateListing = z.infer<typeof updateRoommateListingSchema>;
 export type PushSubscriptionRow = typeof pushSubscriptions.$inferSelect;
 export type InsertPushSubscription = z.infer<typeof insertPushSubscriptionSchema>;

@@ -25,7 +25,7 @@ export async function signUp(url: string, firstName: string) {
   agent.set("X-Forwarded-For", newAddress());
   const res = await agent
     .post("/api/register")
-    .send({ email, password: "correct-horse", firstName, lastName: "Tester", phoneNumber: "555-0100", dateOfBirth: "1999-01-02" })
+    .send({ email, password: "correct-horse", firstName, lastName: "Tester" })
     .expect(201);
   const cookie = res.headers["set-cookie"][0].split(";")[0];
   return { agent, cookie, email, id: res.body.id as string };
@@ -33,10 +33,30 @@ export async function signUp(url: string, firstName: string) {
 
 export type Person = Awaited<ReturnType<typeof signUp>>;
 
+/** The home on someone's screen, or null. The app sends it along with everything that moves them. */
+export async function homeOf({ agent }: Person): Promise<string | null> {
+  const { status, body } = await agent.get("/api/households/current");
+  return status === 200 ? body.id : null;
+}
+
+// Every way to move, as the app does it. The last thing is the answer it should get.
+export const createHome = async (person: Person, more: object = {}, status = 200) =>
+  person.agent.post("/api/households").send({ name: "Maple Street", timeZone: ZONE, home: await homeOf(person), ...more }).expect(status);
+export const join = async (person: Person, inviteCode: string, more: object = {}, status = 200) =>
+  person.agent.post("/api/households/join").set("X-Forwarded-For", newAddress()).send({ inviteCode, home: await homeOf(person), ...more }).expect(status);
+export const leave = async (person: Person, more: object = {}, status = 200) =>
+  person.agent.post("/api/households/leave").send({ home: await homeOf(person), ...more }).expect(status);
+export const removeMember = async (admin: Person, member: Person, status = 200) =>
+  admin.agent.delete(`/api/households/members/${member.id}`).send({ home: await homeOf(admin) }).expect(status);
+export const deleteHome = async (person: Person, status = 200) =>
+  person.agent.delete("/api/households/current").send({ home: await homeOf(person) }).expect(status);
+export const deleteAccount = async (person: Person, more: object = {}, status = 200) =>
+  person.agent.delete("/api/user").send({ password: "correct-horse", home: await homeOf(person), ...more }).expect(status);
+
 /** Moves two people into a new home, wherever they lived before. */
 export async function moveIn(admin: Person, member: Person): Promise<{ id: string; inviteCode: string }> {
-  const { body } = await admin.agent.post("/api/households").send({ name: "Maple Street", timeZone: ZONE, confirmDelete: true }).expect(200);
-  await member.agent.post("/api/households/join").set("X-Forwarded-For", newAddress()).send({ inviteCode: body.inviteCode, confirmDelete: true }).expect(200);
+  const { body } = await createHome(admin, { confirmDelete: true });
+  await join(member, body.inviteCode, { confirmDelete: true });
   return body;
 }
 

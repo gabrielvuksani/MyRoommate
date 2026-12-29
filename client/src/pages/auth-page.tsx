@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { loginSchema, registerSchema } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
-import { checkPhoto } from "@/lib/avatars";
+import { shrinkAvatar } from "@/lib/avatars";
 import { AuthCard, authButton, authLink, PasswordInput, passwordStyle } from "@/components/auth-card";
 import { ErrorNote } from "@/components/error-note";
 import { Field, focusFirstProblem } from "@/components/field";
@@ -24,7 +24,8 @@ export default function AuthPage() {
   const { loginMutation, registerMutation } = useAuth();
   const [isLogin, setIsLogin] = useState(true);
   const [form, setForm] = useState(emptyForm);
-  const [photo, setPhoto] = useState<File | null>(null);
+  const [photo, setPhoto] = useState<Blob | null>(null);
+  const [isPreparing, setIsPreparing] = useState(false);
   const [photoProblem, setPhotoProblem] = useState("");
   const [problems, setProblems] = useState<Partial<Record<FormField, string>>>({});
   const mutation = isLogin ? loginMutation : registerMutation;
@@ -41,13 +42,15 @@ export default function AuthPage() {
     if (mutation.isError) mutation.reset();
   };
 
-  const choosePhoto = (file: File | null) => {
+  const choosePhoto = async (file: File | null) => {
+    setPhotoProblem("");
+    setIsPreparing(true);
     try {
-      setPhoto(file && checkPhoto(file));
-      setPhotoProblem("");
+      setPhoto(file && (await shrinkAvatar(file)));
     } catch (error) {
       setPhotoProblem((error as Error).message);
     }
+    setIsPreparing(false);
   };
 
   const handleSubmit = (event: FormEvent) => {
@@ -105,6 +108,7 @@ export default function AuthPage() {
               email={form.email}
               profileColor={form.profileColor}
               profileImage={photo}
+              isPreparing={isPreparing}
               onColorChange={(color) => update("profileColor", color)}
               onImageChange={choosePhoto}
             />
@@ -133,7 +137,7 @@ export default function AuthPage() {
           </>
         )}
 
-        <button type="submit" disabled={mutation.isPending} className={authButton}>
+        <button type="submit" disabled={mutation.isPending || isPreparing} className={authButton}>
           {mutation.isPending ? "Please wait…" : isLogin ? "Sign In" : "Create Account"}
         </button>
       </form>
@@ -145,7 +149,7 @@ export default function AuthPage() {
             setIsLogin(!isLogin);
             setProblems({});
             setForm({ ...emptyForm, email: form.email });
-            choosePhoto(null);
+            void choosePhoto(null);
             mutation.reset();
           }}
           className="text-sm rounded-lg px-3 min-h-11"

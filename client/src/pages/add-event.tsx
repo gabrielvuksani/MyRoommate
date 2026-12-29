@@ -4,8 +4,8 @@ import { Bell, Calendar, Clock, FileText, MapPin, Users } from "lucide-react";
 import { useLocation, useSearch } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import {
-  addMinutes, eventRepeats, isDay, minutesBetween, momentAt, nextEventMoment, NO_TIME, outlastsRepeat, reminderMoment, reminderName, reminders,
-  repeatName, wallTime, type Reminder, type Repeats, type WallTime,
+  addMinutes, DAY_END, endAfter, eventRepeats, isDay, minutesBetween, momentAt, nextEventMoment, outlastsRepeat, reminderMoment, reminderName,
+  reminders, repeatName, wallTime, type Reminder, type Repeats, type WallTime,
 } from "@shared/dates";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
 import { useReminderProblem } from "@/hooks/use-reminder-problem";
@@ -13,9 +13,10 @@ import { eventTypes } from "@/lib/categories";
 import { refresh } from "@/lib/live";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
+import { homeClock } from "@/lib/time-zones";
 import BackButton from "@/components/back-button";
 import { Choice } from "@/components/choice";
-import { Field, focusFirstProblem, inputClass } from "@/components/field";
+import { Field, FieldError, focusFirstProblem, inputClass } from "@/components/field";
 import { FormSection } from "@/components/form-section";
 import { SubmitBar } from "@/components/submit-bar";
 import { Switch } from "@/components/ui/switch";
@@ -36,6 +37,8 @@ export function AddEvent() {
   const reminderProblem = useReminderProblem("calendar");
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const [triedToSave, setTriedToSave] = useState(false);
+  // One id for this draft. If an answer gets lost and it is saved again, it is still one event.
+  const [id] = useState(() => crypto.randomUUID());
 
   const [start, setStart] = useState<WallTime>(() => ({ date: isDay(chosenDay) ? chosenDay : today, time: wallTime(new Date(), zone).time }));
   const [end, setEnd] = useState<WallTime>(() => addMinutes(start, 60)!);
@@ -46,7 +49,8 @@ export function AddEvent() {
     allDay: false,
     location: "",
     type: "meeting",
-    attendees: [user.id],
+    // With their names, because someone may move out before this is saved.
+    guests: { [user.id]: formatShortName(user.firstName, user.email) } as Record<string, string>,
     repeats: "none",
     reminder: "15min",
     color: "#3B82F6",
@@ -91,17 +95,31 @@ export function AddEvent() {
   const isComplete = !startMissing && !endTimeMissing && !endDayWrong;
   const repeats = event.repeats === "none" ? null : (event.repeats as Repeats);
   const reminder = event.reminder === "none" ? null : (event.reminder as Reminder);
-  const times = () => ({
-    startDate: momentAt(event.allDay ? { ...start, time: "00:00" } : start, zone),
-    endDate: hasEnd ? momentAt(event.allDay ? { ...end, time: NO_TIME } : end, zone) : null,
-  });
+  const times = () => {
+    const startDate = momentAt(event.allDay ? { ...start, time: "00:00" } : start, zone);
+    return { startDate, endDate: hasEnd ? endAfter(startDate, momentAt(event.allDay ? { ...end, time: DAY_END } : end, zone)) : null };
+  };
   const lastsTooLong = isComplete && !endsEarly && outlastsRepeat({ ...times(), repeats }, zone);
   const nextMoment = isComplete ? nextEventMoment({ ...times(), repeats, allDay: event.allDay }, new Date(), zone) : null;
-  const isTooLate = !!reminder && !!nextMoment && reminderMoment(nextMoment, reminder, zone) <= new Date();
+  // With no next time at all, it has already taken place.
+  const isTooLate = !!reminder && isComplete && (!nextMoment || reminderMoment(nextMoment, reminder, zone) <= new Date());
+  const clockNote = homeClock(zone, isComplete ? times().startDate : new Date());
+
+  const livesHere = new Set(members.map((member) => member.userId));
+  const choices = [
+    ...members.map((member) => ({ userId: member.userId, name: formatShortName(member.user.firstName, member.user.email) })),
+    ...Object.entries(event.guests).filter(([userId]) => !livesHere.has(userId)).map(([userId, name]) => ({ userId, name })),
+  ];
+  const someoneLeft = choices.length > members.length;
+  const changeGuest = (userId: string, name: string) => {
+    const { [userId]: isGoing, ...others } = event.guests;
+    update({ guests: isGoing ? others : { ...others, [userId]: name } });
+  };
 
   const createMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", "/api/calendar", {
+        id,
         title: event.title,
         description: event.description.trim(),
         ...times(),
@@ -112,7 +130,7 @@ export function AddEvent() {
         repeats,
         reminder,
         color: event.color,
-        attendees: event.attendees,
+        attendees: Object.keys(event.guests),
         notes: event.notes.trim(),
       }),
     onSuccess: () => {
@@ -122,7 +140,7 @@ export function AddEvent() {
   });
   const save = () => {
     setTriedToSave(true);
-    if (event.title.trim() && isComplete && !endsEarly && !lastsTooLong) createMutation.mutate();
+    if (event.title.trim() && isComplete && !endsEarly && !lastsTooLong && !someoneLeft) createMutation.mutate();
     else focusFirstProblem();
   };
 
@@ -180,7 +198,7 @@ export function AddEvent() {
             {(field) => <input {...field} type="date" value={start.date} onChange={(e) => changeStart({ date: e.target.value })} className={inputClass} />}
           </Field>
           {!event.allDay && (
-            <Field label="Start Time" error={triedToSave && !start.time && "Choose a time"}>
+            <Field label="Start Time" error={triedToSave && !start.time && "Choose a time"} hint={clockNote}>
               {(field) => <input {...field} type="time" value={start.time} onChange={(e) => changeStart({ time: e.target.value })} className={inputClass} />}
             </Field>
           )}
@@ -188,7 +206,7 @@ export function AddEvent() {
             {(field) => <input {...field} type="date" value={end.date} onChange={(e) => changeEnd({ date: e.target.value })} className={inputClass} />}
           </Field>
           {!event.allDay && hasEnd && (
-            <Field label="End Time" error={triedToSave && endTimeMissing && "Choose a time, or clear the end date"}>
+            <Field label="End Time" error={triedToSave && endTimeMissing && "Choose a time, or clear the end date"} hint={clockNote}>
               {(field) => <input {...field} type="time" value={end.time} onChange={(e) => changeEnd({ time: e.target.value })} className={inputClass} />}
             </Field>
           )}
@@ -212,27 +230,35 @@ export function AddEvent() {
         <FormSection Icon={Users} color="from-purple-500 to-pink-500" title="Attendees" text="Who's attending?">
           <fieldset className="space-y-3">
             <legend className="sr-only">Attendees</legend>
-            {members.map((member) => {
-              const isGoing = event.attendees.includes(member.userId);
+            {choices.map(({ userId, name }) => {
+              const isGoing = userId in event.guests;
+              const hasLeft = !livesHere.has(userId);
               return (
                 <label
-                  key={member.userId}
+                  key={userId}
                   className="flex items-center space-x-3 p-3 rounded-xl cursor-pointer"
-                  style={{ background: "var(--surface-secondary)", border: `1px solid ${isGoing ? "var(--primary)" : "var(--border-strong)"}` }}
+                  style={{ background: "var(--surface-secondary)", border: `1px solid ${hasLeft ? "var(--negative)" : isGoing ? "var(--primary)" : "var(--border-strong)"}` }}
                 >
                   <input
                     type="checkbox"
                     checked={isGoing}
-                    onChange={() =>
-                      update({ attendees: isGoing ? event.attendees.filter((id) => id !== member.userId) : [...event.attendees, member.userId] })
-                    }
+                    onChange={() => changeGuest(userId, name)}
+                    aria-invalid={hasLeft}
+                    aria-describedby={hasLeft ? "guest-left" : undefined}
                     className="w-5 h-5"
                     style={{ accentColor: "var(--primary)" }}
                   />
-                  <span style={{ color: "var(--text-primary)" }}>{formatShortName(member.user.firstName, null, member.user.email)}</span>
+                  <span style={{ color: "var(--text-primary)" }}>
+                    {name}
+                    {hasLeft && " (moved out)"}
+                  </span>
                 </label>
               );
             })}
+            {someoneLeft && <FieldError id="guest-left">Untick whoever has moved out to save this</FieldError>}
+            {Object.keys(event.guests).length === 0 && (
+              <p role="status" className="text-xs" style={{ color: "var(--text-secondary)" }}>With nobody ticked, it is for everyone at home</p>
+            )}
           </fieldset>
         </FormSection>
 

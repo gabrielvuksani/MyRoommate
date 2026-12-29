@@ -1,6 +1,6 @@
 import { addDays, daysBetween, occurrences, repeatName, wallTime, type Occasion, type Repeats } from "@shared/dates";
 
-/** For people without a household. Everything at home uses the home's zone, see useHomeZone. */
+/** For people without a household. Everything at home uses the home's zone, see useHomeTime. */
 export const deviceZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** Writes a day, such as "Jan 5", the same way wherever the person is. */
@@ -45,7 +45,8 @@ export function dueLabel(day: string, today: string): string {
 
 export function pastLabel(day: string, today: string): string {
   const days = daysBetween(day, today);
-  if (days <= 0) return "Today";
+  if (days < 0) return writeDate(day, today); // a bill can be added before its day
+  if (days === 0) return "Today";
   if (days === 1) return "Yesterday";
   return days < 7 ? `${days} days ago` : writeDate(day, today);
 }

@@ -1,5 +1,4 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "crypto";
-import path from "path";
 import { promisify } from "util";
 import type { Express, Request, RequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
@@ -9,7 +8,7 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { z } from "zod";
 import {
-  forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema, updateUserSchema, type Account, type SessionUser,
+  forgotPasswordSchema, loginSchema, moveSchema, registerSchema, resetPasswordSchema, updateUserSchema, type Account, type SessionUser,
 } from "@shared/schema";
 import { config } from "./config";
 import { sendEmail } from "./email";
@@ -18,8 +17,8 @@ import { found, isAuthenticated, route } from "./http";
 import { movedOut } from "./news";
 import { announce, disconnectSession, disconnectUser } from "./realtime";
 import { storage } from "./storage";
-import { deleteImageByUrl, uploadImage } from "./supabase";
-import { imageUpload } from "./uploads";
+import { photoAddress, storesPhotos, uploadPhoto } from "./supabase";
+import { photosIn, takePhotos } from "./uploads";
 
 declare global {
   namespace Express {
@@ -47,7 +46,7 @@ async function comparePasswords(supplied: string, stored: string) {
 const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
 
 function toSessionUser(user: Account): SessionUser {
-  const { password: _password, verificationToken: _token, ...rest } = user;
+  const { password: _password, ...rest } = user;
   return rest;
 }
 
@@ -165,10 +164,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
       password: await hashPassword(data.password),
       firstName: data.firstName,
       lastName: data.lastName,
-      phoneNumber: data.phoneNumber || null,
-      dateOfBirth: data.dateOfBirth || null,
       profileColor: data.profileColor,
-      verified: true, // There is no email check yet.
     });
     if (!user) throw new HttpError(400, "Email already registered");
     await signIn(req, user);
@@ -225,13 +221,11 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
   }));
 
   app.delete("/api/user", signInLimit, isAuthenticated, route(async (req, res) => {
-    const body = z.object({ password: z.string().min(1, "Enter your password"), confirmDelete: z.boolean().optional() }).parse(req.body);
+    const { password, ...move } = moveSchema.extend({ password: z.string().min(1, "Enter your password") }).parse(req.body);
     const user = found(await storage.getUser(req.user!.id), "User");
-    if (!(await comparePasswords(body.password, user.password))) throw new HttpError(403, "That is not your password");
-    const { left, photo } = await storage.deleteAccount(user.id, body.confirmDelete);
-    movedOut(user.id, left);
+    if (!(await comparePasswords(password, user.password))) throw new HttpError(403, "That is not your password");
+    movedOut(user.id, await storage.deleteAccount(user.id, move));
     await signOut(req);
-    if (photo) await deleteImageByUrl(photo);
     res.json({ success: true });
   }));
 
@@ -249,27 +243,30 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     res.json(toSessionUser(updated));
   }));
 
-  app.post("/api/user/profile-image", isAuthenticated, imageUpload.single("profileImage"), route(async (req, res) => {
-    if (!req.file) throw new HttpError(400, "No image file provided");
-    const fileName = `profiles/${req.user!.id}-${nanoid()}${path.extname(req.file.originalname)}`;
-    const url = await uploadImage(req.file.buffer, fileName, req.file.mimetype);
-    if (!url) throw new HttpError(503, "The photo could not be saved. Please try again.");
+  // Profile photos. The app only offers them when this server can keep them.
+  app.get("/api/user/profile-image", (_req, res) => res.json({ available: storesPhotos }));
 
-    const updated = await storage.updateUser(req.user!.id, { profileImageUrl: url });
-    if (!updated) {
-      await deleteImageByUrl(url); // The account was deleted while this was on its way.
-      throw new HttpError(401, "Please sign in again");
+  app.post("/api/user/profile-image", isAuthenticated, takePhotos("profileImage", 1), route(async (req, res) => {
+    const [photo] = photosIn(req);
+    if (!photo) throw new HttpError(400, "No image file provided");
+    if (!storesPhotos) throw new HttpError(503, "This server cannot keep profile photos.");
+    const name = `profiles/${req.user!.id}-${nanoid()}.jpg`;
+    const url = photoAddress(name);
+    await storage.photoIsComing(url);
+    try {
+      await uploadPhoto(name, photo);
+    } catch (error) {
+      console.error("Could not upload a photo:", (error as Error).message);
+      throw new HttpError(503, "The photo could not be saved. Please try again.");
     }
-    if (req.user!.profileImageUrl) await deleteImageByUrl(req.user!.profileImageUrl);
+    const updated = await storage.setProfilePhoto(req.user!.id, url);
+    if (!updated) throw new HttpError(401, "Please sign in again"); // The account was deleted while this was on its way.
     await announceMe(updated.id);
     res.json(toSessionUser(updated));
   }));
 
   app.delete("/api/user/profile-image", isAuthenticated, route(async (req, res) => {
-    const previous = req.user!.profileImageUrl;
-    if (!previous) throw new HttpError(400, "No profile image to remove");
-    const updated = found(await storage.updateUser(req.user!.id, { profileImageUrl: null }), "User");
-    await deleteImageByUrl(previous);
+    const updated = found(await storage.setProfilePhoto(req.user!.id, null), "User");
     await announceMe(updated.id);
     res.json(toSessionUser(updated));
   }));

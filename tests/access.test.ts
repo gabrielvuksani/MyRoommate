@@ -3,7 +3,7 @@ import request from "supertest";
 import { db } from "../server/db";
 import { messages } from "../shared/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bill, newHousehold, signUp, startApp } from "./helpers";
+import { bill, deleteHome, join, newHousehold, removeMember, signUp, startApp } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -18,18 +18,18 @@ beforeAll(async () => {
 afterAll(() => server.close());
 
 describe("what other people can see", () => {
-  it("never sends password hashes, birth dates or phone numbers inside a household", async () => {
+  it("never sends password hashes, and an email only for people who live there", async () => {
     const { agent, id } = ours.admin;
-    await agent.post("/api/chores").send({ title: "Dishes", assignedTo: ours.member.id }).expect(200);
-    await agent.post("/api/calendar").send({ title: "Dinner", startDate: "2027-01-05T18:00:00Z" }).expect(200);
+    await agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Dishes", assignedTo: ours.member.id }).expect(200);
+    await agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z" }).expect(200);
     await agent.post("/api/messages").send({ content: "Hello" }).expect(200);
     await agent.post("/api/expenses").send(bill(id, { [id]: "10.00" })).expect(200);
 
     const paths = ["households/current", "chores", "calendar", "messages", "expenses", "user"];
     for (const path of paths) {
       const { text } = await ours.member.agent.get(`/api/${path}`).expect(200);
-      expect(text, path).not.toMatch(/password|verificationToken/);
-      if (path !== "user") expect(text, path).not.toMatch(/dateOfBirth|phoneNumber/);
+      expect(text, path).not.toMatch(/password/);
+      if (path !== "households/current" && path !== "user") expect(text, path).not.toMatch(/email|@example\.com/);
     }
   });
 
@@ -44,16 +44,16 @@ describe("other households", () => {
   it("cannot change or delete our things", async () => {
     const us = ours.admin.agent;
     const stranger = theirs.admin.agent;
-    const chore = (await us.post("/api/chores").send({ title: "Bins" }).expect(200)).body;
-    const event = (await us.post("/api/calendar").send({ title: "Rent due", startDate: "2027-02-01" }).expect(200)).body;
+    const chore = (await us.post("/api/chores").send({ id: crypto.randomUUID(), title: "Bins" }).expect(200)).body;
+    const event = (await us.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Rent due", startDate: "2027-02-01" }).expect(200)).body;
     await us.post("/api/expenses").send(bill(ours.admin.id, { [ours.member.id]: 40 }, { title: "Power" })).expect(200);
     const expense = (await us.get("/api/expenses")).body.find((e: any) => e.title === "Power");
 
     await stranger.patch(`/api/chores/${chore.id}`).send({ title: "Hacked" }).expect(404);
-    await stranger.delete(`/api/chores/${chore.id}`).expect(404);
+    await stranger.delete(`/api/chores/${chore.id}`).send({ repeats: false }).expect(404);
     await stranger.delete(`/api/calendar-events/${event.id}`).expect(404);
     await stranger.patch(`/api/expense-splits/${expense.splits[0].id}`).send({ settled: true }).expect(404);
-    await stranger.delete(`/api/expenses/${expense.id}`).expect(404);
+    await stranger.delete(`/api/expenses/${expense.id}`).send({ repeats: false }).expect(404);
 
     expect((await us.get("/api/chores")).body.find((c: any) => c.id === chore.id).title).toBe("Bins");
     expect((await us.get("/api/calendar")).body.some((e: any) => e.id === event.id)).toBe(true);
@@ -62,8 +62,8 @@ describe("other households", () => {
 
   it("cannot read our things", async () => {
     const us = ours.admin.agent;
-    await us.post("/api/chores").send({ title: "Ours only" }).expect(200);
-    await us.post("/api/calendar").send({ title: "Ours only", startDate: "2027-02-01" }).expect(200);
+    await us.post("/api/chores").send({ id: crypto.randomUUID(), title: "Ours only" }).expect(200);
+    await us.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Ours only", startDate: "2027-02-01" }).expect(200);
     await us.post("/api/messages").send({ content: "Ours only" }).expect(200);
     await us.post("/api/expenses").send(bill(ours.admin.id, { [ours.member.id]: 40 }, { title: "Ours only" })).expect(200);
     for (const path of ["chores", "calendar", "messages", "expenses"]) {
@@ -75,13 +75,13 @@ describe("other households", () => {
 
   it("cannot be given our chores or bills", async () => {
     const outsider = theirs.member.id;
-    await ours.admin.agent.post("/api/chores").send({ title: "Mop", assignedTo: outsider }).expect(400);
+    await ours.admin.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Mop", assignedTo: outsider }).expect(400);
     await ours.admin.agent.post("/api/expenses").send(bill(ours.admin.id, { [outsider]: 5 })).expect(400);
     await ours.admin.agent.post("/api/expenses").send(bill(outsider, { [ours.admin.id]: 5 })).expect(400);
   });
 
   it("cannot receive a chore by having its household changed", async () => {
-    const chore = (await ours.admin.agent.post("/api/chores").send({ title: "Sweep" }).expect(200)).body;
+    const chore = (await ours.admin.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Sweep" }).expect(200)).body;
     await ours.admin.agent.patch(`/api/chores/${chore.id}`).send({ householdId: theirs.household.id, title: "Sweep up" }).expect(400);
     expect((await ours.admin.agent.get("/api/chores")).body.find((c: any) => c.id === chore.id).title).toBe("Sweep");
     expect((await theirs.admin.agent.get("/api/chores")).body).toEqual([]);
@@ -91,30 +91,30 @@ describe("other households", () => {
 describe("household admin", () => {
   it("is the only one who can delete the household", async () => {
     const home = await newHousehold(url, "Eve", "Finn");
-    await home.member.agent.delete("/api/households/current").expect(403);
+    expect((await deleteHome(home.member, 409)).body.message).toMatch(/Only an admin/);
     await home.member.agent.get("/api/households/current").expect(200);
-    await home.admin.agent.delete("/api/households/current").expect(200);
+    await deleteHome(home.admin);
     await home.admin.agent.get("/api/households/current").expect(404);
   });
 
   it("removes a member and retires the old invite code", async () => {
     const home = await newHousehold(url, "Gus", "Hana");
-    await home.member.agent.delete(`/api/households/members/${home.admin.id}`).expect(403);
-    await home.admin.agent.delete(`/api/households/members/${home.member.id}`).expect(200);
+    expect((await removeMember(home.member, home.admin, 409)).body.message).toMatch(/Only an admin/);
+    await removeMember(home.admin, home.member);
     await home.member.agent.get("/api/chores").expect(404);
-    await home.member.agent.post("/api/households/join").send({ inviteCode: home.household.inviteCode }).expect(404);
+    await join(home.member, home.household.inviteCode, {}, 404);
     expect((await home.member.agent.get("/api/user")).body.wasKickedFromHousehold).toBe(true);
   });
 });
 
 describe("your own account", () => {
-  it("lets you change your name but not your email or verification", async () => {
+  it("lets you change your name but not your email or your photo's address", async () => {
     const me = await signUp(url, "Ivy");
     const { body } = await me.agent
       .patch("/api/user")
-      .send({ firstName: "Ivana", email: "someone@else.com", idVerified: true })
+      .send({ firstName: "Ivana", email: "someone@else.com", profileImageUrl: "https://elsewhere.example/me.jpg" })
       .expect(200);
-    expect(body).toMatchObject({ firstName: "Ivana", email: me.email, idVerified: false });
+    expect(body).toMatchObject({ firstName: "Ivana", email: me.email, profileImageUrl: null });
   });
 
   it("slows down password guessing", async () => {
@@ -161,10 +161,10 @@ describe("chat history", () => {
 describe("details people fill in", () => {
   it("are all kept", async () => {
     const { agent } = ours.admin;
-    const event = { title: "Yoga", startDate: "2027-03-01T10:00:00Z", type: "workout", repeats: "biweekly", reminder: "1week" };
+    const event = { id: crypto.randomUUID(), title: "Yoga", startDate: "2027-03-01T10:00:00Z", type: "workout", repeats: "biweekly", reminder: "1week" };
     expect((await agent.post("/api/calendar").send(event).expect(200)).body).toMatchObject({ ...event, startDate: "2027-03-01T10:00:00.000Z" });
 
-    const chore = { title: "Anyone", assignedTo: "", status: "doing", priority: "high", dueDate: "2027-03-01T10:00:00.000Z", repeats: "biweekly", reminder: "2hours" };
+    const chore = { id: crypto.randomUUID(), title: "Anyone", assignedTo: "", status: "doing", priority: "high", dueDate: "2027-03-01T10:00:00.000Z", repeats: "biweekly", reminder: "2hours" };
     const saved = await agent.post("/api/chores").send(chore).expect(200);
     expect(saved.body).toMatchObject({ ...chore, assignedTo: null });
 
@@ -175,7 +175,7 @@ describe("details people fill in", () => {
 
   it("keep the moment a chore was finished, until it is reopened", async () => {
     const { agent } = ours.admin;
-    const { id, completedAt } = (await agent.post("/api/chores").send({ title: "Windows" }).expect(200)).body;
+    const { id, completedAt } = (await agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Windows" }).expect(200)).body;
     expect(completedAt).toBeNull();
     const change = async (updates: object) => (await agent.patch(`/api/chores/${id}`).send(updates).expect(200)).body.completedAt;
     const finished = await change({ status: "done" });
@@ -187,7 +187,7 @@ describe("details people fill in", () => {
 
   it("make sense together: an event ends after it starts, with guests who live there", async () => {
     const { agent, id } = ours.admin;
-    const event = (more: object) => agent.post("/api/calendar").send({ title: "Dinner", startDate: "2027-01-05T18:00:00Z", ...more });
+    const event = (more: object) => agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z", ...more });
     expect((await event({ endDate: "2027-01-05T17:59:00Z" }).expect(400)).body.message).toBe("The end is before the start");
     await event({ attendees: [id, theirs.admin.id] }).expect(400);
     await event({ endDate: "2027-01-05T18:00:00Z", attendees: [id, ours.member.id] }).expect(200);
@@ -196,8 +196,8 @@ describe("details people fill in", () => {
 
   it("are refused when the name is unknown", async () => {
     const { agent } = ours.admin;
-    await agent.post("/api/chores").send({ title: "Mop", completedAt: "2026-01-01" }).expect(400);
-    await agent.post("/api/calendar").send({ title: "Dinner", startDate: "2027-01-05T18:00:00Z", eventType: "social" }).expect(400);
-    await agent.post("/api/calendar").send({ title: "Dinner", startDate: null }).expect(400);
+    await agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Mop", completedAt: "2026-01-01" }).expect(400);
+    await agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z", eventType: "social" }).expect(400);
+    await agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: null }).expect(400);
   });
 });

@@ -4,7 +4,7 @@ import type { CalendarEventDetails, HouseholdDetails, Sent } from "@shared/schem
 import { reminderName } from "@shared/dates";
 import { useHomeTime } from "@/hooks/use-household";
 import { Card, CardContent } from "@/components/ui/card";
-import { eventType } from "@/lib/categories";
+import { eventColor, eventType } from "@/lib/categories";
 import { eventTime, repeatText } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
 import { Confirm } from "./confirm";
@@ -20,6 +20,7 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
   const [isExpanded, setIsExpanded] = useState(false);
   const detailsId = useId();
   const kind = eventType(event.type);
+  const color = eventColor(event);
   const { zone } = useHomeTime();
   const guests = event.attendees ?? [];
 
@@ -28,7 +29,7 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
       className="glass-card relative overflow-hidden animate-fade-in"
       style={isExpanded ? { borderColor: "var(--primary)" } : undefined}
     >
-      <div className="absolute top-0 left-0 w-1 h-full" style={{ background: kind.color }} />
+      <div className="absolute top-0 left-0 w-1 h-full" style={{ background: color }} />
       <CardContent className="p-0">
         <h3>
           <button
@@ -39,7 +40,7 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
             className="focus-inset w-full p-4 pl-5 flex items-start justify-between gap-3 text-left rounded-[20px]"
           >
             <span className="flex items-start gap-3 flex-1 min-w-0">
-              <span className="p-2 rounded-xl flex-shrink-0" style={{ background: `${kind.color}1f`, color: kind.color }}>
+              <span className="p-2 rounded-xl flex-shrink-0" style={{ background: `${color}1f`, color }}>
                 <kind.Icon size={20} aria-hidden />
               </span>
               <span className="flex-1 min-w-0 text-xs text-gray-600 dark:text-gray-400">
@@ -88,7 +89,7 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
                     return (
                       <span key={id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs bg-gray-100 dark:bg-gray-800/50">
                         <QuickAvatar user={user} size="sm" />
-                        {user ? formatShortName(user.firstName, null, user.email) : "Moved out"}
+                        {user ? formatShortName(user.firstName, user.email) : "Moved out"}
                       </span>
                     );
                   })}

@@ -1,5 +1,5 @@
-import type { Express } from "express";
-import { rateLimit } from "express-rate-limit";
+import type { Express, Request } from "express";
+import { rateLimit, type Options } from "express-rate-limit";
 import { z } from "zod";
 import {
   changeTimeZoneSchema,
@@ -10,17 +10,19 @@ import {
   insertMessageSchema,
   insertPushSubscriptionSchema,
   insertRoommateListingSchema,
+  MAX_LISTING_PHOTOS,
+  moveSchema,
   stopRepeatingSchema,
   updateChoreSchema,
-  updateRoommateListingSchema,
 } from "@shared/schema";
+import { isPlainlyPrivate } from "./addresses";
 import { HttpError } from "./errors";
 import { found, isAuthenticated, requireHousehold, route } from "./http";
 import { billAdded, movedOut } from "./news";
 import { pushPublicKey, pushToHousehold, pushToUser, testDevice } from "./push";
 import { announce, broadcast, disconnectUser } from "./realtime";
 import { storage } from "./storage";
-import { isJpeg, listingPhotoUpload } from "./uploads";
+import { photosIn, takePhotos } from "./uploads";
 
 const uuid = z.uuid("Not found");
 // A form with files can only carry the rest of its fields as text.
@@ -33,34 +35,32 @@ const jsonField = z.string().transform((text, ctx) => {
   }
 });
 
-const joinLimit = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 20,
-  message: { message: "Too many tries. Please wait a few minutes." },
-});
+const limitTo = (limit: number, more: Partial<Options> = {}) =>
+  rateLimit({ windowMs: 15 * 60 * 1000, limit, message: { message: "Too many tries. Please wait a few minutes." }, ...more });
+const joinLimit = limitTo(20);
+// For each person, because people who live together often share an address. The app signs up again each time it starts.
+const byPerson = { keyGenerator: (req: Request) => req.user!.id };
+const subscribeLimit = limitTo(60, byPerson);
+const testLimit = limitTo(10, byPerson);
 
 export function registerRoutes(app: Express) {
-  // Households. The last person to go has to say that the household may be deleted.
-  const confirmDelete = z.boolean().optional();
-
+  // Households
   app.post("/api/households", isAuthenticated, route(async (req, res) => {
-    const { confirmDelete: confirmed, ...data } = insertHouseholdSchema.extend({ confirmDelete }).parse(req.body);
-    const { household, left } = await storage.createHousehold(data, req.user!.id, confirmed);
-    movedOut(req.user!.id, left);
+    const { household, moved } = await storage.createHousehold(insertHouseholdSchema.parse(req.body), req.user!.id, moveSchema.parse(req.body));
+    movedOut(req.user!.id, moved);
     res.json(household);
   }));
 
   app.post("/api/households/join", joinLimit, isAuthenticated, route(async (req, res) => {
-    const body = z.object({ inviteCode: z.string().trim().min(1, "Invite code is required"), confirmDelete }).parse(req.body);
-    const { household, left } = await storage.joinHousehold(body.inviteCode.toUpperCase(), req.user!.id, body.confirmDelete);
-    movedOut(req.user!.id, left);
+    const { inviteCode } = z.object({ inviteCode: z.string().trim().min(1, "Invite code is required") }).parse(req.body);
+    const { household, moved } = await storage.joinHousehold(inviteCode.toUpperCase(), req.user!.id, moveSchema.parse(req.body));
+    movedOut(req.user!.id, moved);
     announce(household.id, "members");
     res.json(household);
   }));
 
   app.post("/api/households/leave", isAuthenticated, route(async (req, res) => {
-    const body = z.object({ confirmDelete }).parse(req.body);
-    movedOut(req.user!.id, await storage.leaveHousehold(req.user!.id, body.confirmDelete));
+    movedOut(req.user!.id, await storage.leaveHousehold(req.user!.id, moveSchema.parse(req.body)));
     res.json({ success: true });
   }));
 
@@ -81,34 +81,37 @@ export function registerRoutes(app: Express) {
     const { timeZone } = changeTimeZoneSchema.parse(req.body);
     const { household } = await requireHousehold(req);
     const changed = await storage.changeTimeZone(household.id, req.user!.id, timeZone);
+    for (const bill of changed.addedBills) billAdded(bill);
     announce(household.id, "members"); // Every time on every screen is written by this clock.
-    res.json(changed);
+    res.json(changed.household);
   }));
 
+  const atHome = z.object({ home: moveSchema.shape.home.unwrap() });
+
   app.delete("/api/households/current", isAuthenticated, route(async (req, res) => {
-    const { household, role } = await requireHousehold(req);
-    if (role !== "admin") throw new HttpError(403, "Only household admins can delete the household");
-    const members = await storage.getHouseholdMembers(household.id);
-    await storage.deleteHousehold(household.id);
-    for (const { userId } of members) disconnectUser(userId);
+    const { home } = atHome.parse(req.body);
+    for (const userId of await storage.deleteHousehold(home, req.user!.id)) disconnectUser(userId);
     res.json({ success: true });
   }));
 
   app.delete("/api/households/members/:userId", isAuthenticated, route(async (req, res) => {
     const targetId = req.params.userId;
-    const { household, role } = await requireHousehold(req);
-    if (role !== "admin") throw new HttpError(403, "Only household admins can remove members");
+    const { home } = atHome.parse(req.body);
     if (targetId === req.user!.id) throw new HttpError(400, "You cannot remove yourself from the household");
-    movedOut(targetId, await storage.removeMember(household.id, targetId));
+    movedOut(targetId, await storage.removeMember(home, req.user!.id, targetId));
+    const name = (await storage.getUserHousehold(req.user!.id))?.household.name ?? "the household";
     void pushToUser(targetId, {
       title: "Removed from household",
-      body: `${req.user!.firstName || "An admin"} removed you from ${household.name}`,
+      body: `${req.user!.firstName || "An admin"} removed you from ${name}`,
       kind: "household",
       tag: "household-removal",
       url: "/",
     });
     res.json({ success: true });
   }));
+
+  // Whether what is being deleted was shown as repeating. By now a newer one may have taken that over.
+  const shown = z.object({ repeats: z.boolean("Refresh the app and try again") });
 
   // Chores
   app.get("/api/chores", isAuthenticated, route(async (req, res) => {
@@ -119,7 +122,8 @@ export function registerRoutes(app: Express) {
   app.post("/api/chores", isAuthenticated, route(async (req, res) => {
     const data = insertChoreSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    const chore = await storage.createChore(household.id, req.user!.id, data);
+    const { chore, isNew } = await storage.createChore(household.id, req.user!.id, data);
+    if (!isNew) return res.json(chore);
 
     announce(household.id, "chores");
     if (chore.assignedTo && chore.assignedTo !== req.user!.id) {
@@ -148,7 +152,7 @@ export function registerRoutes(app: Express) {
         kind: "chore",
         tag: "chore-completed",
         url: "/chores",
-      }, req.user!.id);
+      }, { except: req.user!.id });
     }
     res.json(chore);
   }));
@@ -156,7 +160,7 @@ export function registerRoutes(app: Express) {
   app.delete("/api/chores/:id", isAuthenticated, route(async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { household } = await requireHousehold(req);
-    found(await storage.deleteChore(household.id, req.user!.id, id), "Chore");
+    found(await storage.deleteChore(household.id, req.user!.id, id, shown.parse(req.body).repeats), "Chore");
     announce(household.id, "chores");
     res.json({ success: true });
   }));
@@ -188,7 +192,7 @@ export function registerRoutes(app: Express) {
   app.delete("/api/expenses/:id", isAuthenticated, route(async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { household } = await requireHousehold(req);
-    found(await storage.deleteExpense(household.id, req.user!.id, id), "Expense");
+    found(await storage.deleteExpense(household.id, req.user!.id, id, shown.parse(req.body).repeats), "Expense");
     announce(household.id, "bills");
     res.json({ success: true });
   }));
@@ -216,7 +220,8 @@ export function registerRoutes(app: Express) {
   app.post("/api/calendar", isAuthenticated, route(async (req, res) => {
     const data = insertCalendarEventSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    const event = await storage.createCalendarEvent(household.id, req.user!.id, data);
+    const { event, isNew } = await storage.createCalendarEvent(household.id, req.user!.id, data);
+    if (!isNew) return res.json(event);
 
     announce(household.id, "events");
     void pushToHousehold(household.id, {
@@ -225,7 +230,7 @@ export function registerRoutes(app: Express) {
       kind: "calendar",
       tag: "calendar-event",
       url: "/calendar",
-    }, req.user!.id);
+    }, { except: req.user!.id });
     res.json(event);
   }));
 
@@ -256,15 +261,14 @@ export function registerRoutes(app: Express) {
       kind: "message",
       tag: "message-notification",
       url: "/messages",
-    }, req.user!.id);
+    }, { except: req.user!.id });
     res.json(message);
   }));
 
   // Roommate listings. Reading is open to everyone, changing is for the owner.
   app.get("/api/roommate-listings", route(async (req, res) => {
-    const city = typeof req.query.city === "string" ? req.query.city : undefined;
     const featured = req.query.featured === undefined ? undefined : req.query.featured === "true";
-    res.json(await storage.getRoommateListings(city, featured));
+    res.json(await storage.getRoommateListings(featured));
   }));
 
   app.get("/api/roommate-listings/my", isAuthenticated, route(async (req, res) => {
@@ -272,26 +276,19 @@ export function registerRoutes(app: Express) {
   }));
 
   app.get("/api/roommate-listings/:id", route(async (req, res) => {
-    res.json(found(await storage.getRoommateListing(req.params.id, req.user?.id), "Listing"));
+    res.json(found(await storage.getRoommateListing(req.params.id), "Listing"));
   }));
 
   // The only large request there is, so it is read after the sign-in check.
-  app.post("/api/roommate-listings", isAuthenticated, listingPhotoUpload, route(async (req, res) => {
+  app.post("/api/roommate-listings", isAuthenticated, takePhotos("photos", MAX_LISTING_PHOTOS), route(async (req, res) => {
     const { listing } = z.object({ listing: jsonField.pipe(insertRoommateListingSchema) }).parse(req.body);
-    const photos = ((req.files ?? []) as Express.Multer.File[]).map((file) => file.buffer);
-    if (!photos.every(isJpeg)) throw new HttpError(400, "Photos must be JPEG");
-    const id = await storage.createRoommateListing(req.user!.id, listing, photos);
-    res.json(await storage.getRoommateListing(id, req.user!.id));
+    const id = await storage.createRoommateListing(req.user!.id, listing, photosIn(req));
+    res.json(await storage.getRoommateListing(id));
   }));
 
   app.get("/api/listing-photos/:id", route(async (req, res) => {
-    const photo = found(await storage.getListingPhoto(req.params.id, req.user?.id), "Photo");
+    const photo = found(await storage.getListingPhoto(req.params.id), "Photo");
     res.set("Cache-Control", "private, max-age=31536000, immutable").type("image/jpeg").send(photo);
-  }));
-
-  app.patch("/api/roommate-listings/:id", isAuthenticated, route(async (req, res) => {
-    const updates = updateRoommateListingSchema.parse(req.body);
-    res.json(found(await storage.updateRoommateListing(req.user!.id, req.params.id, updates), "Listing"));
   }));
 
   app.delete("/api/roommate-listings/:id", isAuthenticated, route(async (req, res) => {
@@ -304,8 +301,10 @@ export function registerRoutes(app: Express) {
 
   app.get("/api/push/public-key", (_req, res) => res.json({ publicKey: pushPublicKey }));
 
-  app.post("/api/push/subscribe", isAuthenticated, route(async (req, res) => {
-    await storage.savePushSubscription(req.user!.id, insertPushSubscriptionSchema.parse(req.body));
+  app.post("/api/push/subscribe", isAuthenticated, subscribeLimit, route(async (req, res) => {
+    const subscription = insertPushSubscriptionSchema.parse(req.body);
+    if (isPlainlyPrivate(subscription.endpoint)) throw new HttpError(400, "That is not the address of a push service");
+    await storage.savePushSubscription(req.user!.id, subscription);
     res.json({ success: true });
   }));
 
@@ -314,7 +313,7 @@ export function registerRoutes(app: Express) {
     res.json({ success: true });
   }));
 
-  app.post("/api/push/test", isAuthenticated, route(async (req, res) => {
+  app.post("/api/push/test", isAuthenticated, testLimit, route(async (req, res) => {
     await testDevice(req.user!.id, device.parse(req.body).endpoint);
     res.json({ success: true });
   }));

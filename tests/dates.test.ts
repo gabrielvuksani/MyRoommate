@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  addDays, addMinutes, choreMoment, dayOf, daysBetween, eventMoment, eventOnClock, firstDateFrom, isDay, isTimeZone, minutesBetween,
-  momentAt, nextBillDate, nextDateAfter, nextDueDate, occurrences, outlastsRepeat, reminderMoment, sameClock, wallTime, type Repeats,
+  addDays, addMinutes, dayOf, daysBetween, eventOnClock, firstDateFrom, isDay, isTimeZone, minutesBetween,
+  momentAt, momentOf, nextBillDate, nextDateAfter, nextDueDate, occurrences, outlastsRepeat, reminderMoment, sameClock, wallTime, type Repeats,
 } from "../shared/dates";
 import { dayOnly, dueLabel, eventTime, pastLabel, within, writeDate } from "../client/src/lib/dates";
 
@@ -145,6 +145,21 @@ describe.each(["America/Toronto", "Asia/Tokyo", "UTC"])("days at home, worked ou
       }
     });
 
+    it("never end before they start in the night when the clocks go forward", () => {
+      // 2:45 is skipped on 14 March and moves to 3:45, which is after 3:15.
+      const feeding = event(["2027-03-13", "02:45"], ["2027-03-13", "03:15"], "daily");
+      const times = occurrences(feeding, "2027-03-13", 3, TORONTO).map((time) => [time.startDate, time.endDate!].map((moment) => wallTime(moment, TORONTO).time));
+      expect(times).toEqual([["02:45", "03:15"], ["03:45", "03:45"], ["02:45", "03:15"]]);
+      const [, night] = occurrences(feeding, "2027-03-13", 3, TORONTO);
+      expect(eventTime(night, TORONTO)).toBe("3:45 AM");
+      // The other way round, the hour that comes twice only makes it longer.
+      const back = event(["2027-11-06", "01:45"], ["2027-11-06", "02:15"], "daily");
+      for (const time of occurrences(back, "2027-11-06", 3, TORONTO)) expect(Date.parse(time.endDate!)).toBeGreaterThan(Date.parse(time.startDate));
+      // A long one, and one that lasts all day, on the same night.
+      const late = event(["2027-03-13", "22:00"], ["2027-03-14", "02:30"], "daily");
+      expect(Date.parse(occurrences(late, "2027-03-13", 1, TORONTO)[0].endDate!)).toBe(Date.parse(at("2027-03-14", "03:30")));
+    });
+
     it("repeat for years, and not before they start", () => {
       const rent = event(["2027-01-31", "09:00"], null, "monthly");
       expect(starts(rent, "2026-12-01", 31)).toEqual([]);
@@ -175,10 +190,10 @@ describe.each(["America/Toronto", "Asia/Tokyo", "UTC"])("days at home, worked ou
 
   describe("reminders", () => {
     it("count from the start, or from 9 in the morning when there is no time", () => {
-      expect(choreMoment(at("2027-01-05", "18:00"), TORONTO).toISOString()).toBe(at("2027-01-05", "18:00"));
-      expect(choreMoment(at("2027-01-05", "23:59"), TORONTO).toISOString()).toBe(at("2027-01-05", "09:00"));
-      expect(eventMoment(at("2027-01-05", "19:00"), false, TORONTO).toISOString()).toBe(at("2027-01-05", "19:00"));
-      expect(eventMoment(at("2027-01-05"), true, TORONTO).toISOString()).toBe(at("2027-01-05", "09:00"));
+      const counts = (time: string, allDay: boolean) => momentOf(at("2027-01-05", time), allDay, TORONTO).toISOString();
+      // The last minute of the day is a time like any other.
+      for (const time of ["18:00", "23:58", "23:59"]) expect(counts(time, false)).toBe(at("2027-01-05", time));
+      for (const time of ["00:00", "23:59"]) expect(counts(time, true)).toBe(at("2027-01-05", "09:00"));
     });
 
     it("come at the same time of day, also a day or a week before a clock change", () => {
@@ -198,6 +213,8 @@ describe.each(["America/Toronto", "Asia/Tokyo", "UTC"])("days at home, worked ou
         "9 days ago", "Yesterday", "Today", "Tomorrow", "In 7 days", "Jan 6, 2027",
       ]);
       expect(["2026-12-29", "2026-12-28", "2026-12-25", "2026-12-01"].map((day) => pastLabel(day, today))).toEqual(["Today", "Yesterday", "4 days ago", "Dec 1"]);
+      // A bill can be added before its day.
+      expect(["2026-12-30", "2027-01-05"].map((day) => pastLabel(day, today))).toEqual(["Dec 30", "Jan 5, 2027"]);
       expect(writeDate("2027-02-01", "2027-01-05")).toBe("Feb 1");
     });
 

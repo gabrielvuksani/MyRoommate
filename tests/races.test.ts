@@ -1,20 +1,21 @@
 import type { Server } from "http";
 import { eq, isNull } from "drizzle-orm";
-import webpush from "web-push";
+import * as pushService from "../server/deliver";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
 import { tick } from "../server/timer";
 import { addDays, dayOf, momentAt, wallTime } from "../shared/dates";
 import { calendarEvents, chores, expenses, householdMembers, households, pushSubscriptions, reminders, users } from "../shared/schema";
-import { addDevice, bill, moveIn, settle, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, bill, connect, homeOf, join, moveIn, newAddress, settle, signUp, startApp, ZONE, type Person } from "./helpers";
 
 // Two things at the same moment need two database connections. See tests/setup.ts.
 describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   let server: Server;
   let url: string;
+  let port: number;
   let ana: Person, ben: Person, cleo: Person, dov: Person, late: Person;
   beforeAll(async () => {
-    ({ server, url } = await startApp());
+    ({ server, url, port } = await startApp());
     [ana, ben, cleo, dov, late] = await Promise.all(["Ana", "Ben", "Cleo", "Dov", "Late"].map((name) => signUp(url, name)));
   });
   afterAll(() => server?.close());
@@ -45,12 +46,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
 
   it("someone joining two homes at once ends up in one of them", async () => {
     for (let round = 0; round < 5; round++) {
-      const [first, second] = [await moveIn(ana, ben), await moveIn(cleo, dov)];
+      const [first, second, home] = [await moveIn(ana, ben), await moveIn(cleo, dov), await homeOf(late)];
       const codes = [first.inviteCode, second.inviteCode, first.inviteCode];
-      await Promise.all([
-        ...codes.map((inviteCode) => late.agent.post("/api/households/join").send({ inviteCode, confirmDelete: true })),
-        late.agent.post("/api/households").send({ name: "Own place", timeZone: "America/Toronto", confirmDelete: true }),
+      const moves = await Promise.all([
+        ...codes.map((inviteCode) => late.agent.post("/api/households/join").send({ inviteCode, home, confirmDelete: true })),
+        late.agent.post("/api/households").send({ name: "Own place", timeZone: "America/Toronto", home, confirmDelete: true }),
       ]);
+      // The first one to get through counts. The others were asked about a home that is not theirs any more.
+      expect(moves.map(({ status }) => status).sort()).toEqual([200, 409, 409, 409]);
       const memberships = await db.select().from(householdMembers).where(eq(householdMembers.userId, late.id));
       expect(memberships).toHaveLength(1);
     }
@@ -63,7 +66,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   it("two people leaving at once cannot both think the other one stays", async () => {
     for (let round = 0; round < 5; round++) {
       const household = await moveIn(ana, ben);
-      const leave = (person: Person) => person.agent.post("/api/households/leave").send({}).then((res) => res.status);
+      const leave = (person: Person) => person.agent.post("/api/households/leave").send({ home: household.id }).then((res) => res.status);
       expect((await Promise.all([leave(ana), leave(ben)])).sort()).toEqual([200, 409]);
       const left = await db.select().from(householdMembers).where(eq(householdMembers.householdId, household.id));
       expect(left.map((m) => m.role)).toEqual(["admin"]);
@@ -73,11 +76,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   it("two people swapping homes does not get stuck", async () => {
     for (let round = 0; round < 5; round++) {
       const [first, second] = [await moveIn(ana, ben), await moveIn(cleo, dov)];
-      const swap = (person: Person, inviteCode: string) =>
-        person.agent.post("/api/households/join").send({ inviteCode }).then((res) => res.status);
+      const swap = (person: Person, home: string, inviteCode: string) =>
+        person.agent.post("/api/households/join").send({ home, inviteCode }).then((res) => res.status);
       const statuses = await Promise.all([
-        swap(ana, second.inviteCode),
-        swap(cleo, first.inviteCode),
+        swap(ana, first.id, second.inviteCode),
+        swap(cleo, second.id, first.inviteCode),
       ]);
       // The second one may find that the code has just changed.
       for (const status of statuses) expect([200, 404]).toContain(status);
@@ -108,18 +111,18 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   });
 
   it("many timers send each reminder once", async () => {
-    const send = vi.spyOn(webpush, "sendNotification").mockResolvedValue({ statusCode: 201, body: "", headers: {} });
+    const send = vi.spyOn(pushService, "deliver").mockResolvedValue(201);
     await moveIn(ana, ben);
     await addDevice(ben);
     const soon = new Date(Date.now() + 30 * 60_000);
     for (let i = 0; i < 5; i++) {
-      await ben.agent.post("/api/calendar").send({ title: `Event ${i}`, startDate: soon, reminder: "15min", attendees: [ben.id], repeats: i % 2 ? "daily" : null }).expect(200);
+      await ben.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: `Event ${i}`, startDate: soon, reminder: "15min", attendees: [ben.id], repeats: i % 2 ? "daily" : null }).expect(200);
     }
     await settle(300);
     send.mockClear();
     const inTime = new Date(soon.getTime() - 10 * 60_000);
-    await Promise.all(Array.from({ length: 6 }, () => tick(inTime)));
-    expect(send.mock.calls.map(([, body]) => JSON.parse(body as string).title).sort()).toEqual([0, 1, 2, 3, 4].map((i) => `Event ${i}`));
+    await Promise.all(Array.from({ length: 6 }, () => tick(() => inTime)));
+    expect(send.mock.calls.map(([, body]) => JSON.parse(body).title).sort()).toEqual([0, 1, 2, 3, 4].map((i) => `Event ${i}`));
     expect(await db.select().from(reminders)).toHaveLength(2);
     send.mockRestore();
   });
@@ -129,7 +132,8 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       const household = await moveIn(ana, ben);
       await overdueBill({ title: "Set" });
       await overdueBill({ title: "Even", splitType: "equal" });
-      const leaving = round % 2 ? ben.agent.post("/api/households/leave").send({}) : ana.agent.delete(`/api/households/members/${ben.id}`);
+      const home = household.id;
+      const leaving = round % 2 ? ben.agent.post("/api/households/leave").send({ home }) : ana.agent.delete(`/api/households/members/${ben.id}`).send({ home });
       const [, left] = await Promise.all([tick(), leaving, tick()]);
       expect(left.status).toBe(200);
       const all = await bills(ana);
@@ -146,19 +150,19 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     for (let round = 0; round < 8; round++) {
       await moveIn(ana, ben);
       const { id, dates } = await overdueBill();
-      const change = round % 2 ? ben.agent.delete(`/api/expenses/${id}`) : ben.agent.patch(`/api/expenses/${id}`).send({ repeats: null });
+      const change = round % 2 ? ben.agent.delete(`/api/expenses/${id}`).send({ repeats: true }) : ben.agent.patch(`/api/expenses/${id}`).send({ repeats: null });
       const [, { status }] = await Promise.all([tick(), change, tick()]);
       const all = await bills(ana);
       for (const one of all) expect(one.splits).toHaveLength(2);
-      if (round % 2) expect([[], dates.slice(1)]).toContainEqual(all.map(({ date }) => date).sort());
-      else if (status === 200) expect(all).toHaveLength(1);
+      // It stops for good, or they hear that a newer one has taken over. Never "deleted" while it goes on.
+      if (status === 200) expect(all).toHaveLength(round % 2 ? 0 : 1);
       else expect([status, all.map(({ date }) => date).sort()]).toEqual([409, dates]);
     }
   });
 
   it("a chore finished by two people at once comes back once", async () => {
     await moveIn(ana, ben);
-    const { body } = await ana.agent.post("/api/chores").send({ title: "Bins", assignedTo: ben.id, dueDate: new Date(), repeats: "daily" }).expect(200);
+    const { body } = await ana.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Bins", assignedTo: ben.id, dueDate: new Date(), repeats: "daily" }).expect(200);
     const finish = (person: Person) => person.agent.patch(`/api/chores/${body.id}`).send({ status: "done" }).then((res) => res.status);
     expect(await Promise.all([finish(ana), finish(ben), finish(ana), finish(ben)])).toEqual([200, 200, 200, 200]);
     expect((await ana.agent.get("/api/chores")).body).toHaveLength(2);
@@ -166,11 +170,11 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
 
   it("a chore finished while its person moves out comes back for anyone", async () => {
     for (let round = 0; round < 8; round++) {
-      await moveIn(ana, ben);
-      const { body } = await ana.agent.post("/api/chores").send({ title: "Bins", assignedTo: ben.id, dueDate: new Date(), repeats: "daily" }).expect(200);
+      const { id: home } = await moveIn(ana, ben);
+      const { body } = await ana.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Bins", assignedTo: ben.id, dueDate: new Date(), repeats: "daily" }).expect(200);
       const [done, left] = await Promise.all([
         ana.agent.patch(`/api/chores/${body.id}`).send({ status: "done" }),
-        ben.agent.post("/api/households/leave").send({}),
+        ben.agent.post("/api/households/leave").send({ home }),
       ]);
       expect([done.status, left.status]).toEqual([200, 200]);
       const open = (await ana.agent.get("/api/chores")).body.filter((chore: any) => chore.status !== "done");
@@ -181,15 +185,15 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   it("an account can be deleted while bills, messages and the timer are busy with it", async () => {
     for (let round = 0; round < 6; round++) {
       const gone = await signUp(url, "Gone");
-      await moveIn(ana, gone);
+      const { id: home } = await moveIn(ana, gone);
       const shared = () => bill(ana.id, { [ana.id]: 5, [gone.id]: 5 });
       await ana.agent.post("/api/expenses").send(shared()).expect(200);
       const [removed, ...others] = await Promise.all([
-        gone.agent.delete("/api/user").send({ password: "correct-horse" }),
+        gone.agent.delete("/api/user").send({ password: "correct-horse", home }),
         ...Array.from({ length: 4 }, () => ana.agent.post("/api/expenses").send(shared())),
         gone.agent.post("/api/messages").send({ content: "Bye" }),
         ...Array.from({ length: 4 }, () => addDevice(gone).then(() => ({ status: 200 }), () => ({ status: 401 }))),
-        ana.agent.post("/api/calendar").send({ title: "Party", startDate: new Date(), attendees: [gone.id] }),
+        ana.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Party", startDate: new Date(), attendees: [gone.id] }),
         tick().then(() => ({ status: 200 })),
       ]);
       expect(removed.status).toBe(200);
@@ -206,7 +210,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     const removing = await db.transaction(async (tx) => {
       await tx.select().from(users).where(eq(users.id, gone.id)).for("key share");
       await tx.insert(pushSubscriptions).values({ userId: gone.id, endpoint: `https://push.example/${gone.id}`, p256dhKey: "k", authKey: "a", kinds: [] });
-      const request = gone.agent.delete("/api/user").send({ password: "correct-horse" }).then((res) => res.status);
+      const request = gone.agent.delete("/api/user").send({ password: "correct-horse", home: null }).then((res) => res.status);
       await settle(400);
       return { request };
     });
@@ -214,10 +218,89 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, gone.id))).toEqual([]);
   });
 
+  it("someone who has just stopped being the admin cannot remove anyone or delete the home", async () => {
+    for (const path of ["members", "current"]) {
+      const household = await moveIn(ana, ben);
+      await join(cleo, household.inviteCode, { confirmDelete: true });
+      const waiting = await db.transaction(async (tx) => {
+        // Ana is on her way out, and Ben is the admin from now on. Her request was fine a moment ago.
+        await tx.select().from(households).where(eq(households.id, household.id)).for("update");
+        await tx.delete(householdMembers).where(eq(householdMembers.userId, ana.id));
+        await tx.update(householdMembers).set({ role: "admin" }).where(eq(householdMembers.userId, ben.id));
+        const request = ana.agent.delete(`/api/households/${path === "members" ? `members/${cleo.id}` : path}`).send({ home: household.id }).then((res) => res.status);
+        await settle(300);
+        return { request };
+      });
+      expect(await waiting.request, path).toBe(409);
+      expect((await ben.agent.get("/api/households/current")).body.members).toHaveLength(2);
+    }
+  });
+
+  it("someone who joins just before the home is deleted is disconnected too", async () => {
+    const [household, home] = [await moveIn(ana, ben), await homeOf(late)];
+    let line: ReturnType<typeof connect>;
+    const deleting = await db.transaction(async (tx) => {
+      await tx.select().from(households).where(eq(households.id, household.id)).for("update");
+      const request = ana.agent.delete("/api/households/current").send({ home: household.id }).then((res) => res.status);
+      await settle(300);
+      await tx.delete(householdMembers).where(eq(householdMembers.userId, late.id));
+      await tx.insert(householdMembers).values({ householdId: household.id, userId: late.id });
+      return { request };
+    });
+    // The deletion waits for that. The new person's app may connect at any moment around it.
+    line = connect(port, { Cookie: late.cookie });
+    expect(await deleting.request).toBe(200);
+    if ((await line.opened) === 101) expect(await line.closed).toBe(4001);
+    expect(await homeOf(late)).toBeNull();
+    if (home) await db.delete(households).where(eq(households.id, home)); // left behind by the shortcut above
+  });
+
+  it("a yes that arrives while someone is moving does not count for the new home", async () => {
+    for (let round = 0; round < 5; round++) {
+      const first = await moveIn(ana, ben);
+      const [created, left] = await Promise.all([
+        ana.agent.post("/api/households").send({ name: "New", timeZone: ZONE, home: first.id }),
+        ana.agent.post("/api/households/leave").send({ home: first.id, confirmDelete: true }),
+      ]);
+      expect([created.status, left.status].sort()).toEqual([200, 409]);
+      expect(await homeOf(ana)).toBe(created.status === 200 ? created.body.id : null);
+    }
+  });
+
+  it("a chore, an event and a bill saved many times at once are there once", async () => {
+    await moveIn(ana, ben);
+    const drafts: [string, object, object][] = [
+      ["chores", { id: crypto.randomUUID(), title: "Bins", dueDate: new Date(Date.now() + 864e5), repeats: "daily", reminder: "1hour" }, { title: "Mop" }],
+      ["calendar", { id: crypto.randomUUID(), title: "Dinner", startDate: new Date(Date.now() + 864e5), repeats: "daily", reminder: "1hour" }, { title: "Lunch" }],
+    ];
+    for (const [path, draft, changes] of drafts) {
+      const statuses = await Promise.all([{}, {}, {}, changes, changes].map((more) => ana.agent.post(`/api/${path}`).send({ ...draft, ...more }).then((res) => res.status)));
+      // Whichever content came first is the one, and only that gets a yes.
+      expect([[200, 200, 200, 409, 409], [200, 200, 409, 409, 409]]).toContainEqual(statuses.sort());
+      expect((await ana.agent.get(`/api/${path}`)).body).toHaveLength(1);
+    }
+    expect(await db.select().from(reminders)).toHaveLength(2);
+    await db.delete(reminders);
+  });
+
+  it("two people joining while a bill is due are not charged for it", async () => {
+    for (let round = 0; round < 5; round++) {
+      const household = await moveIn(ana, ben);
+      const { dates } = await overdueBill({ splitType: "equal" });
+      const homes = await Promise.all([homeOf(cleo), homeOf(late)]);
+      const joining = [cleo, late].map((person, i) => person.agent.post("/api/households/join").set("X-Forwarded-For", newAddress()).send({ inviteCode: household.inviteCode, home: homes[i], confirmDelete: true }));
+      const [, ...joined] = await Promise.all([tick(), ...joining, tick()]);
+      expect(joined.slice(0, 2).map((res) => res!.status)).toEqual([200, 200]);
+      const all = await bills(ana);
+      expect(all.map(({ date }) => date).sort()).toEqual(dates);
+      for (const one of all) expect(one.splits.map((split: any) => split.userId).sort()).toEqual([ana.id, ben.id].sort());
+    }
+  });
+
   it("someone who is being removed cannot save anything any more", async () => {
     const household = await moveIn(ana, ben);
-    const chore = (await ana.agent.post("/api/chores").send({ title: "Bins" }).expect(200)).body;
-    const event = (await ana.agent.post("/api/calendar").send({ title: "Dinner", startDate: new Date() }).expect(200)).body;
+    const chore = (await ana.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Bins" }).expect(200)).body;
+    const event = (await ana.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: new Date() }).expect(200)).body;
     const [kept, repeating] = [bill(ana.id, { [ben.id]: 5 }), bill(ana.id, { [ana.id]: 5 }, { date: today, repeats: "weekly" })];
     for (const draft of [kept, repeating]) await ana.agent.post("/api/expenses").send(draft).expect(200);
     const [{ splits }] = (await bills(ana)).filter(({ id }) => id === kept.expense.id);
@@ -230,14 +313,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       await tx.select().from(households).where(eq(households.id, household.id)).for("update");
       await tx.delete(householdMembers).where(eq(householdMembers.userId, ben.id));
       const requests = [
-        agent.post("/api/chores").send({ title: "Mop" }),
+        agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Mop" }),
         agent.patch(`/api/chores/${chore.id}`).send({ status: "done" }),
-        agent.delete(`/api/chores/${chore.id}`),
+        agent.delete(`/api/chores/${chore.id}`).send({ repeats: false }),
         agent.post("/api/expenses").send(bill(ana.id, { [ana.id]: 5 })),
         agent.patch(`/api/expenses/${repeating.expense.id}`).send({ repeats: null }),
-        agent.delete(`/api/expenses/${kept.expense.id}`),
+        agent.delete(`/api/expenses/${kept.expense.id}`).send({ repeats: false }),
         agent.patch(`/api/expense-splits/${splits[0].id}`).send({ settled: true }),
-        agent.post("/api/calendar").send({ title: "Party", startDate: new Date() }),
+        agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Party", startDate: new Date() }),
       ].map((request) => request.then((res) => res.status));
       await settle(400);
       return { requests };
@@ -276,7 +359,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       const change = changeZone(VANCOUVER).then((status) => ((changed = true), status));
       await settle(300);
       // And someone else saves an event, typed while the screen still showed the old one.
-      const event = ben.agent.post("/api/calendar").send({ title: "After", startDate: seven, timeZone: ZONE, reminder: "1hour" }).then((res) => res.status);
+      const event = ben.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "After", startDate: seven, timeZone: ZONE, reminder: "1hour" }).then((res) => res.status);
       await settle(300);
       expect(changed).toBe(false);
       return { all: Promise.all([change, event]) };
@@ -290,14 +373,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   });
 
   it("the timer, the time zone and people saving at once keep one of everything", async () => {
-    const send = vi.spyOn(webpush, "sendNotification").mockResolvedValue({ statusCode: 201, body: "", headers: {} });
+    const send = vi.spyOn(pushService, "deliver").mockResolvedValue(201);
     // Six in the evening at home, two days from now, so every reminder is still ahead when it starts.
     const [day, zones] = [addDays(today, 2), [VANCOUVER, "Europe/London", ZONE]];
     for (let round = 0; round < 9; round++) {
       await moveIn(ana, ben);
       await addDevice(ben);
       const { dates } = await overdueBill({ splitType: "equal" });
-      const add = (title: string) => ben.agent.post("/api/calendar").send({
+      const add = (title: string) => ben.agent.post("/api/calendar").send({ id: crypto.randomUUID(), 
         title, startDate: momentAt({ date: day, time: "18:00" }, ZONE), endDate: momentAt({ date: day, time: "20:00" }, ZONE), timeZone: ZONE, reminder: "1hour", repeats: "daily",
       }).then((res) => res.status);
       for (const title of ["One", "Two", "Three"]) expect(await add(title)).toBe(200);
@@ -305,7 +388,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       send.mockClear();
       // The timer runs at the very minute the old clock says five.
       const five = momentAt({ date: day, time: "17:00" }, ZONE);
-      const statuses = await Promise.all([changeZone(zones[round % 3]), tick(five), add("Four"), tick(), tick(five), changeZone(zones[(round + 1) % 3]), add("Five")]);
+      const statuses = await Promise.all([changeZone(zones[round % 3]), tick(() => five), add("Four"), tick(), tick(() => five), changeZone(zones[(round + 1) % 3]), add("Five")]);
       expect(statuses.filter((status) => status !== undefined)).toEqual([200, 200, 200, 200]);
 
       const { timeZone } = (await ana.agent.get("/api/households/current")).body;
@@ -328,12 +411,12 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   });
 
   it("a join waits for a bill that is being saved", async () => {
-    const household = await moveIn(ana, ben);
+    const [household, home] = [await moveIn(ana, ben), await homeOf(late)];
     let joined = false;
     const joining = await db.transaction(async (tx) => {
       const { expense } = bill(ana.id, { [ben.id]: 5 });
       await tx.insert(expenses).values({ ...expense, amount: "5.00", splitType: "custom", householdId: household.id, createdBy: ana.id });
-      const request = late.agent.post("/api/households/join").send({ inviteCode: household.inviteCode, confirmDelete: true }).then((res) => {
+      const request = late.agent.post("/api/households/join").send({ inviteCode: household.inviteCode, home, confirmDelete: true }).then((res) => {
         joined = true;
         return res.status;
       });

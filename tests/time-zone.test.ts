@@ -1,6 +1,6 @@
 import type { Server } from "http";
 import request from "supertest";
-import webpush from "web-push";
+import * as pushService from "../server/deliver";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
 import { storage } from "../server/storage";
@@ -16,7 +16,7 @@ let url: string;
 let port: number;
 let ana: Person, ben: Person;
 let home: { id: string };
-const send = vi.spyOn(webpush, "sendNotification");
+const send = vi.spyOn(pushService, "deliver");
 /** The titles of what was sent since the last time this was asked. */
 const sent = () => {
   const titles = send.mock.calls.map(([, body]) => JSON.parse(body as string).title);
@@ -36,7 +36,7 @@ beforeEach(async () => {
   itIsNow(at("2027-01-05"));
   home = await moveIn(ana, ben);
   await addDevice(ben);
-  send.mockReset().mockResolvedValue({ statusCode: 201, body: "", headers: {} });
+  send.mockReset().mockResolvedValue(201);
 });
 afterEach(async () => {
   await Promise.all([db.delete(reminders), db.delete(pushSubscriptions)]);
@@ -46,7 +46,7 @@ afterEach(async () => {
 const change = (timeZone: unknown, person = ana) => person.agent.patch("/api/households/current/time-zone").send({ timeZone });
 const get = async (path: string): Promise<any> => (await ana.agent.get(`/api/${path}`).expect(200)).body;
 const post = async (path: string, body: object) => {
-  const saved = (await ana.agent.post(`/api/${path}`).send(body).expect(200)).body;
+  const saved = (await ana.agent.post(`/api/${path}`).send(path === "calendar" || path === "chores" ? { id: crypto.randomUUID(), ...body } : body).expect(200)).body;
   await settle(30); // the news about the new thing itself
   send.mockClear();
   return saved;
@@ -60,9 +60,9 @@ const shows = async (moment: string) => {
 };
 /** The one minute it should come, and not the one before. */
 async function expectAt(moment: Date, titles: string[]) {
-  await tick(new Date(moment.getTime() - 1));
+  await tick(() => new Date(moment.getTime() - 1));
   expect(sent(), `just before ${moment.toISOString()}`).toEqual([]);
-  await tick(moment);
+  await tick(() => moment);
   expect(sent(), `at ${moment.toISOString()}`).toEqual(titles);
 }
 
@@ -97,7 +97,7 @@ describe("changing the time zone at home", () => {
       await addChore({ title: day, dueDate: at(day, "18:15") });
     }
     await addEvent({ title: "All day", startDate: at("2027-02-01", "00:00"), endDate: at("2027-02-02", "23:59"), allDay: true });
-    await addChore({ title: "No time", dueDate: at("2027-02-01", "23:59") });
+    await addChore({ title: "No time", dueDate: at("2027-02-01", "23:59"), allDay: true });
     const clocks = async () => ({
       events: await Promise.all((await get("calendar")).map(async (e: any) => [e.title, await shows(e.startDate), e.endDate && (await shows(e.endDate))])),
       chores: await Promise.all((await get("chores")).map(async (c: any) => [c.title, await shows(c.dueDate)])),
@@ -157,7 +157,7 @@ describe("changing the time zone at home", () => {
     expect(await shows(chore.dueDate)).toBe("2027-01-06 18:00");
     const { body } = await ana.agent.patch(`/api/chores/${chore.id}`).send({ dueDate: at("2027-01-07", "08:00"), timeZone: ZONE }).expect(200);
     expect(await shows(body.dueDate)).toBe("2027-01-07 08:00");
-    await ana.agent.post("/api/calendar").send({ title: "Trip", startDate: at("2027-01-06"), timeZone: "Mars/Olympus" }).expect(400);
+    await ana.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Trip", startDate: at("2027-01-06"), timeZone: "Mars/Olympus" }).expect(400);
   });
 });
 
@@ -192,19 +192,19 @@ describe("what repeats, after the time zone changed", () => {
     // It is 9:30 in Toronto, and 6:30 in Vancouver.
     const now = at("2027-01-12", "09:30");
     await change(VANCOUVER).expect(200);
-    await tick(now);
+    await tick(() => now);
     expect(await dates()).toEqual(["2027-01-05"]);
     await change(ZONE).expect(200);
-    await tick(now);
+    await tick(() => now);
     expect(await dates()).toEqual(["2027-01-05", "2027-01-12"]);
     // Now it is that morning all over again, further west.
     await change(VANCOUVER).expect(200);
-    await tick(now);
-    await tick(at("2027-01-12", "09:00", VANCOUVER));
+    await tick(() => now);
+    await tick(() => at("2027-01-12", "09:00", VANCOUVER));
     expect(await dates()).toEqual(["2027-01-05", "2027-01-12"]);
     // And the next one is already due in Auckland.
     await change(AUCKLAND).expect(200);
-    await tick(at("2027-01-19", "09:00", AUCKLAND));
+    await tick(() => at("2027-01-19", "09:00", AUCKLAND));
     expect(await dates()).toEqual(["2027-01-05", "2027-01-12", "2027-01-19"]);
   });
 });
@@ -214,7 +214,7 @@ describe("reminders, after the time zone changed", () => {
     await addChore({ reminder: "1hour" });
     await addEvent({ reminder: "15min" });
     await change(VANCOUVER).expect(200);
-    await tick(at("2027-01-06", "18:59")); // when Toronto would have had both
+    await tick(() => at("2027-01-06", "18:59")); // when Toronto would have had both
     expect(sent()).toEqual([]);
     await expectAt(at("2027-01-06", "17:00", VANCOUVER), ["Bins"]);
     await expectAt(at("2027-01-06", "18:45", VANCOUVER), ["Dinner"]);
@@ -239,7 +239,7 @@ describe("reminders, after the time zone changed", () => {
   });
 
   it("count from 9 in the morning there when there is only a day", async () => {
-    await addChore({ dueDate: at("2027-01-07", "23:59"), reminder: "1hour" });
+    await addChore({ dueDate: at("2027-01-07", "23:59"), allDay: true, reminder: "1hour" });
     await addEvent({ startDate: at("2027-01-07", "00:00"), endDate: at("2027-01-07", "23:59"), allDay: true, reminder: "15min" });
     await change(VANCOUVER).expect(200);
     await expectAt(at("2027-01-07", "08:00", VANCOUVER), ["Bins"]);
@@ -258,10 +258,10 @@ describe("reminders, after the time zone changed", () => {
   it("are not lost or doubled when one is just being sent", async () => {
     await addEvent({ startDate: at("2027-01-05", "13:30"), repeats: "daily", reminder: "1hour" });
     itIsNow(at("2027-01-05", "12:30"));
-    const [id] = await storage.dueReminders(new Date());
+    const [{ id }] = await storage.dueReminders(new Date());
     const inHand = await storage.takeReminder(id, new Date());
     await change(VANCOUVER).expect(200);
-    await storage.finishReminder(inHand!, new Date());
+    await storage.finishReminder(inHand!, { to: [], tryAgain: false }, new Date());
     await expectAt(at("2027-01-05", "12:30", VANCOUVER), ["Dinner"]);
     await expectAt(at("2027-01-06", "12:30", VANCOUVER), ["Dinner"]);
   });

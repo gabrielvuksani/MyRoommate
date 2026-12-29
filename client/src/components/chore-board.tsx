@@ -3,35 +3,24 @@ import {
   AlertTriangle, Calendar, CheckCircle2, ChevronDown, Circle, Clock, FileText, PlayCircle, Repeat, Timer, Trash2, User,
 } from "lucide-react";
 import { Link } from "wouter";
-import { NO_TIME, reminderName, wallTime } from "@shared/dates";
-import type { ChoreDetails, Sent } from "@shared/schema";
+import { dayOf, reminderName } from "@shared/dates";
 import { useHomeTime } from "@/hooks/use-household";
 import { choreCategory } from "@/lib/categories";
+import { isLate, sortChores, type ChoreRow } from "@/lib/chores";
 import { dueLabel, repeatText, writeTime } from "@/lib/dates";
 import { Confirm } from "./confirm";
 
-type ChoreRow = Sent<ChoreDetails>;
 type Status = ChoreRow["status"];
 
 interface ChoreBoardProps {
   chores: ChoreRow[];
   onChangeStatus: (change: { id: string; status: Status }) => void;
   onStopRepeating: (id: string) => void;
-  onDelete: (id: string) => void;
+  onDelete: (chore: { id: string; repeats: boolean }) => void;
 }
 
-const priorityOrder = { urgent: 4, high: 3, medium: 2, low: 1 };
-const isLate = (chore: ChoreRow) => chore.status !== "done" && !!chore.dueDate && new Date(chore.dueDate) < new Date();
-
-function byUrgency(a: ChoreRow, b: ChoreRow) {
-  const aDone = a.status === "done";
-  const bDone = b.status === "done";
-  if (aDone || bDone) return Number(aDone) - Number(bDone);
-  if (isLate(a) !== isLate(b)) return isLate(a) ? -1 : 1;
-  const priority = priorityOrder[b.priority] - priorityOrder[a.priority];
-  if (priority !== 0 || !a.dueDate || !b.dueDate) return priority;
-  return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-}
+/** Every round of a repeating chore leaves one behind, so the rest wait behind a button. */
+const DONE_SHOWN = 10;
 
 // What one tap on the status does next.
 const statuses = {
@@ -41,9 +30,11 @@ const statuses = {
 } as const;
 
 export default function ChoreBoard({ chores, ...actions }: ChoreBoardProps) {
-  const sorted = useMemo(() => [...chores].sort(byUrgency), [chores]);
+  const { open, done } = useMemo(() => sortChores(chores), [chores]);
+  const [showsAll, setShowsAll] = useState(false);
+  const hidden = showsAll ? 0 : Math.max(0, done.length - DONE_SHOWN);
 
-  if (sorted.length === 0) {
+  if (chores.length === 0) {
     return (
       <div className="text-center py-12">
         <CheckCircle2 size={28} className="mx-auto mb-4" style={{ color: "var(--text-secondary)" }} aria-hidden />
@@ -61,9 +52,19 @@ export default function ChoreBoard({ chores, ...actions }: ChoreBoardProps) {
   }
   return (
     <div className="space-y-3">
-      {sorted.map((chore) => (
+      {[...open, ...done.slice(0, done.length - hidden)].map((chore) => (
         <ChoreCard key={chore.id} chore={chore} {...actions} />
       ))}
+      {hidden > 0 && (
+        <button
+          type="button"
+          onClick={() => setShowsAll(true)}
+          className="w-full min-h-11 px-4 rounded-xl text-sm font-semibold"
+          style={{ background: "var(--surface-secondary)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
+        >
+          Show {hidden} more finished
+        </button>
+      )}
     </div>
   );
 }
@@ -75,8 +76,8 @@ function ChoreCard({ chore, onChangeStatus, onStopRepeating, onDelete }: Omit<Ch
   const isDone = chore.status === "done";
   const late = isLate(chore);
   const { zone, today } = useHomeTime();
-  const due = chore.dueDate ? wallTime(chore.dueDate, zone) : null;
-  const dueTime = due && due.time !== NO_TIME ? writeTime(chore.dueDate!, zone) : null;
+  const dueDay = chore.dueDate && dayOf(chore.dueDate, zone);
+  const dueTime = chore.dueDate && !chore.allDay ? writeTime(chore.dueDate, zone) : null;
 
   return (
     <div
@@ -114,12 +115,12 @@ function ChoreCard({ chore, onChangeStatus, onStopRepeating, onDelete }: Omit<Ch
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
                 <span className="flex items-center gap-1">
                   <User size={12} aria-hidden />
-                  {chore.assignedUser?.firstName ?? "Anyone"}
+                  {chore.completedByUser ? `Done by ${chore.completedByUser.firstName}` : chore.assignedUser?.firstName ?? "Anyone"}
                 </span>
-                {due && (
+                {dueDay && (
                   <span className="flex items-center gap-1" style={late ? { color: "var(--negative)", fontWeight: 500 } : undefined}>
                     <Calendar size={12} className="shrink-0" aria-hidden />
-                    {late ? `Overdue: ${dueLabel(due.date, today)}` : dueLabel(due.date, today)}
+                    {late ? `Overdue: ${dueLabel(dueDay, today)}` : dueLabel(dueDay, today)}
                   </span>
                 )}
                 {chore.repeats && (
@@ -225,7 +226,7 @@ function ChoreCard({ chore, onChangeStatus, onStopRepeating, onDelete }: Omit<Ch
               title={`Delete “${chore.title}”?`}
               description={`It goes away for everyone in the household${chore.repeats ? ", and stops repeating" : ""}.`}
               action="Delete chore"
-              onConfirm={() => onDelete(chore.id)}
+              onConfirm={() => onDelete({ id: chore.id, repeats: !!chore.repeats })}
             />
           </div>
         </div>

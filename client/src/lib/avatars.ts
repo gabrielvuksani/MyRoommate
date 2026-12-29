@@ -1,3 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { apiRequest } from "./queryClient";
+import { shrinkPhoto } from "./shrink-photo";
+
 // Deep enough for white initials to be readable across the whole gradient.
 export const avatarColors = {
   blue: "from-blue-600 to-blue-800",
@@ -14,11 +18,19 @@ export function avatarColor(name?: string | null): string {
   return avatarColors[name as keyof typeof avatarColors] ?? avatarColors.blue;
 }
 
-/** What the server takes for a profile photo. */
-export const photoTypes = "image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif";
+/** Whether this server can keep profile photos. */
+export function useCanUploadAvatar(): boolean {
+  const { data } = useQuery<{ available: boolean }>({ queryKey: ["/api/user/profile-image"] });
+  return data?.available ?? false;
+}
 
-export function checkPhoto(file: File): File {
-  if (!photoTypes.split(",").includes(file.type)) throw new Error("Photos must be PNG, JPEG, WebP, GIF or HEIC.");
-  if (file.size > 5 * 1024 * 1024) throw new Error("That photo is over 5 MB. Please choose a smaller one.");
-  return file;
+/** Large enough for the biggest one on the sharpest screen. */
+const AVATAR_SIDE = 512;
+export const shrinkAvatar = (file: File): Promise<Blob> => shrinkPhoto(file, AVATAR_SIDE);
+
+/** Sends a photo from shrinkAvatar. */
+export function uploadAvatar(photo: Blob): Promise<Response> {
+  const form = new FormData();
+  form.append("profileImage", photo, "photo.jpg");
+  return apiRequest("POST", "/api/user/profile-image", form);
 }

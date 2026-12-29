@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { db } from "../server/db";
 import { storage } from "../server/storage";
 import * as schema from "../shared/schema";
-import { addDevice, bill, connect, moveIn, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
+import { addDevice, bill, connect, deleteAccount, join, leave, moveIn, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -17,10 +17,9 @@ afterAll(() => server.close());
 beforeEach(async () => {
   [ana, ben, cleo] = await Promise.all(["Ana", "Ben", "Cleo"].map((name) => signUp(url, name)));
   const { inviteCode } = await moveIn(ana, ben);
-  await cleo.agent.post("/api/households/join").send({ inviteCode }).expect(200);
+  await join(cleo, inviteCode);
 });
 
-const remove = (person: Person, more: object = {}) => person.agent.delete("/api/user").send({ password: "correct-horse", ...more });
 const get = async (person: Person, path: string) => (await person.agent.get(`/api/${path}`).expect(200)).body;
 /** Everything in the database, as text, table by table. */
 async function everything() {
@@ -31,7 +30,8 @@ async function everything() {
 describe("deleting an account", () => {
   it("leaves nothing personal in any table", async () => {
     const photo = "https://photos.example/ben.jpg";
-    await storage.updateUser(ben.id, { firstName: "Benedikt", lastName: "Okafor", profileImageUrl: photo });
+    await storage.updateUser(ben.id, { firstName: "Benedikt", lastName: "Okafor" });
+    await storage.setProfilePhoto(ben.id, photo);
     await ben.agent.patch("/api/user").send({ profileColor: "from-lime-400" }).expect(200);
     await addDevice(ben);
     await storage.createPasswordReset(ben.email, `hash-for-${ben.id}`, new Date());
@@ -41,14 +41,15 @@ describe("deleting an account", () => {
       .post("/api/roommate-listings").field("listing", JSON.stringify(listing))
       .attach("photos", Buffer.from([0xff, 0xd8, 0xff, 0xe0]), "room.jpg").expect(200);
     await ben.agent.post("/api/messages").send({ content: "Hello" }).expect(200);
-    const secrets = [ben.email, "Benedikt", "Okafor", "555-0100", "1999-01-02", photo, "from-lime-400", "4 King Street", `hash-for-${ben.id}`];
+    const secrets = [ben.email, "Benedikt", "Okafor", photo, "from-lime-400", "4 King Street", `hash-for-${ben.id}`];
     const before = await everything();
     for (const secret of secrets) expect(JSON.stringify(before), secret).toContain(secret);
 
-    // The others here have the same phone number and birth date, so they go first.
-    for (const other of [ana, cleo]) await storage.updateUser(other.id, { phoneNumber: null, dateOfBirth: null } as any);
-    await remove(ben).expect(200);
+    await deleteAccount(ben);
     const after = await everything();
+    // The photo itself still has to go, which the timer does. See tests/photos.test.ts.
+    expect(JSON.parse(after.unused_photos).map(({ url }: any) => url)).toEqual([photo]);
+    delete after.unused_photos;
     for (const [table, rows] of Object.entries(after)) for (const secret of secrets) expect(rows, `${table}: ${secret}`).not.toContain(secret);
     for (const table of ["sessions", "push_subscriptions", "password_resets", "household_members", "roommate_listings"]) expect(after[table], table).not.toContain(ben.id);
     expect(JSON.parse(after.listing_photos)).toEqual([]);
@@ -59,19 +60,20 @@ describe("deleting an account", () => {
 
   it("keeps what was shared, under Former member and without an email", async () => {
     await ben.agent.post("/api/messages").send({ content: "Bins go out tonight" }).expect(200);
-    await ben.agent.post("/api/calendar").send({ title: "Dinner", startDate: "2027-01-05T18:00:00Z", attendees: [ben.id, ana.id] }).expect(200);
+    await ben.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z", attendees: [ben.id, ana.id] }).expect(200);
     await ben.agent.post("/api/expenses").send(bill(ben.id, { [ana.id]: "12.34", [ben.id]: 1 })).expect(200);
-    const { body: chore } = await ben.agent.post("/api/chores").send({ title: "Windows", assignedTo: ben.id }).expect(200);
+    const { body: chore } = await ben.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Windows", assignedTo: ben.id }).expect(200);
     await ben.agent.patch(`/api/chores/${chore.id}`).send({ status: "done" }).expect(200);
-    await ben.agent.post("/api/chores").send({ title: "Mop", assignedTo: ben.id }).expect(200);
-    await remove(ben).expect(200);
+    await ben.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Mop", assignedTo: ben.id }).expect(200);
+    await deleteAccount(ben);
 
-    const former = expect.objectContaining({ firstName: "Former member", lastName: null, email: null, profileImageUrl: null });
+    const former = expect.objectContaining({ firstName: "Former member", lastName: null, hasLeftApp: true, profileImageUrl: null });
     expect(await get(ana, "messages")).toEqual([expect.objectContaining({ content: "Bins go out tonight", user: former })]);
     expect(await get(ana, "calendar")).toEqual([expect.objectContaining({ title: "Dinner", creator: former })]);
     const [expense] = await get(ana, "expenses");
     expect(expense.paidByUser).toEqual(former);
     expect(expense.splits.find((split: any) => split.userId === ben.id).user).toEqual(former);
+    expect(expense.splits.find((split: any) => split.userId === ana.id).user.hasLeftApp).toBe(false);
     const chores = Object.fromEntries((await get(ana, "chores")).map((one: any) => [one.title, one.assignedUser]));
     expect(chores).toEqual({ Windows: former, Mop: null });
     expect((await get(ana, "households/current")).members.map((member: any) => member.userId).sort()).toEqual([ana.id, cleo.id].sort());
@@ -89,16 +91,16 @@ describe("deleting an account", () => {
 
     const balances = [await get(ana, "balance"), await get(cleo, "balance")];
     // It is still theirs to see after moving out, although the bills are not.
-    await ben.agent.post("/api/households/leave").send({}).expect(200);
+    await leave(ben);
     expect(await debts(ben)).toEqual({ Ana: [300, 1001], Cleo: [120050, 0] });
-    await remove(ben).expect(200);
+    await deleteAccount(ben);
     expect([await get(ana, "balance"), await get(cleo, "balance")]).toEqual(balances);
     expect(await debts(ana)).toMatchObject({ "Former member": [1001, 300] });
   });
 
   it("needs the right password", async () => {
-    expect((await remove(ben, { password: "wrong-password" }).expect(403)).body.message).toBe("That is not your password");
-    await remove(ben, { password: undefined }).expect(400);
+    expect((await deleteAccount(ben, { password: "wrong-password" }, 403)).body.message).toBe("That is not your password");
+    await deleteAccount(ben, { password: undefined }, 400);
     await request(url).delete("/api/user").send({ password: "correct-horse" }).expect(401);
     expect((await get(ben, "user")).email).toBe(ben.email);
   });
@@ -108,7 +110,7 @@ describe("deleting an account", () => {
     const [mine, theirs] = [connect(port, { Cookie: ana.cookie }), connect(port, { Cookie: ben.cookie })];
     await Promise.all([mine.opened, theirs.opened]);
     await settle();
-    await remove(ana).expect(200);
+    await deleteAccount(ana);
     expect(await mine.closed).toBe(4001);
     await settle();
     expect(theirs.received).toContainEqual({ type: "changed", what: "members" });
@@ -120,15 +122,15 @@ describe("deleting an account", () => {
   it("asks the last person first, because the household goes too", async () => {
     const { admin, member } = await newHousehold(url, "Eve", "Finn");
     await admin.agent.post("/api/expenses").send(bill(admin.id, { [member.id]: 5 })).expect(200);
-    await remove(admin).expect(200);
-    expect((await remove(member).expect(409)).body.message).toMatch(/deletes the household and everything in it/);
+    await deleteAccount(admin);
+    expect((await deleteAccount(member, {}, 409)).body.message).toMatch(/deletes the household and everything in it/);
     expect((await get(member, "user")).email).toBe(member.email);
-    await remove(member, { confirmDelete: true }).expect(200);
+    await deleteAccount(member, { confirmDelete: true });
     expect(await db.select().from(schema.expenses)).not.toContainEqual(expect.objectContaining({ paidBy: admin.id }));
   });
 
   it("ends every way in, and the same email can start again as someone new", async () => {
-    await remove(ben).expect(200);
+    await deleteAccount(ben);
     await ben.agent.get("/api/user").expect(401);
     await request(url).get("/api/user").set("Cookie", ben.cookie).expect(401);
     expect(await connect(port, { Cookie: ben.cookie }).opened).toBe(401);
@@ -138,12 +140,13 @@ describe("deleting an account", () => {
   });
 
   it("is not undone by something that was still on its way", async () => {
-    await remove(ben).expect(200);
+    await deleteAccount(ben);
     const listing = { title: "Room", rent: 1, location: "x", city: "y", availableFrom: new Date(), roomType: "private", housingType: "house", contactInfo: ben.email } as const;
     await expect(storage.createRoommateListing(ben.id, listing as any, [])).rejects.toThrow(/sign in again/);
     await expect(storage.savePushSubscription(ben.id, { endpoint: "https://push.example/late", keys: { p256dh: "k", auth: "a" }, kinds: [] })).rejects.toThrow(/sign in again/);
-    await expect(storage.createHousehold({ name: "Late", timeZone: "UTC" }, ben.id)).rejects.toThrow(/sign in again/);
+    await expect(storage.createHousehold({ name: "Late", timeZone: "UTC" }, ben.id, { home: null })).rejects.toThrow(/sign in again/);
     expect(await storage.updateUser(ben.id, { firstName: "Ben" })).toBeUndefined();
+    expect(await storage.setProfilePhoto(ben.id, "https://photos.example/late.jpg")).toBeUndefined();
     expect(await storage.createPasswordReset(ben.email, "late", new Date())).toBeUndefined();
   });
 
@@ -151,7 +154,7 @@ describe("deleting an account", () => {
     const post = (person: Person, title: string) => person.agent.post("/api/roommate-listings").field("listing", JSON.stringify({ title, rent: 1, location: "x", city: "y", availableFrom: "2027-02-01", roomType: "private", housingType: "house", contactInfo: person.email })).expect(200);
     await post(ana, "Ana's");
     await post(ben, "Ben's");
-    await remove(ben).expect(200);
+    await deleteAccount(ben);
     const { body } = await request(url).get("/api/roommate-listings?featured=true").expect(200);
     expect(body.map(({ title }: any) => title)).toEqual(["Ana's"]);
   });

@@ -3,7 +3,7 @@ import request from "supertest";
 import { db } from "../server/db";
 import { householdMembers } from "../shared/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bill, connect, moveIn, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
+import { bill, connect, createHome, join, leave, moveIn, newHousehold, removeMember, settle, signUp, startApp, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -13,21 +13,19 @@ afterAll(() => server.close());
 
 const current = async (person: Person) => (await person.agent.get("/api/households/current").expect(200)).body;
 const roles = async (person: Person) => Object.fromEntries((await current(person)).members.map((m: any) => [m.userId, m.role]));
-const join = (person: Person, inviteCode: string, more = {}) =>
-  person.agent.post("/api/households/join").send({ inviteCode, ...more });
 
 describe("leaving a household", () => {
   it("hands the admin role to whoever has lived there longest, and changes the code", async () => {
     const { admin, member, household } = await newHousehold(url, "Ana", "Ben");
     const cleo = await signUp(url, "Cleo");
-    await join(cleo, household.inviteCode).expect(200);
+    await join(cleo, household.inviteCode);
 
-    await admin.agent.post("/api/households/leave").send({}).expect(200);
+    await leave(admin);
     expect(await roles(member)).toEqual({ [member.id]: "admin", [cleo.id]: "member" });
-    await join(admin, household.inviteCode).expect(404);
+    await join(admin, household.inviteCode, {}, 404);
 
     const { inviteCode } = await current(member);
-    await cleo.agent.post("/api/households/leave").send({}).expect(200);
+    await leave(cleo);
     expect((await current(member)).inviteCode).not.toBe(inviteCode);
     expect(await roles(member)).toEqual({ [member.id]: "admin" });
   });
@@ -35,37 +33,33 @@ describe("leaving a household", () => {
   it("works the same way when moving to another home or starting one", async () => {
     const first = await newHousehold(url, "Ana", "Ben");
     const second = await newHousehold(url, "Cleo", "Dov");
-    await join(first.admin, second.household.inviteCode).expect(200);
+    await join(first.admin, second.household.inviteCode);
     expect(await roles(first.member)).toEqual({ [first.member.id]: "admin" });
     expect((await roles(second.admin))[first.admin.id]).toBe("member");
 
-    await second.admin.agent.post("/api/households").send({ name: "Fresh start", timeZone: "America/Toronto" }).expect(200);
+    await createHome(second.admin, { name: "Fresh start" });
     expect(await roles(second.member)).toEqual({ [second.member.id]: "admin", [first.admin.id]: "member" });
     expect(await roles(second.admin)).toEqual({ [second.admin.id]: "admin" });
   });
 
   it("deletes the household with the last person, only once they have confirmed", async () => {
     const elsewhere = await newHousehold(url, "Cleo", "Dov");
-    const ways: ((person: Person, more: object) => request.Test)[] = [
-      (person, more) => person.agent.post("/api/households/leave").send(more),
-      (person, more) => person.agent.post("/api/households").send({ name: "Next", timeZone: "America/Toronto", ...more }),
-      (person, more) => join(person, elsewhere.household.inviteCode, more),
-    ];
+    const ways = [leave, createHome, (person: Person, more: object, status?: number) => join(person, elsewhere.household.inviteCode, more, status)];
     const { admin, member } = await newHousehold(url, "Ana", "Ben");
     const late = await signUp(url, "Late");
     for (const go of ways) {
       await moveIn(admin, member);
       await admin.agent.post("/api/expenses").send(bill(admin.id, { [member.id]: 5 })).expect(200);
       await admin.agent.post("/api/messages").send({ content: "Bye" }).expect(200);
-      await admin.agent.post("/api/households/leave").send({}).expect(200);
+      await leave(admin);
       const { id, inviteCode } = await current(member);
 
-      const refused = await go(member, {}).expect(409);
+      const refused = await go(member, {}, 409);
       expect(refused.body.message).toMatch(/deletes the household and everything in it/);
       expect((await current(member)).id).toBe(id);
 
-      await go(member, { confirmDelete: true }).expect(200);
-      await join(late, inviteCode).expect(404);
+      await go(member, { confirmDelete: true });
+      await join(late, inviteCode, {}, 404);
     }
   });
 
@@ -73,7 +67,7 @@ describe("leaving a household", () => {
     const { admin, member } = await newHousehold(url, "Ana", "Ben");
     const ben = connect(port, { Cookie: member.cookie });
     await ben.opened;
-    await admin.agent.post("/api/households/leave").send({}).expect(200);
+    await leave(admin);
     await settle();
     expect(ben.received).toContainEqual({ type: "changed", what: "members" });
     ben.socket.close();
@@ -88,10 +82,73 @@ describe("leaving a household", () => {
   it("does not hold an old removal against someone who has found a new home", async () => {
     const { admin, member } = await newHousehold(url, "Ana", "Ben");
     const other = await newHousehold(url, "Cleo", "Dov");
-    await admin.agent.delete(`/api/households/members/${member.id}`).expect(200);
+    await removeMember(admin, member);
     expect((await member.agent.get("/api/user")).body.wasKickedFromHousehold).toBe(true);
-    await join(member, other.household.inviteCode).expect(200);
+    await join(member, other.household.inviteCode);
     expect((await member.agent.get("/api/user")).body.wasKickedFromHousehold).toBe(false);
+  });
+});
+
+describe("saying yes to something that cannot be taken back", () => {
+  /** Everything someone may have been asked on another device, while they were looking at this home, or at none. */
+  const answers = (home: string | null, someone: string, inviteCode: string) => ({
+    leave: ["post", "/api/households/leave", { home, confirmDelete: true }],
+    join: ["post", "/api/households/join", { home, inviteCode, confirmDelete: true }],
+    create: ["post", "/api/households", { home, name: "New", timeZone: "UTC", confirmDelete: true }],
+    delete: ["delete", "/api/households/current", { home }],
+    remove: ["delete", `/api/households/members/${someone}`, { home }],
+    account: ["delete", "/api/user", { home, password: "correct-horse", confirmDelete: true }],
+  }) as const;
+
+  it("counts only for the home it was given for", async () => {
+    const [ana, ben, cleo] = [await signUp(url, "Ana"), await signUp(url, "Ben"), await signUp(url, "Cleo")];
+    const elsewhere = await newHousehold(url, "Dov", "Eve");
+    const { id: last } = (await createHome(ana)).body;
+    // She has moved into a new home since, alone, and has started to fill it.
+    const { id: now } = (await createHome(ana, { confirmDelete: true })).body;
+    await ana.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Unpack" }).expect(200);
+    for (const home of [last, null]) {
+      for (const [name, [method, path, body]] of Object.entries(answers(home, ben.id, elsewhere.household.inviteCode))) {
+        const res = await ana.agent[method](path).send(body);
+        if (home === null && (name === "delete" || name === "remove")) expect(res.status, name).toBe(400);
+        else expect([res.status, res.body.message], `${name} ${home}`).toEqual([409, "Your household has changed since you opened this. Have a look and try again."]);
+      }
+    }
+    expect((await current(ana)).id).toBe(now);
+    expect((await ana.agent.get("/api/chores")).body).toHaveLength(1);
+
+    // The same goes for someone who lived nowhere, and was removed or moved out in the meantime.
+    expect((await cleo.agent.post("/api/households/leave").send({ home: now }).expect(409)).body.message).toMatch(/has changed/);
+    // And leaving the home out does not get around it.
+    for (const [method, path, body] of Object.values(answers(now, ben.id, elsewhere.household.inviteCode))) {
+      await ana.agent[method](path).send({ ...body, home: undefined }).expect(400);
+    }
+    expect((await current(ana)).id).toBe(now);
+  });
+
+  it("only counts from someone who is still the admin, or still there to be removed", async () => {
+    const { admin, member, household } = await newHousehold(url, "Ana", "Ben");
+    const cleo = await signUp(url, "Cleo");
+    await join(cleo, household.inviteCode);
+    // Ana leaves on her laptop and comes back as a member. Her phone still shows the admin's buttons.
+    await leave(admin);
+    await join(admin, (await current(member)).inviteCode);
+    const { remove, delete: wipe } = answers(household.id, cleo.id, "");
+    for (const [method, path, body] of [remove, wipe]) {
+      expect((await admin.agent[method](path).send(body).expect(409)).body.message).toMatch(/Only an admin/);
+    }
+    expect((await current(member)).members).toHaveLength(3);
+    await leave(cleo);
+    const [method, path, body] = remove;
+    await member.agent[method](path).send(body).expect(409);
+  });
+
+  it("disconnects everyone who lived in a deleted home", async () => {
+    const { admin, member, household } = await newHousehold(url, "Ana", "Ben");
+    const lines = [admin, member].map(({ cookie }) => connect(port, { Cookie: cookie }));
+    await Promise.all(lines.map(({ opened }) => opened));
+    await admin.agent.delete("/api/households/current").send({ home: household.id }).expect(200);
+    expect(await Promise.all(lines.map(({ closed }) => closed))).toEqual([4001, 4001]);
   });
 });
 

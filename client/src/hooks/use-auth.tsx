@@ -1,7 +1,8 @@
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
 import { navigate } from "wouter/use-browser-location";
-import type { LoginData, RegisterData, Sent, SessionUser } from "@shared/schema";
+import type { LoginData, MoveRequest, RegisterData, Sent, SessionUser } from "@shared/schema";
+import { uploadAvatar } from "@/lib/avatars";
 import { apiRequest, nullOn, queryClient } from "@/lib/queryClient";
 import { deviceEndpoint, resumeNotifications } from "@/lib/notifications";
 import { notice } from "@/lib/notice";
@@ -13,10 +14,10 @@ interface AuthContextType {
   user: Me | null;
   userQuery: UseQueryResult<Me | null>;
   loginMutation: UseMutationResult<Me, Error, LoginData>;
-  registerMutation: UseMutationResult<{ user: Me; photoFailed: boolean }, Error, RegisterData & { photo: File | null }>;
+  registerMutation: UseMutationResult<{ user: Me; photoFailed: boolean }, Error, RegisterData & { photo: Blob | null }>;
   logoutMutation: UseMutationResult<void, Error, void>;
   resetMutation: UseMutationResult<Me, Error, { token: string; password: string }>;
-  deleteMutation: UseMutationResult<unknown, Error, { password: string; confirmDelete?: boolean }>;
+  deleteMutation: UseMutationResult<unknown, Error, { password: string } & MoveRequest>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -57,13 +58,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const registerMutation = useMutation({
-    mutationFn: async ({ photo, ...details }: RegisterData & { photo: File | null }) => {
+    mutationFn: async ({ photo, ...details }: RegisterData & { photo: Blob | null }) => {
       const user: Me = await (await apiRequest("POST", "/api/register", details)).json();
       if (!photo) return { user, photoFailed: false };
-      const form = new FormData();
-      form.append("profileImage", photo);
       try {
-        return { user: (await (await apiRequest("POST", "/api/user/profile-image", form)).json()) as Me, photoFailed: false };
+        return { user: (await (await uploadAvatar(photo)).json()) as Me, photoFailed: false };
       } catch {
         // The account exists by now, so carry on without the photo.
         return { user, photoFailed: true };
@@ -96,7 +95,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: (details: { password: string; confirmDelete?: boolean }) => apiRequest("DELETE", "/api/user", details),
+    mutationFn: (details: { password: string } & MoveRequest) => apiRequest("DELETE", "/api/user", details),
     onSuccess: () => changeUser(null, "/"),
     meta: { inline: true },
   });

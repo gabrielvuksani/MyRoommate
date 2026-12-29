@@ -23,11 +23,11 @@ export default function Chores() {
   const chores = choresQuery.data ?? [];
   const changeMutation = useMutation({
     mutationFn: ({ id, ...updates }: { id: string; status?: string; repeats?: null }) => apiRequest("PATCH", `/api/chores/${id}`, updates),
-    onSuccess: () => refresh("chores"),
+    onSettled: () => refresh("chores"), // also when someone else was first
   });
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => apiRequest("DELETE", `/api/chores/${id}`),
-    onSuccess: () => refresh("chores"),
+    mutationFn: ({ id, repeats }: { id: string; repeats: boolean }) => apiRequest("DELETE", `/api/chores/${id}`, { repeats }),
+    onSettled: () => refresh("chores"), // also when a newer one repeats by now
   });
 
   const counts = [

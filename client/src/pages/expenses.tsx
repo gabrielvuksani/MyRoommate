@@ -34,8 +34,8 @@ export default function Expenses() {
   const waiting = waitingFor("your bills", expensesQuery, householdQuery);
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => apiRequest("DELETE", `/api/expenses/${id}`),
-    onSuccess: () => refresh("bills"),
+    mutationFn: ({ id, repeats }: { id: string; repeats: boolean }) => apiRequest("DELETE", `/api/expenses/${id}`, { repeats }),
+    onSettled: () => refresh("bills"), // also when a newer bill repeats by now
   });
   const stopMutation = useMutation({
     mutationFn: (id: string) => apiRequest("PATCH", `/api/expenses/${id}`, { repeats: null }),

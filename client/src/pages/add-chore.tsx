@@ -2,13 +2,16 @@ import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Bell, CalendarDays, CheckSquare, FileText, ListTodo, User } from "lucide-react";
 import { useLocation } from "wouter";
-import { choreMoment, choreReminders, choreRepeats, isDay, momentAt, NO_TIME, reminderMoment, reminderName, repeatName, type Reminder } from "@shared/dates";
+import {
+  choreReminders, choreRepeats, DAY_END, isDay, momentAt, momentOf, reminderMoment, reminderName, repeatName, type Reminder,
+} from "@shared/dates";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
 import { useReminderProblem } from "@/hooks/use-reminder-problem";
 import { choreCategories, priorities } from "@/lib/categories";
 import { refresh } from "@/lib/live";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
+import { homeClock } from "@/lib/time-zones";
 import BackButton from "@/components/back-button";
 import { Choice } from "@/components/choice";
 import { Field, focusFirstProblem, inputClass } from "@/components/field";
@@ -19,6 +22,8 @@ const durations: [string, string][] = [
   ["15", "15 minutes"], ["30", "30 minutes"], ["45", "45 minutes"], ["60", "1 hour"],
   ["90", "1.5 hours"], ["120", "2 hours"], ["180", "3 hours"], ["240", "4 hours"],
 ];
+/** Chosen when it does not matter who does it. Nobody is chosen until someone picks. */
+const ANYONE = "anyone";
 const longText = "w-full min-h-[100px] p-4 rounded-xl resize-none text-base";
 
 export function AddChore() {
@@ -29,6 +34,8 @@ export function AddChore() {
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const [triedToSave, setTriedToSave] = useState(false);
   const [subtask, setSubtask] = useState("");
+  // One id for this draft. If an answer gets lost and it is saved again, it is still one chore.
+  const [id] = useState(() => crypto.randomUUID());
   const [chore, setChore] = useState({
     title: "",
     description: "",
@@ -52,17 +59,20 @@ export function AddChore() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  const dueMoment = () => momentAt({ date: chore.dueDate, time: chore.dueTime || NO_TIME }, zone);
+  const allDay = !chore.dueTime;
+  const dueMoment = () => momentAt({ date: chore.dueDate, time: chore.dueTime || DAY_END }, zone);
   const reminder = chore.reminder === "none" ? null : (chore.reminder as Reminder);
-  const isTooLate = !!reminder && isDay(chore.dueDate) && reminderMoment(choreMoment(dueMoment(), zone), reminder, zone) <= new Date();
+  const isTooLate = !!reminder && isDay(chore.dueDate) && reminderMoment(momentOf(dueMoment(), allDay, zone), reminder, zone) <= new Date();
 
   const createMutation = useMutation({
     mutationFn: () =>
       apiRequest("POST", "/api/chores", {
+        id,
         title: chore.title,
         description: chore.description.trim(),
-        assignedTo: chore.assignedTo,
+        assignedTo: chore.assignedTo === ANYONE ? null : chore.assignedTo,
         dueDate: dueMoment(),
+        allDay,
         timeZone: zone,
         priority: chore.priority,
         repeats: chore.repeats === "none" ? null : chore.repeats,
@@ -133,7 +143,10 @@ export function AddChore() {
             error={triedToSave && !chore.assignedTo && "Choose who does it"}
             value={chore.assignedTo}
             onChange={(assignedTo) => update({ assignedTo })}
-            options={members.map((member) => [member.userId, formatShortName(member.user.firstName, null, member.user.email)])}
+            options={[
+              ...members.map((member): [string, string] => [member.userId, formatShortName(member.user.firstName, member.user.email)]),
+              [ANYONE, "Anyone"],
+            ]}
           />
           <Choice label="Priority" hideLabel value={chore.priority} onChange={(priority) => update({ priority })} options={priorities.map((p) => [p.value, `${p.label} priority`])} />
         </FormSection>
@@ -142,7 +155,7 @@ export function AddChore() {
           <Field label="Due Date" error={triedToSave && !isDay(chore.dueDate) && "Choose a date"}>
             {(field) => <input {...field} type="date" value={chore.dueDate} onChange={(e) => update({ dueDate: e.target.value })} className={inputClass} />}
           </Field>
-          <Field label="Due Time (Optional)">
+          <Field label="Due Time (Optional)" hint={homeClock(zone, isDay(chore.dueDate) ? dueMoment() : new Date())}>
             {(field) => <input {...field} type="time" value={chore.dueTime} onChange={(e) => update({ dueTime: e.target.value })} className={inputClass} />}
           </Field>
           <Choice label="Estimated Duration" value={chore.estimatedDuration} onChange={(estimatedDuration) => update({ estimatedDuration })} options={durations} />

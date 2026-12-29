@@ -1,4 +1,4 @@
-import { isCityZone } from "@shared/dates";
+import { isCityZone, wallTime } from "@shared/dates";
 import { deviceZone } from "./dates";
 
 export interface ZoneChoice {
@@ -36,6 +36,12 @@ function clock(zone: string, now: Date) {
 export function timeIn(zone: string, now: Date): string {
   const { weekday, hour, minute, dayPeriod } = clock(zone, now);
   return `${weekday} ${hour}:${minute} ${dayPeriod}`;
+}
+
+/** Whose clock a time is on, such as "Toronto time". Null when a clock here shows the same. */
+export function homeClock(zone: string, moment: Date): string | null {
+  const [there, here] = [zone, deviceZone()].map((one) => wallTime(moment, one));
+  return there.date === here.date && there.time === here.time ? null : `${zoneChoice(zone).city} time`;
 }
 
 /** Lower case and without accents, split where a new word starts. */

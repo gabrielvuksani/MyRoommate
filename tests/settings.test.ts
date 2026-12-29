@@ -2,7 +2,7 @@ import type { Server } from "http";
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { sendEmail } from "../server/email";
-import { startApp } from "./helpers";
+import { signUp, startApp } from "./helpers";
 
 const email = { RESEND_API_KEY: "key", EMAIL_FROM: "hello@example.com", APP_URL: "https://home.example.com" };
 const load = async (settings: Partial<typeof email>) => {
@@ -34,5 +34,19 @@ describe("a server that cannot send emails", () => {
     await sendEmail("ana@example.com", "Hello", "Hello");
     expect(send).not.toHaveBeenCalled();
     send.mockRestore();
+  });
+});
+
+describe("a server without photo storage", () => {
+  let server: Server;
+  let url: string;
+  beforeAll(async () => void ({ server, url } = await startApp()));
+  afterAll(() => server.close());
+
+  it("says so, so the app does not offer it", async () => {
+    expect((await request(url).get("/api/user/profile-image").expect(200)).body).toEqual({ available: false });
+    const { agent } = await signUp(url, "Ana");
+    const { body } = await agent.post("/api/user/profile-image").attach("profileImage", Buffer.from([0xff, 0xd8, 0xff, 0xe0]), "me.jpg").expect(503);
+    expect(body.message).toBe("This server cannot keep profile photos.");
   });
 });
