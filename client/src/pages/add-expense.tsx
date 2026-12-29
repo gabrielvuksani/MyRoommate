@@ -73,6 +73,8 @@ export default function AddExpense() {
     return text === "" ? 0 : parseHundredths(text);
   });
   const shares = total ? sharesFor(draft.splitType, total, typed) : null;
+  // Every amount is fine by itself, but together they are not the bill.
+  const sharesOff = triedToSave && !!total && !shares && !typed.includes(null);
   const typedTotal = formatCents(typed.reduce<number>((sum, share) => sum + (share ?? 0), 0));
 
   const missing = (value: string, message: string) => triedToSave && !value.trim() && message;
@@ -275,6 +277,15 @@ export default function AddExpense() {
                   </SelectContent>
                 </Select>
 
+                {draft.splitType !== "equal" && !!total && !typed.includes(null) && (
+                  <div>
+                    <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+                      {draft.splitType === "percentage" ? `Total ${typedTotal}% of 100%` : `Total ${showMoney(toCents(typedTotal))} of ${showMoney(total)}`}
+                    </p>
+                    {sharesOff && <FieldError id="shares-off">The shares need to add up before you can save</FieldError>}
+                  </div>
+                )}
+
                 <ul className="space-y-3">
                   {members.map((member, i) => {
                     const name = formatShortName(member.user.firstName, member.user.email);
@@ -306,6 +317,8 @@ export default function AddExpense() {
                                   </span>
                                   <input
                                     {...field}
+                                    aria-invalid={field["aria-invalid"] || sharesOff}
+                                    aria-describedby={field["aria-describedby"] ?? (sharesOff ? "shares-off" : undefined)}
                                     inputMode="decimal"
                                     autoComplete="off"
                                     placeholder="0"
@@ -322,15 +335,6 @@ export default function AddExpense() {
                     );
                   })}
                 </ul>
-
-                {draft.splitType !== "equal" && !!total && !typed.includes(null) && (
-                  <div>
-                    <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
-                      {draft.splitType === "percentage" ? `Total ${typedTotal}% of 100%` : `Total ${showMoney(toCents(typedTotal))} of ${showMoney(total)}`}
-                    </p>
-                    {triedToSave && !shares && <FieldError>The shares need to add up before you can save</FieldError>}
-                  </div>
-                )}
               </CardContent>
             </Card>
 

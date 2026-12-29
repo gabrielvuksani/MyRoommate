@@ -3,9 +3,10 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { DollarSign, Plus } from "lucide-react";
 import { useLocation } from "wouter";
 import type { ExpenseDetails, Sent } from "@shared/schema";
-import { isSettled, showMoney, totalsFor } from "@shared/money";
+import { isSettled, totalsFor } from "@shared/money";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
+import { Amount } from "@/components/amount";
 import ExpenseCard from "@/components/expense-card";
 import BalanceBreakdown from "@/components/balance-breakdown";
 import { SegmentedTabs } from "@/components/segmented-tabs";
@@ -89,13 +90,13 @@ export default function Expenses() {
                     <p className="text-sm" style={{ color: "var(--text-secondary)" }}>Across all shared bills</p>
                   </div>
                 </div>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="text-center p-4 rounded-xl" style={{ background: "var(--surface-secondary)" }}>
-                    <div className="text-2xl font-bold" style={{ color: "var(--positive)" }}>{showMoney(owedToYouCents)}</div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="text-center px-2 py-4 rounded-xl" style={{ background: "var(--surface-secondary)" }}>
+                    <Amount cents={owedToYouCents} size={1.5} color="var(--positive)" />
                     <div className="text-sm" style={{ color: "var(--text-secondary)" }}>You're Owed</div>
                   </div>
-                  <div className="text-center p-4 rounded-xl" style={{ background: "var(--surface-secondary)" }}>
-                    <div className="text-2xl font-bold" style={{ color: "var(--negative)" }}>{showMoney(youOweCents)}</div>
+                  <div className="text-center px-2 py-4 rounded-xl" style={{ background: "var(--surface-secondary)" }}>
+                    <Amount cents={youOweCents} size={1.5} color="var(--negative)" />
                     <div className="text-sm" style={{ color: "var(--text-secondary)" }}>You Owe</div>
                   </div>
                 </div>

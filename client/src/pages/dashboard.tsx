@@ -10,6 +10,7 @@ import { doneBy } from "@/lib/chores";
 import { eventsDuring, pastLabel, within, type Period } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
 import { spentBy } from "@/lib/numbers";
+import { Amount } from "@/components/amount";
 import BackButton from "@/components/back-button";
 import { waitingFor } from "@/components/load-state";
 import { QuickAvatar } from "@/components/ProfileAvatar";
@@ -122,7 +123,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
           Icon={DollarSign}
           color="from-blue-400 to-blue-600"
           label="Total spending"
-          value={showMoney([...spent.values()].reduce((sum, cents) => sum + cents, 0))}
+          value={<Amount cents={[...spent.values()].reduce((sum, cents) => sum + cents, 0)} size={1.25} />}
           detail={`${bills.length} ${bills.length === 1 ? "bill" : "bills"}`}
         />
         <div className="col-span-2">
@@ -147,7 +148,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
                   <dt className="text-xs" style={secondaryText}>Chores done</dt>
                 </div>
                 <div>
-                  <dd className="text-lg font-bold" style={{ color: "var(--positive)" }}>{showMoney(person.paidCents)}</dd>
+                  <dd><Amount cents={person.paidCents} size={1.125} color="var(--positive)" /></dd>
                   <dt className="text-xs" style={secondaryText}>Paid for bills</dt>
                 </div>
               </dl>
@@ -216,15 +217,15 @@ function Metric({ href, Icon, color, label, value, detail }: { href: string; Ico
   return (
     <Link href={href} className="block h-full rounded-[20px]">
       <Card className="glass-card h-full">
-        <CardContent className="p-5 flex items-center justify-between gap-2">
-          <div className="min-w-0">
+        <CardContent className="p-5">
+          <div className="flex items-start justify-between gap-2">
             <p className="text-xs font-medium" style={secondaryText}>{label}</p>
-            <p className="text-xl font-bold mt-1 break-words" style={primaryText}>{value}</p>
-            <p className="text-xs mt-1" style={secondaryText}>{detail}</p>
+            <div className={`w-10 h-10 shrink-0 bg-gradient-to-br ${color} rounded-xl flex items-center justify-center`}>
+              <Icon className="w-5 h-5 text-white" aria-hidden />
+            </div>
           </div>
-          <div className={`w-10 h-10 shrink-0 bg-gradient-to-br ${color} rounded-xl flex items-center justify-center`}>
-            <Icon className="w-5 h-5 text-white" aria-hidden />
-          </div>
+          <p className="text-xl font-bold mt-1 break-words" style={primaryText}>{value}</p>
+          <p className="text-xs mt-1" style={secondaryText}>{detail}</p>
         </CardContent>
       </Card>
     </Link>

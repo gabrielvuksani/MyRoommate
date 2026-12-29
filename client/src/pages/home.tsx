@@ -6,7 +6,6 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 import { dayOf, daysBetween } from "@shared/dates";
-import { showMoney } from "@shared/money";
 import type { CalendarEventDetails, ChoreDetails, HouseholdDetails, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
@@ -16,6 +15,7 @@ import { dueLabel, eventsDuring, eventTime } from "@/lib/dates";
 import { listingPaths, type Listing } from "@/lib/listings";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
+import { Amount } from "@/components/amount";
 import { waitingFor } from "@/components/load-state";
 import { QuickAvatar } from "@/components/ProfileAvatar";
 import RoommateListingCard from "@/components/roommate-listing-card";
@@ -178,14 +178,19 @@ function Tile({ Icon, color }: { Icon: LucideIcon; color: string }) {
   );
 }
 
-function Stat({ href, Icon, color, value, label }: { href: string; Icon: LucideIcon; color: string; value: ReactNode; label: string }) {
+/** Each of the facts is a value and what it is. */
+function Stat({ href, Icon, color, facts }: { href: string; Icon: LucideIcon; color: string; facts: [value: ReactNode, label: string][] }) {
   return (
     <Link href={href} className="block rounded-[20px]">
       <Card className="glass-card h-full">
-        <CardContent className="p-6 text-center">
+        <CardContent className="px-3 py-6 text-center space-y-2">
           <Tile Icon={Icon} color={color} />
-          <p className="text-2xl font-bold break-words" style={primaryText}>{value}</p>
-          <p className="text-sm" style={secondaryText}>{label}</p>
+          {facts.map(([value, label]) => (
+            <div key={label}>
+              <p className="text-2xl font-bold break-words" style={primaryText}>{value}</p>
+              <p className="text-sm" style={secondaryText}>{label}</p>
+            </div>
+          ))}
         </CardContent>
       </Card>
     </Link>
@@ -208,8 +213,10 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
   const events = eventsDuring(eventsQuery.data!, today, 1, zone);
 
   const { owedToYouCents, youOweCents } = balanceQuery.data!;
-  const net = owedToYouCents - youOweCents;
-  const balanceLabel = net > 0 ? "Owed to you" : net < 0 ? "You owe" : owedToYouCents > 0 ? "Debts cancel out" : "All settled";
+  // Both, because they are usually between different people, and then one does not pay for the other.
+  const owed: [ReactNode, string][] = [];
+  if (owedToYouCents > 0) owed.push([<Amount cents={owedToYouCents} size={1.5} />, "Owed to you"]);
+  if (youOweCents > 0) owed.push([<Amount cents={youOweCents} size={1.5} />, "You owe"]);
 
   const count = (number: number, word: string) => `${number} ${word}${number === 1 ? "" : "s"}`;
   const summary =
@@ -226,10 +233,10 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
   return (
     <>
       <div className="grid grid-cols-2 gap-4">
-        <Stat href="/chores" Icon={CheckSquare} color="from-green-400 to-green-600" value={open.length} label="Active chores" />
-        <Stat href="/expenses" Icon={DollarSign} color="from-orange-400 to-orange-600" value={showMoney(Math.abs(net))} label={balanceLabel} />
-        <Stat href="/calendar" Icon={Calendar} color="from-purple-400 to-purple-600" value={events.length} label="Today's events" />
-        <Stat href="/messages" Icon={MessageCircle} color="from-blue-400 to-blue-600" value="Chat" label="With your household" />
+        <Stat href="/chores" Icon={CheckSquare} color="from-green-400 to-green-600" facts={[[open.length, "Active chores"]]} />
+        <Stat href="/expenses" Icon={DollarSign} color="from-orange-400 to-orange-600" facts={owed.length > 0 ? owed : [[<Amount cents={0} size={1.5} />, "All settled"]]} />
+        <Stat href="/calendar" Icon={Calendar} color="from-purple-400 to-purple-600" facts={[[events.length, "Today's events"]]} />
+        <Stat href="/messages" Icon={MessageCircle} color="from-blue-400 to-blue-600" facts={[["Chat", "With your household"]]} />
       </div>
 
       <section>
