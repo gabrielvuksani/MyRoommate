@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 import webpush from "web-push";
 import type { PushKind, PushSubscriptionRow } from "@shared/schema";
 import { config } from "./config";
-import { deliver } from "./deliver";
+import { deliver, LIMIT } from "./deliver";
 import { HttpError } from "./errors";
 import { storage } from "./storage";
 
@@ -10,7 +11,8 @@ export interface PushPayload {
   kind: PushKind;
   title: string;
   body: string;
-  tag: string;
+  /** What it is about. A newer one about the same replaces it, and anything else shows beside it. */
+  about: string[];
   url: string;
   /** No use to anyone after this. Without it, a push waits for a day. */
   until?: Date;
@@ -32,17 +34,45 @@ if (config.vapid) {
 
 export const pushPublicKey = config.vapid?.publicKey ?? null;
 
-/** Its own for each thing, so two at the same moment both show. Push services take at most 32 characters. */
-export const tagFor = (id: string) => id.replaceAll("-", "");
+/** Push services take at most 32 characters, and only letters, digits, - and _. */
+const tagFor = (about: string[]) => createHash("sha256").update(JSON.stringify(about)).digest("base64url").slice(0, 32);
 
-async function send(device: PushSubscriptionRow, { until, ...payload }: PushPayload): Promise<"sent" | "gone" | "failed"> {
+/** How many can be on their way at once for one home. Each holds a line open, and an address that never answers holds it for long. */
+const AT_ONCE = 20;
+const homes = new Map<string, { onTheirWay: number; waiting: (() => void)[] }>();
+
+/** Does the work once it is this home's turn. No home waits for another one's. */
+async function inTurn<T>(home: string, work: () => Promise<T>): Promise<T> {
+  const line = homes.get(home) ?? { onTheirWay: 0, waiting: [] };
+  homes.set(home, line);
+  if (line.onTheirWay < AT_ONCE) line.onTheirWay++;
+  else await new Promise<void>((goAhead) => line.waiting.push(goAhead)); // whoever is done hands over their place
+  try {
+    return await work();
+  } finally {
+    const next = line.waiting.shift();
+    if (next) next();
+    else if (--line.onTheirWay === 0) homes.delete(home);
+  }
+}
+
+/** The time limit includes waiting for its turn, so however many there are, each one is over by then. */
+function send(home: string, device: PushSubscriptionRow, payload: PushPayload): Promise<"sent" | "gone" | "failed"> {
+  const askedAt = performance.now();
+  return inTurn(home, () => sendNow(device, payload, Math.floor(LIMIT - (performance.now() - askedAt))));
+}
+
+async function sendNow(device: PushSubscriptionRow, { until, about, ...payload }: PushPayload, timeLeft: number): Promise<"sent" | "gone" | "failed"> {
+  if (timeLeft < LIMIT / 8) return "failed"; // too little to connect in
   const secondsLeft = until ? Math.ceil((until.getTime() - Date.now()) / 1000) : DAY;
   if (secondsLeft <= 0) return "failed";
+  const tag = tagFor(about);
   try {
     const status = await deliver(
       { endpoint: device.endpoint, keys: { p256dh: device.p256dhKey, auth: device.authKey } },
-      JSON.stringify(payload),
-      { urgency: "high", TTL: Math.min(DAY, secondsLeft), topic: payload.tag },
+      JSON.stringify({ ...payload, tag }),
+      { urgency: "high", TTL: Math.min(DAY, secondsLeft), topic: tag },
+      { limit: AbortSignal.timeout(timeLeft) },
     );
     if (status >= 200 && status < 300) return "sent";
     // The browser dropped this subscription, or it was made with an older key.
@@ -58,11 +88,11 @@ async function send(device: PushSubscriptionRow, { until, ...payload }: PushPayl
 }
 
 /** Sends to the devices that want this kind. Never throws: a push problem must not fail the request. */
-async function sendAll(find: () => Promise<PushSubscriptionRow[]>, payload: PushPayload): Promise<Sent> {
+async function sendAll(home: string, find: () => Promise<PushSubscriptionRow[]>, payload: PushPayload): Promise<Sent> {
   if (!config.vapid) return { to: [], tryAgain: false };
   try {
     const wanted = (await find()).filter((device) => device.kinds.includes(payload.kind));
-    const results = await Promise.all(wanted.map((device) => send(device, payload)));
+    const results = await Promise.all(wanted.map((device) => send(home, device, payload)));
     return { to: wanted.filter((_, i) => results[i] === "sent").map(({ id }) => id), tryAgain: results.includes("failed") };
   } catch (error) {
     console.error("Could not send push:", error);
@@ -70,8 +100,9 @@ async function sendAll(find: () => Promise<PushSubscriptionRow[]>, payload: Push
   }
 }
 
-export function pushToUser(userId: string, payload: PushPayload): Promise<Sent> {
-  return sendAll(() => storage.getUserPushSubscriptions(userId), payload);
+/** For news about a home, for someone who does not live there any more. */
+export function pushToUser(householdId: string, userId: string, payload: PushPayload): Promise<Sent> {
+  return sendAll(householdId, () => storage.getUserPushSubscriptions(userId), payload);
 }
 
 interface Audience {
@@ -86,6 +117,7 @@ interface Audience {
 /** Reaches people who live there now. */
 export function pushToHousehold(householdId: string, payload: PushPayload, { except, only, notAgain }: Audience = {}): Promise<Sent> {
   return sendAll(
+    householdId,
     async () =>
       (await storage.getHouseholdPushSubscriptions(householdId)).filter(
         ({ id, userId }) => userId !== except && (!only || only.includes(userId)) && !notAgain?.includes(id),
@@ -99,11 +131,12 @@ export async function testDevice(userId: string, endpoint: string): Promise<void
   if (!config.vapid) throw new HttpError(503, "This server does not send notifications.");
   const device = (await storage.getUserPushSubscriptions(userId)).find((s) => s.endpoint === endpoint);
   if (!device) throw new HttpError(404, "This device is not signed up. Turn notifications off and on again.");
-  const result = await send(device, {
+  // In a line of their own, because they may have no home.
+  const result = await send(userId, device, {
     kind: "household",
     title: "Test notification",
     body: "This is what a notification looks like.",
-    tag: "test-notification",
+    about: ["test"],
     url: "/profile",
   });
   if (result !== "sent") throw new HttpError(502, "Your browser's push service did not accept it. Turn notifications off and on again.");

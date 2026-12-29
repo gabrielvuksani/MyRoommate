@@ -91,8 +91,8 @@ interface Move extends MoveRequest {
 export interface Moved {
   /** The household they left, if anyone is still there. */
   from: string | null;
-  /** The names of bills that cannot repeat without them. */
-  stoppedBills: string[];
+  /** The bills that cannot repeat without them. */
+  stoppedBills: Pick<Expense, "id" | "title">[];
   /** Bills that were due already, at either home. */
   addedBills: Expense[];
 }
@@ -298,12 +298,12 @@ export class DatabaseStorage {
   }
 
   /** Bills they pay, or have a set share in, cannot go on without them. An even split can. */
-  private async stopBillsWith(tx: Transaction, householdId: string, userId: string): Promise<string[]> {
+  private async stopBillsWith(tx: Transaction, householdId: string, userId: string): Promise<Moved["stoppedBills"]> {
     const share = tx
       .select({ id: expenseSplits.id })
       .from(expenseSplits)
       .where(and(eq(expenseSplits.expenseId, expenses.id), eq(expenseSplits.userId, userId), gt(expenseSplits.amount, "0")));
-    const stopped = await tx
+    return tx
       .update(expenses)
       .set({ nextOn: null })
       .where(
@@ -313,8 +313,7 @@ export class DatabaseStorage {
           or(eq(expenses.paidBy, userId), and(ne(expenses.splitType, "equal"), exists(share))),
         ),
       )
-      .returning({ title: expenses.title });
-    return stopped.map(({ title }) => title);
+      .returning({ id: expenses.id, title: expenses.title });
   }
 
   /**
@@ -525,12 +524,13 @@ export class DatabaseStorage {
       .orderBy(asc(chores.createdAt));
   }
 
+  /** With whether this is what finished it. When two people say so, that is the first one. */
   async updateChore(
     householdId: string,
     userId: string,
     id: string,
     { timeZone: typedIn, ...updates }: UpdateChore,
-  ): Promise<Chore | undefined> {
+  ): Promise<{ chore: Chore; isFinished: boolean } | undefined> {
     return this.atHome(householdId, userId, async (tx, home) => {
       if (updates.dueDate) updates.dueDate = sameClock(updates.dueDate, typedIn ?? home.timeZone, home.timeZone);
       home.requireAll([updates.assignedTo]);
@@ -543,7 +543,8 @@ export class DatabaseStorage {
       requireDueDate(next);
       if (updates.repeats !== undefined || updates.dueDate !== undefined) next.repeatsFrom = next.repeats ? next.dueDate : null;
       const [wasDone, isDone] = [before.status === "done", next.status === "done"];
-      if (isDone && !wasDone) Object.assign(next, { completedAt: new Date(), completedBy: userId });
+      const isFinished = isDone && !wasDone;
+      if (isFinished) Object.assign(next, { completedAt: new Date(), completedBy: userId });
       if (wasDone && !isDone) {
         Object.assign(next, { completedAt: null, completedBy: null });
         if (next.assignedTo && !home.members.includes(next.assignedTo)) next.assignedTo = null; // moved out since
@@ -560,7 +561,7 @@ export class DatabaseStorage {
         await tx.delete(reminders).where(eq(reminders.choreId, id));
         await this.remindOfChore(tx, updated, home.timeZone);
       }
-      return isDone && !wasDone ? this.handOnRepeat(tx, updated, home.timeZone) : updated;
+      return { chore: isFinished ? await this.handOnRepeat(tx, updated, home.timeZone) : updated, isFinished };
     });
   }
 
@@ -912,24 +913,27 @@ export class DatabaseStorage {
   }
 
   /**
-   * Plans another try while some devices did not get it and there is still time. Otherwise it
-   * moves a repeating event on to its next reminder, and forgets any other.
+   * Plans another try while some devices did not get it and there is still time: until it starts, or until the
+   * next reminder of a repeating event is due, which everyone else is waiting for. Otherwise it moves a
+   * repeating event on to that next one, and forgets any other.
    */
   async finishReminder({ id, takenUntil, startsAt, itemId, kind, timeZone, dueSince, sentTo }: DueReminder, sent: Sent, now: Date): Promise<void> {
     const mine = and(eq(reminders.id, id), eq(reminders.sendAt, takenUntil));
+    const [event] = kind === "calendar" ? await db.select().from(calendarEvents).where(eq(calendarEvents.id, itemId)) : [];
+    const nextStart = event && nextEventMoment(event, startsAt > now ? startsAt : now, timeZone);
+    const next = nextStart && { startsAt: nextStart, sendAt: reminderMoment(nextStart, event.reminder!, timeZone) };
     if (sent.tryAgain) {
-      // Longer each time, so a push service that stays away is not asked every minute, but never past the start.
-      const [since, left] = [now.getTime() - dueSince.getTime(), startsAt.getTime() - now.getTime()];
+      const until = next && next.sendAt < startsAt ? next.sendAt : startsAt;
+      // Longer each time, so a push service that stays away is not asked every minute, but never too late.
+      const [since, left] = [now.getTime() - dueSince.getTime(), until.getTime() - now.getTime()];
       const sendAt = new Date(now.getTime() + Math.max(30_000, Math.min(since, left / 2)));
-      if (sendAt < startsAt) {
+      if (sendAt < until) {
         await db.update(reminders).set({ sendAt, sentTo: [...sentTo, ...sent.to] }).where(mine);
         return;
       }
     }
-    const [event] = kind === "calendar" ? await db.select().from(calendarEvents).where(eq(calendarEvents.id, itemId)) : [];
-    const next = event && nextEventMoment(event, startsAt > now ? startsAt : now, timeZone);
-    if (!next) await db.delete(reminders).where(mine);
-    else await db.update(reminders).set({ startsAt: next, sendAt: reminderMoment(next, event.reminder!, timeZone), sentTo: [] }).where(mine);
+    if (next) await db.update(reminders).set({ ...next, sentTo: [] }).where(mine);
+    else await db.delete(reminders).where(mine);
   }
 
   // Messages

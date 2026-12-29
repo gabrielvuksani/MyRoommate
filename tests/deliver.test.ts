@@ -3,6 +3,9 @@ import { createECDH, randomBytes } from "crypto";
 import { mkdtempSync, readFileSync, rmSync } from "fs";
 import type { ServerResponse } from "http";
 import { createServer, type Server } from "https";
+import { createSocket, type Socket } from "dgram";
+import dns from "dns";
+import { Resolver } from "dns/promises";
 import type { AddressInfo } from "net";
 import { tmpdir } from "os";
 import path from "path";
@@ -10,6 +13,7 @@ import webpush from "web-push";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { isPlainlyPrivate, isPublicAddress } from "../server/addresses";
 import { deliver } from "../server/deliver";
+import { newHousehold, startApp } from "./helpers";
 
 const internet = ["8.8.8.8", "172.32.0.1", "100.128.0.1", "2607:f8b0:4006:80a::200a", "2a00:1450:4001:80b::200a"];
 const reserved = [
@@ -37,8 +41,38 @@ describe("the addresses it may connect to", () => {
   });
 });
 
+/** A name server on this Mac. It says what a name leads to, or nothing at all. */
+async function nameServer(answers: (name: string, isIPv6: boolean) => string | null | undefined) {
+  const asked = new Set<string>();
+  const socket: Socket = createSocket("udp4");
+  socket.on("message", (question, from) => {
+    const parts: string[] = [];
+    let at = 12;
+    for (; question[at] > 0; at += question[at] + 1) parts.push(question.toString("latin1", at + 1, at + 1 + question[at]));
+    const [name, isIPv6] = [parts.join("."), question.readUInt16BE(at + 1) === 28];
+    asked.add(name);
+    const address = answers(name, isIPv6);
+    if (address === undefined) return; // It never answers.
+    const data = Buffer.from(address === null ? [] : address.split(".").map(Number));
+    const head = Buffer.from(question.subarray(0, at + 5));
+    head.writeUInt16BE(0x8180, 2);
+    head.writeUInt16BE(address === null ? 0 : 1, 6);
+    head.fill(0, 8, 12);
+    const answer = address === null ? data : Buffer.concat([Buffer.from([0xc0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]), data]);
+    socket.send(Buffer.concat([head, answer]), from.port, from.address);
+  });
+  await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
+  const resolver = () => {
+    const one = new Resolver({ timeout: 1_500, tries: 2 });
+    one.setServers([`127.0.0.1:${socket.address().port}`]);
+    return one;
+  };
+  return { asked, resolver, close: () => socket.close() };
+}
+
 describe("handing a push to its push service", () => {
   let server: Server;
+  let names: Awaited<ReturnType<typeof nameServer>>;
   let port: number;
   const asked: string[] = [];
   const open = new Set<ServerResponse>();
@@ -88,6 +122,11 @@ describe("handing a push to its push service", () => {
     rmSync(folder, { recursive: true });
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     port = (server.address() as AddressInfo).port;
+    // "here" leads to this Mac, "both" to a private place as well, "half" only ever hears about IPv4, and nobody knows the rest.
+    names = await nameServer((name, isIPv6) => {
+      if (name.startsWith("half")) return isIPv6 ? undefined : "127.0.0.1";
+      return isIPv6 ? null : name.startsWith("here") ? "127.0.0.1" : name.startsWith("private") ? "10.0.0.1" : null;
+    });
     process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
     webpush.setVapidDetails("mailto:test@example.com", process.env.VAPID_PUBLIC_KEY!, process.env.VAPID_PRIVATE_KEY!);
   });
@@ -95,21 +134,22 @@ describe("handing a push to its push service", () => {
     delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
     server.closeAllConnections();
     server.close();
+    names.close();
   });
   beforeEach(() => void asked.splice(0));
 
   const phone = createECDH("prime256v1");
   phone.generateKeys();
   const keys = { p256dh: phone.getPublicKey("base64url"), auth: randomBytes(16).toString("base64url") };
-  const send = (address: string, ...rule: ((address: string) => boolean)[]) =>
-    deliver({ endpoint: address, keys }, JSON.stringify({ title: "Bins" }), { TTL: 60, topic: "bins", urgency: "high" }, ...rule);
+  const send = (address: string, mayConnect?: (address: string) => boolean, resolver = names.resolver()) =>
+    deliver({ endpoint: address, keys }, JSON.stringify({ title: "Bins" }), { TTL: 60, topic: "bins", urgency: "high" }, { mayConnect, resolver });
   /** This Mac counts as the internet, for tests only. */
   const here = (address: string) => address === "127.0.0.1";
   const sendHere = (path: string, host = "127.0.0.1") => send(`https://${host}:${port}${path}`, here);
 
   it("says what it answered", async () => {
     expect(await sendHere("/ok")).toBe(201);
-    expect(await sendHere("/ok", "localhost")).toBe(201);
+    expect(await sendHere("/ok", "here.example.com")).toBe(201);
     expect(await sendHere("/gone")).toBe(410);
   });
 
@@ -135,18 +175,47 @@ describe("handing a push to its push service", () => {
 
   it("never connects to this machine or its network, unless a test says so", async () => {
     // By number there is no name to look up, and a name is only found out about when connecting.
-    for (const host of ["127.0.0.1", "[::ffff:127.0.0.1]", "localhost"]) {
+    for (const host of ["127.0.0.1", "[::ffff:127.0.0.1]", "here.example.com", "private.example.com"]) {
       await expect(send(`https://${host}:${port}/ok`), host).rejects.toThrow(/not an address on the internet/);
     }
     expect(asked).toEqual([]);
   });
 
   it("tries only those addresses of a name that pass", async () => {
-    // On most machines this name leads to ::1 as well.
+    const resolver = names.resolver();
+    vi.spyOn(resolver, "resolve4").mockResolvedValue(["10.0.0.1", "127.0.0.1"] as any);
+    vi.spyOn(resolver, "resolve6").mockResolvedValue(["fd12::1"] as any);
     const seen: string[] = [];
-    expect(await send(`https://localhost:${port}/ok`, (address) => seen.push(address) > 0 && here(address))).toBe(201);
-    expect(seen).toContain("127.0.0.1");
-    await expect(send(`https://localhost:${port}/ok`, (address) => address === "192.0.2.1")).rejects.toThrow(/not an address on the internet/);
+    expect(await send(`https://both.example.com:${port}/ok`, (address) => seen.push(address) > 0 && here(address), resolver)).toBe(201);
+    expect(seen).toEqual(["10.0.0.1", "127.0.0.1", "fd12::1"]);
     expect(asked).toEqual(["/ok"]);
+  });
+
+  it("gets there when a name server only ever answers for one kind of address", async () => {
+    expect(await sendHere("/ok", "half.example.com")).toBe(201);
+    await expect(sendHere("/ok", "nobody.example.com")).rejects.toThrow(/no address for nobody.example.com/);
+  });
+
+  it("holds up nothing else while a name server never answers, and stops asking when its time is over", async () => {
+    const app = await startApp();
+    const { admin } = await newHousehold(app.url, "Ana", "Ben"); // who live somewhere else
+    const silent = await nameServer(() => undefined);
+    const resolvers = Array.from({ length: 10 }, silent.resolver);
+    const cancelled = resolvers.map((resolver) => vi.spyOn(resolver, "cancel"));
+    const stuck = resolvers.map((resolver, i) =>
+      deliver({ endpoint: `https://device-${i}.tarpit.example.com/x`, keys }, "{}", { TTL: 60 }, { resolver, limit: AbortSignal.timeout(2_500) }).then(() => "sent", (error) => error.name));
+    await vi.waitFor(() => expect(silent.asked.size).toBe(10)); // each one asks by itself, and none takes a thread
+
+    const started = Date.now();
+    const usual = await Promise.all(Array.from({ length: 8 }, () => dns.promises.lookup("localhost")));
+    expect(usual[0].address).toBeTruthy();
+    for (const path of ["chores", "expenses", "households/current"]) await admin.agent.get(`/api/${path}`).expect(200);
+    await admin.agent.post("/api/login").send({ email: admin.email, password: "correct-horse" }).expect(200); // passwords need those threads too
+    expect(Date.now() - started).toBeLessThan(1_500);
+
+    expect(await Promise.all(stuck)).toEqual(Array(10).fill("AbortError"));
+    await vi.waitFor(() => cancelled.forEach((cancel) => expect(cancel).toHaveBeenCalled()));
+    silent.close();
+    app.server.close();
   });
 });

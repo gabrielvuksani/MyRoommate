@@ -100,11 +100,11 @@ export function registerRoutes(app: Express) {
     if (targetId === req.user!.id) throw new HttpError(400, "You cannot remove yourself from the household");
     movedOut(targetId, await storage.removeMember(home, req.user!.id, targetId));
     const name = (await storage.getUserHousehold(req.user!.id))?.household.name ?? "the household";
-    void pushToUser(targetId, {
+    void pushToUser(home, targetId, {
       title: "Removed from household",
       body: `${req.user!.firstName || "An admin"} removed you from ${name}`,
       kind: "household",
-      tag: "household-removal",
+      about: ["removed", home],
       url: "/",
     });
     res.json({ success: true });
@@ -127,13 +127,13 @@ export function registerRoutes(app: Express) {
 
     announce(household.id, "chores");
     if (chore.assignedTo && chore.assignedTo !== req.user!.id) {
-      void pushToUser(chore.assignedTo, {
+      void pushToHousehold(household.id, {
         title: "New chore for you",
         body: chore.title,
         kind: "chore",
-        tag: "chore-assignment",
+        about: ["new chore", chore.id],
         url: "/chores",
-      });
+      }, { only: [chore.assignedTo] });
     }
     res.json(chore);
   }));
@@ -142,15 +142,15 @@ export function registerRoutes(app: Express) {
     const id = uuid.parse(req.params.id);
     const updates = updateChoreSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    const chore = found(await storage.updateChore(household.id, req.user!.id, id, updates), "Chore");
+    const { chore, isFinished } = found(await storage.updateChore(household.id, req.user!.id, id, updates), "Chore");
 
     announce(household.id, "chores");
-    if (updates.status === "done") {
+    if (isFinished) {
       void pushToHousehold(household.id, {
         title: "Chore done",
         body: `${req.user!.firstName || "Someone"} finished ${chore.title}`,
         kind: "chore",
-        tag: "chore-completed",
+        about: ["finished chore", chore.id],
         url: "/chores",
       }, { except: req.user!.id });
     }
@@ -228,7 +228,7 @@ export function registerRoutes(app: Express) {
       title: "New event",
       body: event.title, // No day: the server does not know what day it is for them.
       kind: "calendar",
-      tag: "calendar-event",
+      about: ["new event", event.id],
       url: "/calendar",
     }, { except: req.user!.id });
     res.json(event);
@@ -259,7 +259,7 @@ export function registerRoutes(app: Express) {
       title: message.user.firstName || "New message",
       body: content.length > 100 ? `${content.slice(0, 100)}…` : content,
       kind: "message",
-      tag: "message-notification",
+      about: ["chat"], // one for all of it, so a busy chat does not fill the screen
       url: "/messages",
     }, { except: req.user!.id });
     res.json(message);

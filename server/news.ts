@@ -1,6 +1,6 @@
 import { showMoney, toCents } from "@shared/money";
 import type { Expense } from "@shared/schema";
-import { pushToHousehold, tagFor } from "./push";
+import { pushToHousehold } from "./push";
 import { announce, disconnectUser } from "./realtime";
 import type { Moved } from "./storage";
 
@@ -11,7 +11,7 @@ export function billAdded(bill: Expense, byUserId?: string) {
     title: "New expense",
     body: `${bill.title}: ${showMoney(toCents(bill.amount))}`,
     kind: "expense",
-    tag: tagFor(bill.id),
+    about: ["bill", bill.id],
     url: "/expenses",
   }, { except: byUserId });
 }
@@ -23,12 +23,13 @@ export function movedOut(userId: string, { from, stoppedBills, addedBills }: Mov
   if (!from) return;
   announce(from, "members");
   if (stoppedBills.length === 0) return;
-  const [it, name] = stoppedBills.length === 1 ? ["it", `“${stoppedBills[0]}”`] : ["them", `${stoppedBills.length} bills`];
+  const titles = stoppedBills.map(({ title }) => title);
+  const [it, name] = titles.length === 1 ? ["it", `“${titles[0]}”`] : ["them", `${titles.length} bills`];
   void pushToHousehold(from, {
     title: `${name} stopped repeating`,
-    body: `${stoppedBills.length > 1 ? `${stoppedBills.join(", ")}. ` : ""}Someone on ${it} moved out. Add ${it} again to keep ${it} going.`,
+    body: `${titles.length > 1 ? `${titles.join(", ")}. ` : ""}Someone on ${it} moved out. Add ${it} again to keep ${it} going.`,
     kind: "expense",
-    tag: "bill-stopped",
+    about: ["stopped", ...stoppedBills.map(({ id }) => id)],
     url: "/expenses",
   });
 }

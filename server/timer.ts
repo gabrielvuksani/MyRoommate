@@ -1,5 +1,5 @@
 import { clockName } from "@shared/dates";
-import { pushToHousehold, tagFor, type Sent } from "./push";
+import { pushToHousehold, type Sent } from "./push";
 import { billAdded } from "./news";
 import { storage, type DueReminder } from "./storage";
 import { removePhoto, storesPhotos } from "./supabase";
@@ -58,7 +58,7 @@ async function remind(id: string, clock: Clock) {
         title,
         body: kind === "chore" ? `Due ${writeWhen(reminder)}` : writeWhen(reminder),
         kind,
-        tag: tagFor(id),
+        about: ["reminder", id, startsAt.toISOString()], // each date of a repeating event is its own
         url: kind === "chore" ? "/chores" : "/calendar",
         until: startsAt,
       }, { only: userIds, notAgain: sentTo });

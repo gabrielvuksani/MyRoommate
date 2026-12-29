@@ -279,6 +279,47 @@ describe("a bill that is due when people move", () => {
   });
 });
 
+describe("several things at once", () => {
+  it("each show their own notification, and a new one about the same thing replaces the one before", async () => {
+    await addDevice(ben);
+    const said = async (work: () => Promise<unknown>) => {
+      send.mockClear();
+      await work();
+      await settle();
+      return send.mock.calls.map(([, body, { topic }]) => {
+        const { title, body: text, tag } = JSON.parse(body);
+        expect(tag, title).toBe(topic); // on the phone, and on its way there
+        expect(tag, title).toMatch(/^[\w-]{1,32}$/); // what push services take
+        return [`${title}: ${text}`, tag] as const;
+      });
+    };
+    const post = (path: string, body: object) => ana.agent.post(`/api/${path}`).send({ id: crypto.randomUUID(), ...body }).expect(200);
+    const three = async (work: (title: string) => Promise<unknown>) => {
+      const all = await said(async () => { for (const title of ["Bins", "Bathroom", "Plants"]) await work(title); });
+      expect(all).toHaveLength(3);
+      expect(new Set(all.map(([, tag]) => tag)).size, all[0][0]).toBe(3);
+      return all;
+    };
+    const ids: string[] = [];
+    const given = await three(async (title) => ids.push((await post("chores", { title, assignedTo: ben.id })).body.id));
+    const finish = (status: string, id: string) => ana.agent.patch(`/api/chores/${id}`).send({ status }).expect(200);
+    const done = await three(async () => finish("done", ids.shift()!));
+    expect(given.map(([, tag]) => tag)).not.toEqual(done.map(([, tag]) => tag));
+    await three((title) => post("calendar", { title, startDate: "2027-02-03" }));
+    // Two people who move out one after the other stop different bills.
+    const [cleo, dov] = [await signUp(url, "Cleo"), await signUp(url, "Dov")];
+    for (const person of [cleo, dov]) {
+      await join(person, (await ana.agent.get("/api/households/current")).body.inviteCode);
+      await addBill({ [person.id]: 5 }, { title: `With ${person.id}` });
+    }
+    const stopped = await said(async () => { await leave(cleo); await leave(dov); });
+    expect(new Set(stopped.map(([, tag]) => tag)).size).toBe(2);
+    // The chat is one thing.
+    const chat = await said(async () => { for (const content of ["Hi", "Anyone home?"]) await ana.agent.post("/api/messages").send({ content }).expect(200); });
+    expect([chat.length, new Set(chat.map(([, tag]) => tag)).size]).toEqual([2, 1]);
+  });
+});
+
 describe("a chore that repeats", () => {
   const chores = async (): Promise<any[]> => (await ana.agent.get("/api/chores").expect(200)).body;
   const open = async () => (await chores()).filter(({ status }) => status !== "done");
@@ -354,6 +395,24 @@ describe("a chore that repeats", () => {
     expect(await who()).toEqual(["Ben", "Ben"]);
     await leave(ben);
     expect(await who()).toEqual(["Ben", "Ben"]);
+  });
+
+  it("says once who finished it, also when two people do so from an old screen", async () => {
+    const cleo = await signUp(url, "Cleo");
+    await join(cleo, home.inviteCode);
+    const { id } = await add({ repeats: null });
+    for (const person of [ana, ben, cleo]) await addDevice(person, ["chore"]);
+    const says = async (person: Person, status: string) => {
+      send.mockClear();
+      await person.agent.patch(`/api/chores/${id}`).send({ status }).expect(200);
+      await settle();
+      return send.mock.calls.map(([{ endpoint }, body]) => [[ana, ben, cleo].find((one) => endpoint.includes(one.id))!.email[0], JSON.parse(body).body]).sort();
+    };
+    const byAna = [["b", "Ana finished Bins"], ["c", "Ana finished Bins"]];
+    expect(await says(ana, "done")).toEqual(byAna);
+    expect(await says(ben, "done")).toEqual([]);
+    expect(await says(ben, "todo")).toEqual([]);
+    expect(await says(ana, "done")).toEqual(byAna); // reopened, so this is news again
   });
 
   it("stays for anyone when it was made for anyone, and reminds everyone at home", async () => {

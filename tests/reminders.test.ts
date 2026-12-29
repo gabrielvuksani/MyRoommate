@@ -229,8 +229,8 @@ describe("a reminder that did not get through", () => {
   });
 
   it("is tried again when the devices could not be looked up", async () => {
-    vi.spyOn(storage, "getHouseholdPushSubscriptions").mockRejectedValueOnce(new Error("no database"));
     await addChore();
+    vi.spyOn(storage, "getHouseholdPushSubscriptions").mockRejectedValueOnce(new Error("no database"));
     expect(await during("17:00", "18:05")).toEqual([["17:01", ["Ben"]]]);
   });
 
@@ -254,6 +254,44 @@ describe("a reminder that did not get through", () => {
 });
 
 describe("a reminder that repeats", () => {
+  // Every day, with a week's notice, so the next one is always due before this one starts.
+  const everyDay = { startDate: at("2027-01-12", "19:00"), repeats: "daily", reminder: "1week" };
+  const told = () => send.mock.calls.map(([{ endpoint }, body, { topic }]) => [names()[endpoint.split("/")[3]], JSON.parse(body).body.slice(5, 11), topic]);
+
+  it("shows each date by itself, and the same date once", async () => {
+    let down = true;
+    send.mockImplementation(async ({ endpoint }) => (down && endpoint.includes(ben.id) ? 503 : 201));
+    await addEvent({ ...everyDay, attendees: [ana.id, ben.id] });
+    await tick(() => at("2027-01-06", "19:30")); // Two of them are due by now.
+    const first = told();
+    expect(first.filter(([who]) => who === "Ana").map(([, date]) => date)).toEqual(["Jan 12", "Jan 13"]);
+    const [twelfth, thirteenth] = first.filter(([who]) => who === "Ana").map(([, , topic]) => topic);
+    expect(twelfth).not.toBe(thirteenth);
+    for (const [, , topic] of first) expect(topic).toMatch(/^[\w-]{1,32}$/);
+    down = false;
+    send.mockClear();
+    await tick(() => at("2027-01-06", "20:01"));
+    expect(told()).toEqual([["Ben", "Jan 13", thirteenth]]); // tried again, as the same one
+  });
+
+  it("does not wait for a device that keeps failing when the next one is due", async () => {
+    let now = at("2027-01-05", "19:00");
+    send.mockImplementation(async ({ endpoint }) => (endpoint.includes(ben.id) ? 503 : 201));
+    await addEvent({ ...everyDay, attendees: [ana.id, ben.id] });
+    const [got, tries]: [string[], string[]] = [[], []];
+    for (; now < at("2027-01-09", "18:00"); now = new Date(now.getTime() + 5 * 60_000)) {
+      await tick(() => now);
+      const { date, time } = wallTime(now, ZONE);
+      for (const [who, day] of told()) (who === "Ana" ? got : tries).push(who === "Ana" ? `${date} ${time} ${day}` : day);
+      send.mockClear();
+    }
+    // Ana has each date once, on time.
+    expect(got).toEqual(["2027-01-05 19:00 Jan 12", "2027-01-06 19:00 Jan 13", "2027-01-07 19:00 Jan 14", "2027-01-08 19:00 Jan 15"]);
+    // Ben's was tried several times, for each date until the next one came, and never for one from before.
+    for (const day of ["Jan 12", "Jan 13", "Jan 14", "Jan 15"]) expect(tries.filter((one) => one === day).length, day).toBeGreaterThan(5);
+    expect(tries).toEqual([...tries].sort());
+  });
+
   it("comes every time, at the same time of day when the clocks change", async () => {
     await addEvent({ startDate: at("2027-03-12", "19:00"), repeats: "daily" });
     for (let i = 0; i < 4; i++) await expectAt(addDays("2027-03-12", i), "18:45", ["Ana", "Ben", "Cleo"]);
