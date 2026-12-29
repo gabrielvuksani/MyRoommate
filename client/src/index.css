@@ -1385,3 +1385,20 @@ textarea.message-input:focus-visible {
   outline: 3px solid var(--primary);
   outline-offset: 2px;
 }
+
+/* On a wide screen the page goes on beside the column, so a header with edges looks like a loose box. */
+@media (min-width: 640px) {
+  .floating-header .page-header {
+    background: none;
+  }
+
+  .floating-header,
+  .floating-header.scrolled,
+  .dark .floating-header.scrolled {
+    background: linear-gradient(var(--background) calc(100% - 16px), transparent);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-color: transparent;
+    box-shadow: none;
+  }
+}
