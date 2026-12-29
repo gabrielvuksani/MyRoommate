@@ -17,7 +17,7 @@ const monthButton = "w-11 h-11 rounded-full flex items-center justify-center btn
 export default function Calendar() {
   const { zone, today } = useHomeTime();
   const [selected, setSelected] = useState(today);
-  const [month, setMonth] = useState(`${today.slice(0, 7)}-01`); // always the first of a month
+  const month = `${selected.slice(0, 7)}-01`; // always the first of a month
   const [headerScrolled, setHeaderScrolled] = useState(false);
 
   useEffect(() => {
@@ -37,6 +37,8 @@ export default function Calendar() {
   const eventsOn = (day: string) => eventsDuring(eventsQuery.data ?? [], day, 1, zone);
   const nextMonth = `${addDays(month, 31).slice(0, 7)}-01`;
   const lastMonth = `${addDays(month, -1).slice(0, 7)}-01`;
+  /** A day in that month comes along, so what is below and the add button are never about another one. */
+  const showMonth = (first: string) => setSelected(first.slice(0, 7) === today.slice(0, 7) ? today : first);
   const days = Array.from({ length: daysBetween(month, nextMonth) }, (_, index) => addDays(month, index));
   const longDay = (day: string) => writeDay(day, { weekday: "long", month: "long", day: "numeric" });
 
@@ -69,13 +71,13 @@ export default function Calendar() {
             <Card className="glass-card">
               <CardContent className="py-6 px-2">
                 <div className="flex items-center justify-between mb-4 px-1">
-                  <button type="button" onClick={() => setMonth(lastMonth)} aria-label="Previous month" className={monthButton}>
+                  <button type="button" onClick={() => showMonth(lastMonth)} aria-label="Previous month" className={monthButton}>
                     <ChevronLeft size={20} style={{ color: "var(--text-secondary)" }} aria-hidden />
                   </button>
                   <h2 aria-live="polite" className="text-2xl font-bold" style={{ color: "var(--text-primary)" }}>
                     {writeDay(month, { month: "long", year: "numeric" })}
                   </h2>
-                  <button type="button" onClick={() => setMonth(nextMonth)} aria-label="Next month" className={monthButton}>
+                  <button type="button" onClick={() => showMonth(nextMonth)} aria-label="Next month" className={monthButton}>
                     <ChevronRight size={20} style={{ color: "var(--text-secondary)" }} aria-hidden />
                   </button>
                 </div>
