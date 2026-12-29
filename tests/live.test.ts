@@ -84,8 +84,8 @@ describe("live updates", () => {
     const ben = connect(port, { Cookie: ours.member.cookie });
     await Promise.all([ana.opened, ben.opened]);
     ana.socket.send(JSON.stringify({ type: "user_typing", userName: "Landlord", userId: "x" }));
+    await vi.waitFor(() => expect(ben.received.find((m) => m.type === "user_typing")).toMatchObject({ userName: "Ana", userId: ours.admin.id }));
     await settle();
-    expect(ben.received.find((m) => m.type === "user_typing")).toMatchObject({ userName: "Ana", userId: ours.admin.id });
     expect(ana.received.some((m) => m.type === "user_typing")).toBe(false);
     ana.socket.close();
     ben.socket.close();
