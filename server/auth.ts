@@ -95,10 +95,12 @@ const resetLimit = rateLimit({
   message: { message: "Too many tries. Please wait a few minutes." },
 });
 // Counts the address asked for, whether or not it has an account, so nobody's inbox can be flooded.
+const addressAsked = (req: Request) => forgotPasswordSchema.safeParse(req.body).data?.email;
 const inboxLimit = rateLimit({
   windowMs: HOUR,
   limit: 5,
-  keyGenerator: (req) => forgotPasswordSchema.safeParse(req.body).data?.email ?? "",
+  skip: (req) => !addressAsked(req), // Not an address, which the route says itself.
+  keyGenerator: (req) => addressAsked(req)!,
   message: { message: "Too many tries for this address. Please wait an hour." },
 });
 

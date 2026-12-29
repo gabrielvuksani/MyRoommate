@@ -87,7 +87,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const resetMutation = useMutation({
     mutationFn: async (details: { token: string; password: string }): Promise<Me> =>
       (await apiRequest("POST", "/api/reset-password", { ...details, endpoint: await deviceEndpoint() })).json(),
-    onSuccess: (user) => changeUser(user, "/"),
+    onSuccess: (user) => {
+      changeUser(user, "/");
+      // The server forgot every device, this one too. Nothing else asks again when it was the same person all along.
+      resumeNotifications(user.id).catch(console.error);
+    },
     meta: { inline: true },
   });
 

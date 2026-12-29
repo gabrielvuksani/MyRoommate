@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
 import { tick } from "../server/timer";
 import { addDays, dayOf } from "../shared/dates";
-import { calendarEvents, expenses, householdMembers, households, reminders } from "../shared/schema";
+import { calendarEvents, expenses, householdMembers, households, pushSubscriptions, reminders, users } from "../shared/schema";
 import { addDevice, bill, moveIn, settle, signUp, startApp, ZONE, type Person } from "./helpers";
 
 // Two things at the same moment need two database connections. See tests/setup.ts.
@@ -188,15 +188,30 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
         gone.agent.delete("/api/user").send({ password: "correct-horse" }),
         ...Array.from({ length: 4 }, () => ana.agent.post("/api/expenses").send(shared())),
         gone.agent.post("/api/messages").send({ content: "Bye" }),
+        ...Array.from({ length: 4 }, () => addDevice(gone).then(() => ({ status: 200 }), () => ({ status: 401 }))),
         ana.agent.post("/api/calendar").send({ title: "Party", startDate: new Date(), attendees: [gone.id] }),
         tick().then(() => ({ status: 200 })),
       ]);
       expect(removed.status).toBe(200);
       // Each one is saved or refused with a reason. None gets stuck.
       for (const { status } of others) expect([200, 400, 401, 404]).toContain(status);
+      expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, gone.id))).toEqual([]);
       expect(JSON.stringify((await bills(ana)).concat((await ana.agent.get("/api/messages")).body))).not.toContain(gone.email);
     }
     await db.delete(calendarEvents);
+  });
+
+  it("a device that is being saved while its account is deleted goes too", async () => {
+    const gone = await signUp(url, "Gone");
+    const removing = await db.transaction(async (tx) => {
+      await tx.select().from(users).where(eq(users.id, gone.id)).for("key share");
+      await tx.insert(pushSubscriptions).values({ userId: gone.id, endpoint: `https://push.example/${gone.id}`, p256dhKey: "k", authKey: "a", kinds: [] });
+      const request = gone.agent.delete("/api/user").send({ password: "correct-horse" }).then((res) => res.status);
+      await settle(400);
+      return { request };
+    });
+    expect(await removing.request).toBe(200);
+    expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, gone.id))).toEqual([]);
   });
 
   it("a join waits for a bill that is being saved", async () => {

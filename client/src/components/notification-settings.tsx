@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch";
 
 const kinds: { kind: PushKind; name: string; text: string }[] = [
   { kind: "message", name: "Messages", text: "New messages from roommates" },
-  { kind: "chore", name: "Chores", text: "Chore assignments and completions" },
+  { kind: "chore", name: "Chores", text: "New and finished chores, and reminders" },
   { kind: "expense", name: "Expenses", text: "New expenses and bill splits" },
   { kind: "calendar", name: "Calendar", text: "New events and reminders" },
   { kind: "household", name: "Household", text: "Important household updates" },

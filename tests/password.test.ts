@@ -98,6 +98,7 @@ describe("asking for a new password", () => {
     };
     const inbox = await statuses(6, () => ask("busy@example.com"));
     expect([inbox[4], inbox[5]]).toEqual([200, 429]);
+    expect(await statuses(6, () => ask("not an address"))).toEqual(Array(6).fill(400));
     const caller = newAddress();
     const asked = await statuses(21, (i) => ask(`person${i}@example.com`, caller));
     expect([asked[19], asked[20]]).toEqual([200, 429]);
