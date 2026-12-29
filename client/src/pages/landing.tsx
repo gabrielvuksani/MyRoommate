@@ -58,10 +58,11 @@ export default function Landing() {
   ];
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900">
+    // On a wide screen the page goes on beside the column, so none of its own colours are drawn there.
+    <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 sm:bg-none">
       {/* Hero Section */}
       <div className="relative overflow-hidden">
-        <div className="absolute inset-0 bg-gradient-to-r from-blue-600/5 to-purple-600/5 dark:from-blue-600/10 dark:to-purple-600/10"></div>
+        <div className="absolute inset-0 bg-gradient-to-r from-blue-600/5 to-purple-600/5 dark:from-blue-600/10 dark:to-purple-600/10 sm:hidden"></div>
 
         <div className="relative max-w-3xl mx-auto px-6 pt-20 pb-16 text-center">
           {/* Logo/Brand */}
@@ -145,7 +146,7 @@ export default function Landing() {
       </div>
 
       {/* Bottom CTA */}
-      <div className="bg-white/60 dark:bg-slate-800/60 backdrop-blur-lg border-t border-white/20 dark:border-slate-700/20">
+      <div className="max-sm:bg-white/60 max-sm:dark:bg-slate-800/60 max-sm:backdrop-blur-lg max-sm:border-t border-white/20 dark:border-slate-700/20">
         <div className="max-w-3xl mx-auto px-6 py-12 text-center">
           <h3 className="font-semibold text-[#1a1a1a] dark:text-white text-[20px] mb-3">
             Set up your household
