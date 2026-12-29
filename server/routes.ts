@@ -38,6 +38,7 @@ const jsonField = z.string().transform((text, ctx) => {
 const limitTo = (limit: number, more: Partial<Options> = {}) =>
   rateLimit({ windowMs: 15 * 60 * 1000, limit, message: { message: "Too many tries. Please wait a few minutes." }, ...more });
 const joinLimit = limitTo(20);
+const listingLimit = limitTo(20); // each one can bring ten photos into the database
 // For each person, because people who live together often share an address. The app signs up again each time it starts.
 const byPerson = { keyGenerator: (req: Request) => req.user!.id };
 const subscribeLimit = limitTo(60, byPerson);
@@ -280,7 +281,7 @@ export function registerRoutes(app: Express) {
   }));
 
   // The only large request there is, so it is read after the sign-in check.
-  app.post("/api/roommate-listings", isAuthenticated, takePhotos("photos", MAX_LISTING_PHOTOS), route(async (req, res) => {
+  app.post("/api/roommate-listings", listingLimit, isAuthenticated, takePhotos("photos", MAX_LISTING_PHOTOS), route(async (req, res) => {
     const { listing } = z.object({ listing: jsonField.pipe(insertRoommateListingSchema) }).parse(req.body);
     const id = await storage.createRoommateListing(req.user!.id, listing, photosIn(req));
     res.json(await storage.getRoommateListing(id));

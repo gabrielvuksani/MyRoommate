@@ -162,6 +162,14 @@ describe("a bill that repeats", () => {
     for (const one of added) expect(Object.keys(shares(one)).sort()).toEqual([ana.id, cleo.id].sort());
   });
 
+  it("says that it has stopped already, and keeps the reason, when someone on it moved out first", async () => {
+    const { id } = await addBill({ [ben.id]: 5 });
+    await leave(ben);
+    const { body } = await ana.agent.patch(`/api/expenses/${id}`).send({ repeats: null }).expect(409);
+    expect(body.message).toMatch(/does not repeat any more/);
+    expect((await bills())[0]).toMatchObject({ repeats: "monthly", nextOn: null }); // which the card shows as "Stopped repeating"
+  });
+
   it("stops when asked to or when it is deleted, and only at home", async () => {
     const { id } = await addBill({ [ben.id]: 5 });
     const stop = (person: Person, bill = id) => person.agent.patch(`/api/expenses/${bill}`).send({ repeats: null });

@@ -46,6 +46,8 @@ npm run build
 npm start
 ```
 
+The hosted database needs its tables too. Run `npm run db:push` once with its `DATABASE_URL`, before the first start. It comes with the development packages, so do it from your own machine or before those are removed.
+
 Set `SESSION_SECRET` first, because the app will not start in production without it. Once it is built, it runs without the development packages.
 
 Put exactly one proxy in front that handles HTTPS and passes on `X-Forwarded-For`, as most hosts do by themselves. Sign-in does not work without HTTPS. The limits on sign-in tries trust the address that the proxy passes on, so nobody should be able to reach the server around it.

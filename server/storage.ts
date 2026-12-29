@@ -716,7 +716,7 @@ export class DatabaseStorage {
       const [stopped] = await tx
         .update(expenses)
         .set({ repeats: null, repeatsFrom: null, nextOn: null })
-        .where(and(mine, isNotNull(expenses.repeats)))
+        .where(and(mine, isNotNull(expenses.nextOn)))
         .returning();
       if (stopped) return stopped;
       const [bill] = await tx.select({ id: expenses.id }).from(expenses).where(mine);

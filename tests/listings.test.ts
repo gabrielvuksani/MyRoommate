@@ -4,7 +4,7 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { db } from "../server/db";
 import { listingPhotos, typedListingSchema } from "../shared/schema";
-import { signUp, startApp, type Person } from "./helpers";
+import { newAddress, signUp, startApp, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -24,7 +24,7 @@ const listing = {
 const jpeg = (size = 200) => Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(size, 1)]);
 
 function post(person: Person, changes: object = {}, photos: Buffer[] = []) {
-  const call = person.agent.post("/api/roommate-listings").field("listing", JSON.stringify({ ...listing, ...changes }));
+  const call = person.agent.post("/api/roommate-listings").set("X-Forwarded-For", newAddress()).field("listing", JSON.stringify({ ...listing, ...changes }));
   photos.forEach((photo, i) => call.attach("photos", photo, { filename: `${i}.jpg`, contentType: "image/jpeg" }));
   return call;
 }
@@ -87,6 +87,16 @@ describe("removing listings", () => {
       expect(body.message, JSON.stringify(wrong)).toMatch(/whole dollars|more than zero|cannot be negative|valid email/);
     }
     expect((await post(ana, { utilities: 0 }).expect(200)).body.utilities).toBe(0);
+  });
+});
+
+describe("posting many listings", () => {
+  it("is limited, like tries to join a home", async () => {
+    const from = newAddress();
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) statuses.push((await post(ana).set("X-Forwarded-For", from)).status);
+    expect(statuses).toEqual([...Array(20).fill(200), 429]);
+    await post(ben).expect(200);
   });
 });
 

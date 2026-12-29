@@ -96,7 +96,7 @@ export const chores = pgTable("chores", {
   completedAt: timestamp("completed_at", { withTimezone: true }), // set by the server when it becomes done
   completedBy: varchar("completed_by").references(() => users.id), // whoever marked it as done
   priority: varchar("priority", { enum: ["low", "medium", "high", "urgent"] }).default("medium").notNull(),
-  category: varchar("category").default("general"), // general, cleaning, cooking, maintenance, shopping, finance
+  category: varchar("category").default("general"), // one of choreCategories in client/src/lib/categories.ts
   estimatedDuration: integer("estimated_duration"), // in minutes
   notes: text("notes"),
   subtasks: text("subtasks").array(), // array of subtask strings
@@ -147,7 +147,7 @@ export const calendarEvents = pgTable("calendar_events", {
   startDate: timestamp("start_date", { withTimezone: true }).notNull(),
   endDate: timestamp("end_date", { withTimezone: true }),
   color: varchar("color"), // such as #3B82F6
-  type: varchar("type"), // rent, utility, social, chore, bill, meeting, personal, other
+  type: varchar("type"), // one of eventTypes in client/src/lib/categories.ts
   location: text("location"),
   attendees: text("attendees").array(), // array of user IDs
   reminder: varchar("reminder", { enum: reminderChoices }),
