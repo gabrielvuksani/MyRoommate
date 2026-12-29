@@ -1,8 +1,7 @@
 import type { HouseholdDetails, Sent } from "@shared/schema";
-import { nullOn, queryClient } from "./queryClient";
+import { homeKey, nullOn, queryClient } from "./queryClient";
 
 export type HomeDetails = Sent<HouseholdDetails>;
-export const homeKey = ["/api/households/current"];
 const kept = ["/api/user", ...homeKey];
 
 /** Drops everything loaded for the home before. Only who you are stays, and the home itself, which is new by then. */

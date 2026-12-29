@@ -241,15 +241,28 @@ export const insertHouseholdSchema = createInsertSchema(households, {
   timeZone: z.string().transform((zone) => (isTimeZone(zone) ? zone : "UTC")),
 }).pick({ name: true, timeZone: true });
 
-/**
- * For every way out of a household. It names the one that was on the screen when they said yes, or null
- * for none, because the answer only counts there, however late it arrives.
- */
+const shown = "Refresh the app and try again";
+
+// Before something that cannot be taken back, the request says what the question said. If that is not true
+// any more, nothing happens and they are asked again. The home comes with every change, see HOME_HEADER.
+
+/** For every way out of a household. */
 export const moveSchema = z.object({
-  home: z.uuid("Refresh the app and try again").nullable(),
-  /** They know that the household is deleted when nobody else lives there. */
-  confirmDelete: z.boolean().optional(),
+  /** That nobody else lives there, so the household is deleted too. */
+  isLastOne: z.boolean(shown),
 });
+export const deleteAccountSchema = moveSchema.extend({
+  password: z.string().min(1, "Enter your password"),
+  /** What is still open with each other person. */
+  debts: z.array(z.object({ userId: z.string(), owesYou: z.number(), youOwe: z.number() }), shown),
+});
+/** Whether deleting it also ends a series. */
+export const deleteChoreSchema = z.object({ repeats: z.boolean(shown) });
+export const deleteExpenseSchema = deleteChoreSchema.extend({
+  /** What everyone together still owes on it, in cents. */
+  owed: z.number(shown),
+});
+export const deletePhotoSchema = z.object({ photo: z.string(shown) });
 
 export const changeTimeZoneSchema = z.object({ timeZone: z.string().refine(isCityZone, "Choose a time zone from the list") });
 
@@ -401,6 +414,8 @@ export type Debt = { user: PublicUser; owesYou: number; youOwe: number };
 export type Household = typeof households.$inferSelect;
 export type InsertHousehold = z.infer<typeof insertHouseholdSchema>;
 export type MoveRequest = z.infer<typeof moveSchema>;
+export type DeleteAccountRequest = z.infer<typeof deleteAccountSchema>;
+export type DeleteExpenseRequest = z.infer<typeof deleteExpenseSchema>;
 export type HouseholdMember = typeof householdMembers.$inferSelect;
 export type Chore = typeof chores.$inferSelect;
 export type InsertChore = z.infer<typeof insertChoreSchema>;

@@ -1,7 +1,7 @@
 import { useId, useState } from "react";
 import { Calendar, CheckCircle, ChevronDown, FileText, Repeat, Trash2, Users } from "lucide-react";
-import type { ExpenseDetails, Sent } from "@shared/schema";
-import { isOwed, isSettled, showMoney, toCents, totalsFor } from "@shared/money";
+import type { DeleteExpenseRequest, ExpenseDetails, Sent } from "@shared/schema";
+import { isOwed, isSettled, owedOn, showMoney, toCents, totalsFor } from "@shared/money";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent } from "@/components/ui/card";
 import { expenseCategory } from "@/lib/categories";
@@ -13,7 +13,7 @@ interface ExpenseCardProps {
   expense: Sent<ExpenseDetails>;
   onSettle: (change: { splitId: string; settled: boolean }) => void;
   onStopRepeating: (id: string) => void;
-  onDelete: (bill: { id: string; repeats: boolean }) => void;
+  onDelete: (bill: { id: string } & DeleteExpenseRequest) => void;
 }
 
 export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDelete }: ExpenseCardProps) {
@@ -27,6 +27,7 @@ export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDele
   const debts = splits.filter((split) => isOwed({ ...split, settled: false }, paidBy));
   const open = debts.filter((split) => isOwed(split, paidBy));
   const settled = isSettled(expense);
+  const owed = owedOn(expense);
   const percentSettled = settled ? 100 : Math.round((1 - open.length / debts.length) * 100);
   const { owedToYouCents, youOweCents } = totalsFor([expense], user!.id);
 
@@ -214,11 +215,11 @@ export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDele
                 description={
                   (settled
                     ? "It goes away for everyone in the household."
-                    : `It goes away for everyone, along with the ${showMoney(open.reduce((sum, split) => sum + toCents(split.amount), 0))} still owed.`) +
+                    : `It goes away for everyone, along with the ${showMoney(owed)} still owed.`) +
                   (expense.nextOn ? " It also stops repeating." : "")
                 }
                 action="Delete bill"
-                onConfirm={() => onDelete({ id: expense.id, repeats: !!expense.nextOn })}
+                onConfirm={() => onDelete({ id: expense.id, repeats: !!expense.nextOn, owed })}
               />
             </div>
           </div>

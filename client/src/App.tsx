@@ -1,3 +1,4 @@
+import { useLayoutEffect } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Redirect, Route, Switch, useLocation, useSearch } from "wouter";
 
@@ -9,7 +10,9 @@ import { LiveProvider } from "@/lib/live";
 import { queryClient } from "@/lib/queryClient";
 import { isPWA } from "@/lib/pwaUtils";
 import { returnTo, signInPath } from "@/lib/return-to";
+import { screen } from "@/lib/screen";
 import BottomNavigation from "@/components/bottom-navigation";
+import { Question } from "@/components/confirm";
 import { ErrorBoundary } from "@/components/error-boundary";
 import { Notice } from "@/components/error-note";
 import { IOSInstallBanner } from "@/components/ios-install-banner";
@@ -87,6 +90,11 @@ function Shell() {
 
   const hasHousehold = !!user && !!householdQuery.data;
   const waiting = waitingFor("your account", userQuery) ?? (user && waitingFor("your household", householdQuery));
+  const home = user && !waiting ? (householdQuery.data?.id ?? null) : undefined;
+  // Together with the pages, before anyone can do something on them.
+  useLayoutEffect(() => {
+    screen.home = home;
+  }, [home]);
 
   return (
     <div className="max-w-md mx-auto min-h-screen relative" style={{ background: "var(--background)" }}>
@@ -97,8 +105,10 @@ function Shell() {
         </main>
       ) : (
         <main>
-          <ErrorBoundary key={location}>
+          {/* Each page starts afresh for another person or home, so nothing typed or asked in one reaches the other. */}
+          <ErrorBoundary key={`${user?.id} ${home} ${location}`}>
             <Pages signedIn={!!user} hasHousehold={hasHousehold} />
+            <Question />
           </ErrorBoundary>
         </main>
       )}

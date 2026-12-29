@@ -73,9 +73,27 @@ export function isSettled({ paidBy, splits }: Bill): boolean {
   return !splits.some((share) => isOwed(share, paidBy));
 }
 
+/** What everyone together still owes on a bill. */
+export function owedOn({ paidBy, splits }: Bill): number {
+  return splits.filter((share) => isOwed(share, paidBy)).reduce((sum, share) => sum + toCents(share.amount), 0);
+}
+
+/** What is open between someone and one other person. */
+export interface OpenWith {
+  userId: string;
+  owesYou: number;
+  youOwe: number;
+}
+
+/** Whether two lists say the same, in whatever order. */
+export function sameDebts(...lists: [OpenWith[], OpenWith[]]): boolean {
+  const [one, other] = lists.map((debts) => JSON.stringify(debts.map(({ userId, owesYou, youOwe }) => [userId, owesYou, youOwe].join()).sort()));
+  return one === other;
+}
+
 /** What is still open between one person and each of the others, in both directions. */
-export function debtsFor(bills: Bill[], userId: string) {
-  const debts = new Map<string, { userId: string; owesYou: number; youOwe: number }>();
+export function debtsFor(bills: Bill[], userId: string): OpenWith[] {
+  const debts = new Map<string, OpenWith>();
   for (const { paidBy, splits } of bills) {
     for (const share of splits) {
       if (!isOwed(share, paidBy) || (paidBy !== userId && share.userId !== userId)) continue;

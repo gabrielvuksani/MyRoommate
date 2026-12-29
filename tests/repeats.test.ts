@@ -6,7 +6,7 @@ import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { momentAt, wallTime } from "../shared/dates";
 import { pushSubscriptions } from "../shared/schema";
-import { addDevice, bill, connect, createHome, deleteAccount, join, leave, moveIn, newHousehold, removeMember, settle, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, bill, connect, createHome, debtsOf, deleteAccount, deleteBill, join, leave, moveIn, newHousehold, removeMember, settle, signUp, startApp, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -62,7 +62,7 @@ describe("a bill that repeats", () => {
       expect(first).toMatchObject({ id, repeats: null, nextOn: null });
       expect(second).toMatchObject({ ...details, title: "Rent", date, repeats, paidBy: ana.id, createdBy: ana.id, splitType: "custom" });
       expect(shares(second)).toEqual({ [ana.id]: "10.01", [ben.id]: "20.00" });
-      for (const one of [first, second]) await ana.agent.delete(`/api/expenses/${one.id}`).send({ repeats: !!one.nextOn }).expect(200);
+      for (const one of [first, second]) await deleteBill(ana, one.id);
     }
   });
 
@@ -179,23 +179,22 @@ describe("a bill that repeats", () => {
     expect((await stop(ben).expect(409)).body.message).toMatch(/does not repeat any more/);
 
     const other = await addBill({ [ben.id]: 5 });
-    await ana.agent.delete(`/api/expenses/${other.id}`).send({ repeats: true }).expect(200);
+    await deleteBill(ana, other.id, { repeats: true });
     await tick(() => at("2027-06-01"));
     expect(await dates()).toEqual(["2027-01-31"]);
   });
 
   it("says so when a newer one has taken over from the one being deleted", async () => {
     const { id } = await addBill({ [ben.id]: 5 });
-    const remove = (bill: string, repeats: boolean) => ben.agent.delete(`/api/expenses/${bill}`).send({ repeats });
     // It was still the newest when they were asked, with "It also stops repeating".
     await tick(() => at("2027-02-28"));
-    expect((await remove(id, true).expect(409)).body.message).toMatch(/does not repeat any more. If a newer one was just added, look there/);
+    expect((await deleteBill(ben, id, { repeats: true }, 409)).body.message).toMatch(/does not repeat any more. If a newer one was just added, look there/);
     expect(await dates()).toEqual(["2027-01-31", "2027-02-28"]);
     // Old ones can go, and the series goes on without them.
-    await remove(id, false).expect(200);
+    await deleteBill(ben, id, { repeats: false });
     await tick(() => at("2027-03-31"));
     expect(await dates()).toEqual(["2027-02-28", "2027-03-31"]);
-    await ben.agent.delete(`/api/expenses/${id}`).send({}).expect(400);
+    await deleteBill(ben, id, { repeats: undefined }, 400);
   });
 
   it("does not add bills for days that had passed when it was made", async () => {
@@ -237,7 +236,11 @@ describe("a bill that is due when people move", () => {
       leave: (person: Person) => leave(person),
       removed: (person: Person) => removeMember(ana, person),
       moves: (person: Person) => createHome(person),
-      account: (person: Person) => deleteAccount(person),
+      // It was not there when they read what they owe, so they are asked once more.
+      account: async (person: Person) => {
+        await deleteAccount(person, {}, 409);
+        await deleteAccount(person);
+      },
     };
     for (const [name, go] of Object.entries(ways)) {
       itIsNow("2027-01-24");
@@ -269,10 +272,10 @@ describe("a bill that is due when people move", () => {
     const cleo = await newcomer();
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
     const changes: [Person, string, string, object][] = [
-      [cleo, "post", "households/join", { home: null, inviteCode: home.inviteCode }],
-      [ben, "post", "households/leave", { home: (home as any).id }],
-      [ben, "delete", "user", { home: (home as any).id, password: "correct-horse" }],
-      [ana, "delete", `households/members/${ben.id}`, { home: (home as any).id }],
+      [cleo, "post", "households/join", { isLastOne: false, inviteCode: home.inviteCode }],
+      [ben, "post", "households/leave", { isLastOne: false }],
+      [ben, "delete", "user", { isLastOne: false, password: "correct-horse", debts: await debtsOf(ben) }],
+      [ana, "delete", `households/members/${ben.id}`, {}],
       [ana, "patch", "households/current/time-zone", { timeZone: "America/Vancouver" }],
     ];
     for (const [person, method, path, body] of changes) {

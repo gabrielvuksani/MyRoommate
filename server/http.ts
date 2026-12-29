@@ -1,7 +1,7 @@
 import type { NextFunction, Request, RequestHandler, Response } from "express";
-import { ZodError } from "zod";
-import type { Household, HouseholdMember } from "@shared/schema";
-import { HttpError } from "./errors";
+import { z, ZodError } from "zod";
+import { HOME_HEADER, NO_HOME, type Household, type HouseholdMember } from "@shared/schema";
+import { changedMeanwhile, HttpError } from "./errors";
 import { storage } from "./storage";
 
 /** Wraps an async route so every failure reaches the one error handler. */
@@ -18,8 +18,22 @@ export const isAuthenticated: RequestHandler = (req, res, next) => {
   next();
 };
 
+/** The home that was on the screen when someone changed something, or null when there was none. */
+export function homeOnScreen(req: Request): string | null {
+  const home = req.get(HOME_HEADER);
+  if (home === NO_HOME) return null;
+  if (!z.uuid().safeParse(home).success) throw new HttpError(400, "Refresh the app and try again");
+  return home!;
+}
+
+/**
+ * Where someone lives. A change only counts for the home that was on the screen, so nothing typed in one home
+ * ends up in another. Reading is not held to that, or an old page could not find out that they have moved.
+ */
 export async function requireHousehold(req: Request): Promise<HouseholdMember & { household: Household }> {
   const membership = await storage.getUserHousehold(req.user!.id);
+  const isReading = req.method === "GET" || req.method === "HEAD";
+  if (!isReading && homeOnScreen(req) !== (membership?.householdId ?? null)) throw changedMeanwhile();
   if (!membership) throw new HttpError(404, "No household found");
   return membership;
 }

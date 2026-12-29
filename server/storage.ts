@@ -22,6 +22,8 @@ import {
   type Household,
   type InsertHousehold,
   type MoveRequest,
+  type DeleteAccountRequest,
+  type DeleteExpenseRequest,
   type HouseholdMember,
   type HouseholdDetails,
   type Chore,
@@ -47,12 +49,12 @@ import {
   addDays, dayOf, eventOnClock, momentAt, momentOf, MORNING, nextBillDate, nextDateAfter, nextDueDate, nextEventMoment,
   outlastsRepeat, reminderMoment, sameClock, wallTime, type Reminder,
 } from "@shared/dates";
-import { debtsFor, formatCents, showMoney, splitEvenly, toCents, totalsFor } from "@shared/money";
+import { debtsFor, formatCents, owedOn, sameDebts, showMoney, splitEvenly, toCents, totalsFor, type OpenWith } from "@shared/money";
 import { and, asc, desc, eq, exists, getTableColumns, gt, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { customAlphabet } from "nanoid";
 import { db } from "./db";
-import { HttpError } from "./errors";
+import { changedMeanwhile, HttpError } from "./errors";
 import type { Sent } from "./push";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -75,16 +77,24 @@ const sharedUser = (table: typeof users) => ({ ...publicUser(table), hasLeftApp:
 // A deleted account keeps its row, so anything done as that person has to ask for this.
 const account = (id: string) => and(eq(users.id, id), isNotNull(users.email));
 const signedOut = () => new HttpError(401, "Please sign in again");
-const noHousehold = () => new HttpError(404, "No household found");
-const changedMeanwhile = () => new HttpError(409, "Your household has changed since you opened this. Have a look and try again.");
-
 const adminOnly = (what: string) => new HttpError(409, `Only an admin can ${what}. Have a look at who is the admin now.`);
 const longestFirst = [asc(householdMembers.joinedAt), asc(householdMembers.id)];
 
+/** A move as someone was asked about it. */
 interface Move extends MoveRequest {
+  /** The home on the screen, or null for none. */
+  home: string | null;
   joining?: string;
-  /** Whoever removes them, when they are not going by themselves. */
-  by?: string;
+}
+
+/** A move that can go ahead: everything is locked and checked. */
+interface StartedMove {
+  userId: string;
+  home: string | null;
+  /** The people who stay, longest first. */
+  others: string[];
+  admins: string[];
+  addedBills: Expense[];
 }
 
 /** What a move changed for other people. */
@@ -154,11 +164,15 @@ export class DatabaseStorage {
     await db.insert(unusedPhotos).values({ url, removeAfter: new Date(Date.now() + UPLOAD_TIME) });
   }
 
-  /** Sets or takes away someone's photo, and writes down the one before it. Undefined when there is no such account. */
-  async setProfilePhoto(id: string, url: string | null): Promise<Account | undefined> {
+  /**
+   * Sets someone's photo, or takes away the one they were asked about, and writes down the one before it.
+   * Undefined when there is no such account.
+   */
+  async setProfilePhoto(id: string, url: string | null, asked?: string): Promise<Account | undefined> {
     return db.transaction(async (tx) => {
       const [before] = await tx.select({ photo: users.profileImageUrl }).from(users).where(account(id)).for("update");
       if (!before) return undefined;
+      if (asked !== undefined && asked !== before.photo) throw new HttpError(409, "Your photo has changed since you opened this. Have a look and try again.");
       if (url) await tx.delete(unusedPhotos).where(eq(unusedPhotos.url, url));
       await this.dropPhoto(tx, before.photo);
       const [user] = await tx.update(users).set({ profileImageUrl: url }).where(eq(users.id, id)).returning();
@@ -221,10 +235,16 @@ export class DatabaseStorage {
     await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
   }
 
-  /** Removes everything about someone except their part in what the household shares. */
-  async deleteAccount(userId: string, move: MoveRequest): Promise<Moved> {
+  /**
+   * Removes everything about someone except their part in what the household shares. If something else is owed by
+   * now than they were shown, they stay, and so do the bills that were due and are part of it.
+   */
+  async deleteAccount(userId: string, move: Move, shown: DeleteAccountRequest["debts"]): Promise<{ moved: Moved | null; addedBills: Expense[] }> {
     return db.transaction(async (tx) => {
-      const moved = await this.moveOut(tx, userId, move);
+      const started = await this.startMove(tx, move, userId);
+      const { addedBills } = started;
+      if (!sameDebts(shown, await this.debtsOf(userId, tx))) return { moved: null, addedBills }; // An error would take those bills back.
+      const moved = await this.finishMove(tx, started);
       // Held only now, because a bill being saved at home may still be waiting for this person.
       const [{ photo }] = await tx.select({ photo: users.profileImageUrl }).from(users).where(eq(users.id, userId)).for("update");
       await this.dropPhoto(tx, photo);
@@ -238,7 +258,7 @@ export class DatabaseStorage {
           profileImageUrl: null, profileColor: null, wasKickedFromHousehold: false,
         })
         .where(eq(users.id, userId));
-      return moved;
+      return { moved, addedBills };
     });
   }
 
@@ -247,41 +267,53 @@ export class DatabaseStorage {
   }
 
   // Households
+  /** The one way out of a household: leaving, moving, being removed, and closing an account. Call it inside a transaction. */
+  private async moveOut(tx: Transaction, userId: string, move: Move): Promise<Moved> {
+    return this.finishMove(tx, await this.startMove(tx, move, userId));
+  }
+
   /**
-   * The one way out of a household: leaving, moving, being removed, and closing an account.
-   * Call it inside a transaction. Everything is checked after the locks, because it may have
-   * changed while someone was looking at the question.
+   * Checks what someone was asked, after the locks, because it may have changed while they were looking at the
+   * question. Then adds the bills that are due already, while everyone they are for still lives there. An admin
+   * who removes someone else is asked about that person only, and says nothing about who is the last one.
    */
-  private async moveOut(tx: Transaction, userId: string, { home, joining, by = userId, confirmDelete }: Move): Promise<Moved> {
-    const moved: Moved = { from: null, stoppedBills: [], addedBills: [] };
-    const isRemoved = by !== userId;
+  private async startMove(tx: Transaction, { home, joining, isLastOne }: Move, userId: string, by = userId): Promise<StartedMove> {
     // Holding the person makes their own moves happen one after the other. Holding the
     // households, always in the same order, keeps two people from getting in each other's way.
-    const [person] = await tx.update(users).set({ wasKickedFromHousehold: isRemoved }).where(account(userId)).returning({ id: users.id });
-    if (!person && !isRemoved) throw signedOut();
+    const [person] = await tx.select({ id: users.id }).from(users).where(account(userId)).for("no key update");
+    if (!person && by === userId) throw signedOut();
     const ids = [home, joining].filter((id) => id != null);
     if (ids.length > 0) await tx.select({ id: households.id }).from(households).where(inArray(households.id, ids)).orderBy(households.id).for("update");
 
     if (home === null) {
       const [elsewhere] = await tx.select().from(householdMembers).where(eq(householdMembers.userId, userId));
       if (elsewhere) throw changedMeanwhile();
-      return moved;
+      return { userId, home, others: [], admins: [], addedBills: [] };
     }
-    const { members, admins } = await this.holdHome(tx, home, by, "update", changedMeanwhile);
+    const { members, admins } = await this.holdHome(tx, home, by, "update");
     if (!members.includes(userId)) throw changedMeanwhile();
-    if (isRemoved && !admins.includes(by)) throw adminOnly("remove members");
+    if (by !== userId && !admins.includes(by)) throw adminOnly("remove members");
     if (home === joining) throw new HttpError(400, "You are already a member of this household");
 
-    const [longest] = members.filter((member) => member !== userId);
+    const others = members.filter((member) => member !== userId);
+    if (by === userId && isLastOne !== (others.length === 0)) {
+      throw new HttpError(409, isLastOne
+        ? "You are not the last one here any more, so the household would stay. Have a look and try again."
+        : "You are the last one here. Leaving deletes the household and everything in it.");
+    }
+    return { userId, home, others, admins, addedBills: await this.addDueBills(tx, home) };
+  }
+
+  private async finishMove(tx: Transaction, { userId, home, others, admins, addedBills }: StartedMove, isRemoved = false): Promise<Moved> {
+    await tx.update(users).set({ wasKickedFromHousehold: isRemoved }).where(eq(users.id, userId));
+    const moved: Moved = { from: null, stoppedBills: [], addedBills: [] };
+    if (home === null) return moved;
+    const [longest] = others;
     if (!longest) {
-      if (!confirmDelete) {
-        throw new HttpError(409, "You are the last one here. Leaving deletes the household and everything in it.");
-      }
       await this.wipeHousehold(tx, home);
       return moved;
     }
-    moved.from = home;
-    moved.addedBills = await this.addDueBills(tx, home); // while they still live there
+    Object.assign(moved, { from: home, addedBills });
     await tx.delete(householdMembers).where(eq(householdMembers.userId, userId));
     if (admins.every((admin) => admin === userId)) {
       await tx.update(householdMembers).set({ role: "admin" }).where(eq(householdMembers.userId, longest));
@@ -321,13 +353,7 @@ export class DatabaseStorage {
    * says who lives here, longest first. Whoever is saving has to be one of them. The timer is
    * nobody. Take it before any other lock, because moving out holds the household first too.
    */
-  private async holdHome(
-    tx: Transaction,
-    householdId: string,
-    userId: string | null,
-    lock: "key share" | "update" = "key share",
-    notThere = noHousehold,
-  ) {
+  private async holdHome(tx: Transaction, householdId: string, userId: string | null, lock: "key share" | "update" = "key share") {
     const [home] = await tx
       .select({ timeZone: households.timeZone })
       .from(households)
@@ -340,7 +366,7 @@ export class DatabaseStorage {
       .orderBy(...longestFirst);
     const members = rows.map((member) => member.userId);
     // They may have moved out since the request came in.
-    if (!home || (userId !== null && !members.includes(userId))) throw notThere();
+    if (!home || (userId !== null && !members.includes(userId))) throw changedMeanwhile();
     return {
       timeZone: home.timeZone,
       members,
@@ -356,7 +382,7 @@ export class DatabaseStorage {
     return db.transaction(async (tx) => save(tx, await this.holdHome(tx, householdId, userId)));
   }
 
-  async createHousehold(household: InsertHousehold, userId: string, move: MoveRequest) {
+  async createHousehold(household: InsertHousehold, userId: string, move: Move) {
     return db.transaction(async (tx) => {
       const moved = await this.moveOut(tx, userId, move);
       const [created] = await tx.insert(households).values({ ...household, inviteCode: newInviteCode() }).returning();
@@ -365,7 +391,7 @@ export class DatabaseStorage {
     });
   }
 
-  async joinHousehold(inviteCode: string, userId: string, move: MoveRequest) {
+  async joinHousehold(inviteCode: string, userId: string, move: Move) {
     return db.transaction(async (tx) => {
       const byCode = tx.select().from(households).where(eq(households.inviteCode, inviteCode));
       const [target] = await byCode;
@@ -380,12 +406,12 @@ export class DatabaseStorage {
     });
   }
 
-  async leaveHousehold(userId: string, move: MoveRequest): Promise<Moved> {
+  async leaveHousehold(userId: string, move: Move): Promise<Moved> {
     return db.transaction((tx) => this.moveOut(tx, userId, move));
   }
 
   async removeMember(home: string, adminId: string, userId: string): Promise<Moved> {
-    return db.transaction((tx) => this.moveOut(tx, userId, { home, by: adminId }));
+    return db.transaction(async (tx) => this.finishMove(tx, await this.startMove(tx, { home, isLastOne: false }, userId, adminId), true));
   }
 
   async renameHousehold(id: string, userId: string, name: string): Promise<Household> {
@@ -459,7 +485,7 @@ export class DatabaseStorage {
   /** Says who lived there, down to someone who had only just joined. */
   async deleteHousehold(home: string, userId: string): Promise<string[]> {
     return db.transaction(async (tx) => {
-      const { members, admins } = await this.holdHome(tx, home, userId, "update", changedMeanwhile);
+      const { members, admins } = await this.holdHome(tx, home, userId, "update");
       if (!admins.includes(userId)) throw adminOnly("delete the household");
       await this.wipeHousehold(tx, home);
       return members;
@@ -731,19 +757,23 @@ export class DatabaseStorage {
 
   /** What is still open between someone and each other person, in every home they have lived in. */
   async getDebts(userId: string): Promise<Debt[]> {
-    const share = db
-      .select({ id: expenseSplits.id })
-      .from(expenseSplits)
-      .where(and(eq(expenseSplits.expenseId, expenses.id), eq(expenseSplits.userId, userId)));
-    const bills = await this.expensesWhere(or(eq(expenses.paidBy, userId), exists(share)));
-    const debts = debtsFor(bills, userId);
+    const debts = await this.debtsOf(userId);
     if (debts.length === 0) return [];
     const people = await db.select(publicUser(users)).from(users).where(inArray(users.id, debts.map((debt) => debt.userId)));
     return debts.map(({ userId: id, ...debt }) => ({ ...debt, user: people.find((person) => person.id === id)! }));
   }
 
-  private async expensesWhere(condition: SQL | undefined): Promise<ExpenseDetails[]> {
-    const rows = await db
+  /** Inside a transaction, hand it over. Otherwise what was just added there does not count yet. */
+  private async debtsOf(userId: string, from: Transaction | typeof db = db): Promise<OpenWith[]> {
+    const share = from
+      .select({ id: expenseSplits.id })
+      .from(expenseSplits)
+      .where(and(eq(expenseSplits.expenseId, expenses.id), eq(expenseSplits.userId, userId)));
+    return debtsFor(await this.expensesWhere(or(eq(expenses.paidBy, userId), exists(share)), from), userId);
+  }
+
+  private async expensesWhere(condition: SQL | undefined, from: Transaction | typeof db = db): Promise<ExpenseDetails[]> {
+    const rows = await from
       .select({ ...getTableColumns(expenses), paidByUser: sharedUser(users) })
       .from(expenses)
       .innerJoin(users, eq(expenses.paidBy, users.id))
@@ -751,7 +781,7 @@ export class DatabaseStorage {
       .orderBy(desc(expenses.createdAt));
     if (rows.length === 0) return [];
 
-    const splits = await db
+    const splits = await from
       .select({ ...getTableColumns(expenseSplits), user: sharedUser(users) })
       .from(expenseSplits)
       .innerJoin(users, eq(expenseSplits.userId, users.id))
@@ -771,16 +801,20 @@ export class DatabaseStorage {
     });
   }
 
-  /** With whether it was shown as repeating, because deleting one that does ends the series. */
-  async deleteExpense(householdId: string, userId: string, id: string, repeats: boolean): Promise<boolean> {
+  /** With what they were told: whether it repeats, because deleting one that does ends the series, and what is still owed. */
+  async deleteExpense(householdId: string, userId: string, id: string, { repeats, owed }: DeleteExpenseRequest): Promise<boolean> {
     return this.atHome(householdId, userId, async (tx) => {
       const [expense] = await tx
-        .select({ nextOn: expenses.nextOn })
+        .select({ nextOn: expenses.nextOn, paidBy: expenses.paidBy })
         .from(expenses)
         .where(and(eq(expenses.id, id), eq(expenses.householdId, householdId)))
         .for("update"); // Either the next bill is added first, or it never is.
       if (!expense) return false;
       if (repeats && !expense.nextOn) throw noLongerRepeats("bill");
+      const splits = await tx.select().from(expenseSplits).where(eq(expenseSplits.expenseId, id)).for("update");
+      if (owed !== owedOn({ ...expense, splits })) {
+        throw new HttpError(409, "What is still owed on this bill has changed. Have a look before you delete it.");
+      }
       await tx.delete(expenseSplits).where(eq(expenseSplits.expenseId, id));
       await tx.delete(expenses).where(eq(expenses.id, id));
       return true;

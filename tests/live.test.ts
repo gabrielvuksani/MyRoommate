@@ -64,15 +64,15 @@ describe("live updates", () => {
     const saved = await change("bills", agent.post("/api/expenses").send(bill(admin.id, { [member.id]: 5 })));
     const [{ splits }] = (await agent.get("/api/expenses")).body;
     await change("bills", agent.patch(`/api/expense-splits/${splits[0].id}`).send({ settled: true }));
-    await change("bills", agent.delete(`/api/expenses/${saved.id}`).send({ repeats: false }));
+    await change("bills", agent.delete(`/api/expenses/${saved.id}`).send({ repeats: false, owed: 0 }));
     const event = await change("events", agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z" }));
     await change("events", agent.delete(`/api/calendar-events/${event.id}`));
     await change("members", agent.patch("/api/households/current").send({ name: "Elm Street" }));
     await change("members", agent.patch("/api/user").send({ firstName: "Evelyn" }));
-    const { inviteCode, id: home } = (await agent.get("/api/households/current")).body;
+    const { inviteCode } = (await agent.get("/api/households/current")).body;
     const gil = await signUp(url, "Gil");
-    await change("members", gil.agent.post("/api/households/join").send({ inviteCode, home: null }));
-    await change("members", agent.delete(`/api/households/members/${gil.id}`).send({ home }));
+    await change("members", gil.agent.post("/api/households/join").send({ inviteCode, isLastOne: false }));
+    await change("members", agent.delete(`/api/households/members/${gil.id}`));
 
     expect(cleo.received).toEqual([{ type: "connection_confirmed" }]);
     finn.socket.close();
@@ -119,7 +119,7 @@ describe("a live connection that opens at the wrong moment", () => {
 
   it("does not stay open for someone who has just been removed", async () => {
     const { member, household } = await newHousehold(url, "Eve", "Finn");
-    expect(await during(member.cookie, () => storage.leaveHousehold(member.id, { home: household.id }))).toBe(4001);
+    expect(await during(member.cookie, () => storage.leaveHousehold(member.id, { home: household.id, isLastOne: false }))).toBe(4001);
   });
 
   it("does not stay open for someone who has just signed out", async () => {
@@ -167,7 +167,7 @@ describe("push notifications", () => {
   });
 
   it("only sends the kinds each device asked for, and keeps them for a day", async () => {
-    const { admin, member, household } = await newHousehold(url, "Eve", "Finn");
+    const { admin, member } = await newHousehold(url, "Eve", "Finn");
     const kinds = ["chore", "expense"];
     await member.agent.post("/api/push/subscribe").send({ ...device(5), kinds }).expect(200);
     await member.agent.post("/api/push/subscribe").send({ ...device(6), kinds: ["message"] }).expect(200);
@@ -183,7 +183,7 @@ describe("push notifications", () => {
     expect(await sentTo(agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Bins", assignedTo: member.id }))).toEqual([device(5).endpoint]);
     expect(await sentTo(agent.post("/api/expenses").send(bill(admin.id, { [member.id]: 5 })))).toEqual([device(5).endpoint]);
     expect(await sentTo(agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z" }))).toEqual([]);
-    expect(await sentTo(agent.delete(`/api/households/members/${member.id}`).send({ home: household.id }))).toEqual([]);
+    expect(await sentTo(agent.delete(`/api/households/members/${member.id}`))).toEqual([]);
     await member.agent.post("/api/push/subscribe").send({ ...device(5), kinds: ["everything"] }).expect(400);
   });
 

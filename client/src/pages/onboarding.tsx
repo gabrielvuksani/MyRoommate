@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { ArrowRight, CheckCircle, Home, Search, Users } from "lucide-react";
 import { useLocation } from "wouter";
+import type { MoveRequest } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { deviceZone } from "@/lib/dates";
 import { movedHome } from "@/lib/home";
-import { refresh } from "@/lib/live";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
 import BackButton from "@/components/back-button";
@@ -50,17 +50,14 @@ export default function Onboarding() {
   }, [step]);
 
   const moveMutation = useMutation({
-    mutationFn: () => {
-      const move = { home: home?.id ?? null, confirmDelete: isLastOne || undefined };
-      return path === "create"
-        ? apiRequest("POST", "/api/households", { name, timeZone: deviceZone(), ...move })
-        : apiRequest("POST", "/api/households/join", { inviteCode, ...move });
-    },
+    mutationFn: (told: MoveRequest) =>
+      path === "create"
+        ? apiRequest("POST", "/api/households", { name, timeZone: deviceZone(), ...told })
+        : apiRequest("POST", "/api/households/join", { inviteCode, ...told }),
     onSuccess: () => {
       setLocation("/");
       return movedHome();
     },
-    onError: () => refresh("members"), // They may have moved on another device, and then the question is a different one.
     meta: { inline: true },
   });
   const choose = (next: Path) => {
@@ -245,10 +242,10 @@ export default function Onboarding() {
                         : "You can live in one household at a time, so this moves you out of the other one."
                     }
                     action={isLastOne ? "Delete and move" : "Leave and move"}
-                    onConfirm={() => moveMutation.mutate()}
+                    onConfirm={() => moveMutation.mutate({ isLastOne })}
                   />
                 ) : (
-                  finish(() => moveMutation.mutate())
+                  finish(() => moveMutation.mutate({ isLastOne }))
                 )}
               </div>
             </CardContent>

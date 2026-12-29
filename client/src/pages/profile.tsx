@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, type UseMutationResult } from "@tanstack/react-query";
 import { Bell, Check, Copy, Edit3, LogOut, Moon, RefreshCw, Sun, Trash2, UserMinus } from "lucide-react";
 import { useLocation } from "wouter";
-import type { HouseholdDetails, Sent } from "@shared/schema";
+import type { HouseholdDetails, MoveRequest, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { movedHome } from "@/lib/home";
@@ -231,25 +231,21 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
     onSuccess: () => refresh("members"),
     meta: { inline: true },
   });
-  // Each one names the household on the screen. When that is not true any more, the server says so and the screen catches up.
-  const home = household.id;
   const removeMutation = useMutation({
-    mutationFn: (id: string) => apiRequest("DELETE", `/api/households/members/${id}`, { home }),
-    onSettled: () => refresh("members"),
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/households/members/${id}`),
+    onSuccess: () => refresh("members"),
   });
   const goHome = () => {
     setLocation("/");
     return movedHome();
   };
   const leaveMutation = useMutation({
-    mutationFn: () => apiRequest("POST", "/api/households/leave", { home, confirmDelete: isLastOne || undefined }),
+    mutationFn: (told: MoveRequest) => apiRequest("POST", "/api/households/leave", told),
     onSuccess: goHome,
-    onError: () => refresh("members"),
   });
   const deleteMutation = useMutation({
-    mutationFn: () => apiRequest("DELETE", "/api/households/current", { home }),
+    mutationFn: () => apiRequest("DELETE", "/api/households/current"),
     onSuccess: goHome,
-    onError: () => refresh("members"),
   });
 
   const copyInviteCode = async () => {
@@ -343,7 +339,7 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
               : `You lose access to its bills, chores and chat, and the invite code changes.${isAdmin ? " Whoever has lived there longest becomes the admin." : ""}`
           }
           action={isLastOne ? "Leave and delete" : "Leave"}
-          onConfirm={() => leaveMutation.mutate()}
+          onConfirm={() => leaveMutation.mutate({ isLastOne })}
         />
         {isAdmin && !isLastOne && (
           <Confirm

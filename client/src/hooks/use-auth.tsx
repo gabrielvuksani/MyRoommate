@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { useMutation, useQuery, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
 import { navigate } from "wouter/use-browser-location";
-import type { LoginData, MoveRequest, RegisterData, Sent, SessionUser } from "@shared/schema";
+import type { DeleteAccountRequest, LoginData, RegisterData, Sent, SessionUser } from "@shared/schema";
 import { uploadAvatar } from "@/lib/avatars";
 import { apiRequest, nullOn, queryClient } from "@/lib/queryClient";
 import { deviceEndpoint, resumeNotifications } from "@/lib/notifications";
@@ -17,7 +17,7 @@ interface AuthContextType {
   registerMutation: UseMutationResult<{ user: Me; photoFailed: boolean }, Error, RegisterData & { photo: Blob | null }>;
   logoutMutation: UseMutationResult<void, Error, void>;
   resetMutation: UseMutationResult<Me, Error, { token: string; password: string }>;
-  deleteMutation: UseMutationResult<unknown, Error, { password: string } & MoveRequest>;
+  deleteMutation: UseMutationResult<unknown, Error, DeleteAccountRequest>;
 }
 
 const AuthContext = createContext<AuthContextType | null>(null);
@@ -97,7 +97,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const deleteMutation = useMutation({
     mutationKey: deleteAccountKey,
-    mutationFn: (details: { password: string } & MoveRequest) => apiRequest("DELETE", "/api/user", details),
+    mutationFn: (details: DeleteAccountRequest) => apiRequest("DELETE", "/api/user", details),
     onSuccess: () => changeUser(null, "/"),
     meta: { inline: true },
   });

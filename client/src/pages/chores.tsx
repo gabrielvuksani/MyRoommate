@@ -27,7 +27,7 @@ export default function Chores() {
   });
   const deleteMutation = useMutation({
     mutationFn: ({ id, repeats }: { id: string; repeats: boolean }) => apiRequest("DELETE", `/api/chores/${id}`, { repeats }),
-    onSettled: () => refresh("chores"), // also when a newer one repeats by now
+    onSettled: () => refresh("chores"), // also when someone else was first
   });
 
   const counts = [

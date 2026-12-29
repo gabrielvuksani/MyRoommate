@@ -7,6 +7,10 @@ export const MESSAGE_PAGE = 50;
 export const MAX_LISTING_PHOTOS = 10;
 export const MAX_PHOTO_BYTES = 1024 * 1024;
 
+/** Every change says in this header which home was on the screen, or that there was none. */
+export const HOME_HEADER = "X-Home";
+export const NO_HOME = "none";
+
 export const pushKinds = ["message", "chore", "expense", "calendar", "household"] as const;
 export type PushKind = (typeof pushKinds)[number];
 

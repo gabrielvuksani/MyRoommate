@@ -131,14 +131,11 @@ export function AddEvent() {
         attendees: Object.keys(event.guests),
         notes: event.notes.trim(),
       }),
-    onSuccess: () => {
-      refresh("events");
-      setLocation("/calendar");
-    },
+    onSuccess: () => refresh("events"),
   });
   const save = () => {
     setTriedToSave(true);
-    if (event.title.trim() && isComplete && !endsEarly && !lastsTooLong && !someoneLeft) createMutation.mutate();
+    if (event.title.trim() && isComplete && !endsEarly && !lastsTooLong && !someoneLeft) createMutation.mutate(undefined, { onSuccess: () => setLocation("/calendar") }); // unless they have left this page by then
     else focusFirstProblem();
   };
 

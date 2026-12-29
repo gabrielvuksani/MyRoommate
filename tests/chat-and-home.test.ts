@@ -1,9 +1,11 @@
 import { InfiniteQueryObserver, QueryObserver, type InfiniteData } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { behindKeyboard, heightLeft, isKeyboardOpen } from "../client/src/hooks/use-keyboard";
-import { fetchHome, homeKey, movedHome } from "../client/src/lib/home";
+import { fetchHome, movedHome } from "../client/src/lib/home";
 import { addMessage, allMessages, chatQuery } from "../client/src/lib/messages";
-import { queryClient } from "../client/src/lib/queryClient";
+import { notice } from "../client/src/lib/notice";
+import { ApiError, apiRequest, homeKey, queryClient } from "../client/src/lib/queryClient";
+import { screen } from "../client/src/lib/screen";
 
 // The server, with answers that can be held back. Each path has the next answers it gives.
 let answers: Record<string, () => Promise<Response>>;
@@ -12,6 +14,8 @@ beforeEach(() => {
   answers = {};
   asked.length = 0;
   queryClient.clear();
+  notice.clear();
+  screen.home = "oak";
   vi.stubGlobal("fetch", (path: string) => {
     asked.push(path);
     return answers[path]?.() ?? Promise.resolve(new Response("{}", { status: 404 }));
@@ -26,7 +30,7 @@ function later(body: unknown) {
 }
 
 describe("the chat", () => {
-  const message = (n: number) => ({ id: `m${String(n).padStart(3, "0")}`, content: `${n}`, createdAt: new Date(Date.UTC(2027, 0, 1, 0, n)).toISOString() }) as any;
+  const message = (n: number) => ({ id: `m${String(n).padStart(3, "0")}`, householdId: "oak", content: `${n}`, createdAt: new Date(Date.UTC(2027, 0, 1, 0, n)).toISOString() }) as any;
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => message(from + i));
   const shown = () => allMessages(queryClient.getQueryData(chatQuery.queryKey), queryClient.getQueryData([...chatQuery.queryKey, "live"])).map(({ content }) => Number(content));
   const open = () => {
@@ -94,6 +98,59 @@ describe("the chat", () => {
     await vi.waitFor(() => expect(shown()).toEqual([1, 2]));
     close();
   });
+
+  it("takes nothing from another home, however late it arrives", async () => {
+    answers["/api/messages"] = json(range(1, 2));
+    const { close } = open();
+    await vi.waitFor(() => expect(shown()).toEqual([1, 2]));
+    for (const home of ["elm", null, undefined]) {
+      screen.home = home;
+      addMessage(message(3));
+    }
+    expect(shown()).toEqual([1, 2]);
+    close();
+  });
+});
+
+describe("the home on the screen", () => {
+  const sent: Record<string, string>[] = [];
+  beforeEach(() => {
+    sent.length = 0;
+    const answer = fetch;
+    vi.stubGlobal("fetch", (path: string, init: RequestInit = {}) => (sent.push(init.headers as Record<string, string>), answer(path)));
+    answers["/api/chores"] = json({});
+  });
+
+  it("goes along with every change, also when there is none", async () => {
+    for (const home of ["oak", null, undefined]) {
+      screen.home = home;
+      await apiRequest("POST", "/api/chores", { title: "Bins" });
+      await apiRequest("POST", "/api/chores", new FormData());
+    }
+    expect(sent.map((headers) => headers["X-Home"])).toEqual(["oak", "oak", "none", "none", undefined, undefined]);
+  });
+
+  it("is looked up again when the server says that something has changed, and they hear why if it is another one", async () => {
+    const reason = "Your household has changed since you opened this. Have a look and try again.";
+    const home = new QueryObserver(queryClient, { queryKey: homeKey, queryFn: fetchHome });
+    answers[homeKey[0]] = json({ id: "oak" });
+    const close = home.subscribe(() => {});
+    await vi.waitFor(() => expect(home.getCurrentResult().data).toEqual({ id: "oak" }));
+    // A form that shows what went wrong itself, as most do.
+    const save = async (status: number) => {
+      asked.length = 0;
+      answers["/api/chores"] = () => Promise.resolve(Response.json({ message: reason }, { status }));
+      const options = { mutationFn: () => apiRequest("POST", "/api/chores", {}), meta: { inline: true } };
+      await expect(queryClient.getMutationCache().build(queryClient, options).execute(undefined)).rejects.toThrow(ApiError);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return asked.filter((path) => path === homeKey[0]).length;
+    };
+    expect([await save(400), notice.get()]).toEqual([0, null]);
+    expect([await save(409), notice.get()]).toEqual([1, null]); // still the same home, and the form says it
+    answers[homeKey[0]] = json({ id: "elm" });
+    expect([await save(409), notice.get()]).toEqual([1, reason]); // the form is gone
+    close();
+  });
 });
 
 describe("after moving", () => {
@@ -106,7 +163,7 @@ describe("after moving", () => {
     answers[homeKey[0]] = json({ id: "oak", name: "Oak" });
     answers["/api/expenses"] = json([{ title: "Old bill" }]);
     await Promise.all([queryClient.fetchQuery({ queryKey: ["/api/user"] }), queryClient.fetchQuery({ queryKey: homeKey, queryFn: fetchHome }), queryClient.fetchQuery({ queryKey: ["/api/expenses"] })]);
-    addMessage({ id: "old", createdAt: "2027-01-01T00:00:00Z" } as any);
+    addMessage({ id: "old", householdId: "oak", createdAt: "2027-01-01T00:00:00Z" } as any);
   };
 
   it("nothing of the old home is left, however the change came about", async () => {

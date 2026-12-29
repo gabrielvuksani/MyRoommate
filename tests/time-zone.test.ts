@@ -74,7 +74,7 @@ describe("changing the time zone at home", () => {
     await change(LONDON, ben).expect(403);
     // Also in the very step that saves it, in case that has changed since they asked.
     await expect(storage.changeTimeZone(home.id, ben.id, LONDON)).rejects.toMatchObject({ status: 403 });
-    await expect(storage.changeTimeZone(home.id, cleo.id, LONDON)).rejects.toMatchObject({ status: 404 });
+    await expect(storage.changeTimeZone(home.id, cleo.id, LONDON)).rejects.toMatchObject({ status: 409 });
     expect((await get("households/current")).timeZone).toBe(ZONE);
 
     await change(LONDON).expect(200);

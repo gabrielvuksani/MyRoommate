@@ -83,14 +83,11 @@ export default function AddListing() {
       photos.forEach((photo) => body.append("photos", photo, "photo.jpg"));
       return apiRequest("POST", listingPaths.all, body);
     },
-    onSuccess: () => {
-      void refreshListings();
-      setLocation("/roommates");
-    },
+    onSuccess: () => void refreshListings(),
   });
   const save = () => {
     setTriedToSave(true);
-    if (Object.keys(problems).length === 0 && photos.length > 0) createMutation.mutate();
+    if (Object.keys(problems).length === 0 && photos.length > 0) createMutation.mutate(undefined, { onSuccess: () => setLocation("/roommates") }); // unless they have left this page by then
     else focusFirstProblem();
   };
 

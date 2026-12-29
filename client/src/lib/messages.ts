@@ -3,6 +3,7 @@ import { skipToken, useInfiniteQuery, useQuery, type InfiniteData } from "@tanst
 import { MESSAGE_PAGE } from "@shared/rules";
 import type { MessageDetails, Sent } from "@shared/schema";
 import { apiRequest, queryClient } from "./queryClient";
+import { screen } from "./screen";
 
 type Page = Sent<MessageDetails>[];
 
@@ -39,5 +40,6 @@ export function useMessages() {
 
 /** Shows a message straight away, whether it was sent here or by someone else. One that comes after a move is about the last home. */
 export function addMessage(message: Page[number]) {
+  if (message.householdId !== screen.home) return;
   queryClient.setQueryData<Page>(liveKey, (live = []) => [...live.filter(({ id }) => id !== message.id), message]);
 }

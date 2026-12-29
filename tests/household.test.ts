@@ -54,11 +54,11 @@ describe("leaving a household", () => {
       await leave(admin);
       const { id, inviteCode } = await current(member);
 
-      const refused = await go(member, {}, 409);
+      const refused = await go(member, { isLastOne: false }, 409);
       expect(refused.body.message).toMatch(/deletes the household and everything in it/);
       expect((await current(member)).id).toBe(id);
 
-      await go(member, { confirmDelete: true });
+      await go(member, {});
       await join(late, inviteCode, {}, 404);
     }
   });
@@ -89,41 +89,59 @@ describe("leaving a household", () => {
   });
 });
 
+type Change = ["post" | "patch" | "delete", string, object];
+const seeing = (person: Person, home: string | null, [method, path, body]: Change) => person.agent[method](path).set("X-Home", home ?? "none").send(body);
+const CHANGED = "Your household has changed since you opened this. Have a look and try again.";
+
 describe("saying yes to something that cannot be taken back", () => {
-  /** Everything someone may have been asked on another device, while they were looking at this home, or at none. */
-  const answers = (home: string | null, someone: string, inviteCode: string) => ({
-    leave: ["post", "/api/households/leave", { home, confirmDelete: true }],
-    join: ["post", "/api/households/join", { home, inviteCode, confirmDelete: true }],
-    create: ["post", "/api/households", { home, name: "New", timeZone: "UTC", confirmDelete: true }],
-    delete: ["delete", "/api/households/current", { home }],
-    remove: ["delete", `/api/households/members/${someone}`, { home }],
-    account: ["delete", "/api/user", { home, password: "correct-horse", confirmDelete: true }],
-  }) as const;
+  /** Everything someone may have been asked on another device. */
+  const answers = (someone: string, inviteCode: string, isLastOne = true): Record<string, Change> => ({
+    leave: ["post", "/api/households/leave", { isLastOne }],
+    join: ["post", "/api/households/join", { inviteCode, isLastOne }],
+    create: ["post", "/api/households", { name: "New", timeZone: "UTC", isLastOne }],
+    delete: ["delete", "/api/households/current", {}],
+    remove: ["delete", `/api/households/members/${someone}`, {}],
+    account: ["delete", "/api/user", { password: "correct-horse", isLastOne, debts: [] }],
+  });
 
   it("counts only for the home it was given for", async () => {
     const [ana, ben, cleo] = [await signUp(url, "Ana"), await signUp(url, "Ben"), await signUp(url, "Cleo")];
     const elsewhere = await newHousehold(url, "Dov", "Eve");
     const { id: last } = (await createHome(ana)).body;
     // She has moved into a new home since, alone, and has started to fill it.
-    const { id: now } = (await createHome(ana, { confirmDelete: true })).body;
+    const { id: now } = (await createHome(ana)).body;
     await ana.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Unpack" }).expect(200);
     for (const home of [last, null]) {
-      for (const [name, [method, path, body]] of Object.entries(answers(home, ben.id, elsewhere.household.inviteCode))) {
-        const res = await ana.agent[method](path).send(body);
-        if (home === null && (name === "delete" || name === "remove")) expect(res.status, name).toBe(400);
-        else expect([res.status, res.body.message], `${name} ${home}`).toEqual([409, "Your household has changed since you opened this. Have a look and try again."]);
+      for (const [name, answer] of Object.entries(answers(ben.id, elsewhere.household.inviteCode))) {
+        const res = await seeing(ana, home, answer);
+        expect([res.status, res.body.message], `${name} ${home}`).toEqual([409, CHANGED]);
       }
     }
     expect((await current(ana)).id).toBe(now);
     expect((await ana.agent.get("/api/chores")).body).toHaveLength(1);
 
-    // The same goes for someone who lived nowhere, and was removed or moved out in the meantime.
-    expect((await cleo.agent.post("/api/households/leave").send({ home: now }).expect(409)).body.message).toMatch(/has changed/);
-    // And leaving the home out does not get around it.
-    for (const [method, path, body] of Object.values(answers(now, ben.id, elsewhere.household.inviteCode))) {
-      await ana.agent[method](path).send({ ...body, home: undefined }).expect(400);
+    // The same goes for someone who lived there, and was removed or moved out in the meantime.
+    expect((await seeing(cleo, now, answers("", "").leave).expect(409)).body.message).toBe(CHANGED);
+    // And leaving the home out, or making one up, does not get around it.
+    for (const answer of Object.values(answers(ben.id, elsewhere.household.inviteCode))) {
+      for (const home of ["", "null", "Maple Street"]) await seeing(ana, home, answer).expect(400);
     }
     expect((await current(ana)).id).toBe(now);
+  });
+
+  it("counts only when it is as they were told: the household goes with them, or it stays", async () => {
+    const { admin, member } = await newHousehold(url, "Ana", "Ben");
+    const elsewhere = await newHousehold(url, "Dov", "Eve");
+    const { leave: _leave, delete: _delete, remove: _remove, ...others } = answers("", elsewhere.household.inviteCode);
+    const all = (isLastOne: boolean) => Object.entries(answers("", elsewhere.household.inviteCode, isLastOne)).filter(([name]) => name === "leave" || name in others);
+    const { id } = await current(member);
+    // Ben was the last one when he read it. Since then Ana has joined.
+    for (const [name, answer] of all(true)) expect((await seeing(member, id, answer).expect(409)).body.message, name).toMatch(/not the last one here any more/);
+    await leave(admin);
+    // And the other way round.
+    for (const [name, answer] of all(false)) expect((await seeing(member, id, answer).expect(409)).body.message, name).toMatch(/You are the last one here/);
+    for (const [, [method, path, body]] of all(true)) await seeing(member, id, [method, path, { ...body, isLastOne: undefined }]).expect(400);
+    expect((await current(member)).id).toBe(id);
   });
 
   it("only counts from someone who is still the admin, or still there to be removed", async () => {
@@ -133,22 +151,66 @@ describe("saying yes to something that cannot be taken back", () => {
     // Ana leaves on her laptop and comes back as a member. Her phone still shows the admin's buttons.
     await leave(admin);
     await join(admin, (await current(member)).inviteCode);
-    const { remove, delete: wipe } = answers(household.id, cleo.id, "");
-    for (const [method, path, body] of [remove, wipe]) {
-      expect((await admin.agent[method](path).send(body).expect(409)).body.message).toMatch(/Only an admin/);
+    const { remove, delete: wipe } = answers(cleo.id, "");
+    for (const answer of [remove, wipe]) {
+      expect((await seeing(admin, household.id, answer).expect(409)).body.message).toMatch(/Only an admin/);
     }
     expect((await current(member)).members).toHaveLength(3);
     await leave(cleo);
-    const [method, path, body] = remove;
-    await member.agent[method](path).send(body).expect(409);
+    await seeing(member, household.id, remove).expect(409);
   });
 
   it("disconnects everyone who lived in a deleted home", async () => {
-    const { admin, member, household } = await newHousehold(url, "Ana", "Ben");
+    const { admin, member } = await newHousehold(url, "Ana", "Ben");
     const lines = [admin, member].map(({ cookie }) => connect(port, { Cookie: cookie }));
     await Promise.all(lines.map(({ opened }) => opened));
-    await admin.agent.delete("/api/households/current").send({ home: household.id }).expect(200);
+    await admin.agent.delete("/api/households/current").expect(200);
     expect(await Promise.all(lines.map(({ closed }) => closed))).toEqual([4001, 4001]);
+  });
+});
+
+describe("something typed for one home", () => {
+  it("is never saved in another one, and nothing in another one is changed by it", async () => {
+    const { admin: ana, member: ben, household: oak } = await newHousehold(url, "Ana", "Ben");
+    const elm = await newHousehold(url, "Cleo", "Dov");
+    await join(ben, elm.household.inviteCode);
+    // What is in his new home, where he may change all of it.
+    const chore = (await ben.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Plants" }).expect(200)).body;
+    const event = (await ben.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05" }).expect(200)).body;
+    const { expense } = bill(ben.id, { [ben.id]: 5, [elm.admin.id]: 5 }, { repeats: "monthly" });
+    await ben.agent.post("/api/expenses").send({ expense, splits: [{ userId: ben.id, amount: 5 }, { userId: elm.admin.id, amount: 5 }] }).expect(200);
+    const read = async () => (await Promise.all(["chores", "calendar", "expenses", "messages", "households/current"].map((path) => ben.agent.get(`/api/${path}`)))).map(({ body }) => body);
+    const before = await read();
+    const [{ splits }] = before[2];
+
+    const changes: Change[] = [
+      ["post", "/api/chores", { id: crypto.randomUUID(), title: "Bins" }],
+      ["patch", `/api/chores/${chore.id}`, { status: "done" }],
+      ["delete", `/api/chores/${chore.id}`, { repeats: false }],
+      ["post", "/api/expenses", bill(ben.id, { [ben.id]: 5 })],
+      ["patch", `/api/expenses/${expense.id}`, { repeats: null }],
+      ["delete", `/api/expenses/${expense.id}`, { repeats: true, owed: 500 }],
+      ["patch", `/api/expense-splits/${splits[0].id}`, { settled: true }],
+      ["post", "/api/calendar", { id: crypto.randomUUID(), title: "Party", startDate: "2027-01-06" }],
+      ["delete", `/api/calendar-events/${event.id}`, {}],
+      ["post", "/api/messages", { content: "Meet outside Oak" }],
+      ["patch", "/api/households/current", { name: "Oak Street" }],
+      ["patch", "/api/households/current/time-zone", { timeZone: "Europe/London" }],
+    ];
+    // His laptop wakes up, and still shows the last home, or none.
+    for (const home of [oak.id, null]) {
+      for (const change of changes) {
+        const res = await seeing(ben, home, change);
+        expect([res.status, res.body.message], `${change[0]} ${change[1]}`).toEqual([409, CHANGED]);
+      }
+    }
+    for (const change of changes) await seeing(ben, "", change).expect(400);
+    // Someone who lives nowhere any more hears the same.
+    await leave(ana);
+    for (const change of changes) await seeing(ana, oak.id, change).expect(409);
+    expect(await read()).toEqual(before);
+    // Reading is how the page finds out, so that is not held to it.
+    await ben.agent.get("/api/chores").set("X-Home", oak.id).expect(200);
   });
 });
 

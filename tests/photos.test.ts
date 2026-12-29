@@ -81,6 +81,17 @@ describe("a profile photo", () => {
   });
 });
 
+describe("taking a photo away", () => {
+  it("only counts for the one they were asked about", async () => {
+    const asked = (await upload(ana, jpeg("asked about")).expect(200)).body.profileImageUrl;
+    const newer = (await upload(ana, jpeg("newer")).expect(200)).body.profileImageUrl; // from another device, meanwhile
+    expect((await ana.agent.delete("/api/user/profile-image").send({ photo: asked }).expect(409)).body.message).toMatch(/photo has changed/);
+    await ana.agent.delete("/api/user/profile-image").expect(400);
+    expect((await ana.agent.get("/api/user")).body.profileImageUrl).toBe(newer);
+    await ana.agent.delete("/api/user/profile-image").send({ photo: newer }).expect(200);
+  });
+});
+
 describe("a photo nobody uses any more", () => {
   it("is really removed after it was replaced, taken away, or its account deleted", async () => {
     await upload(ana, jpeg("first")).expect(200);
@@ -88,7 +99,8 @@ describe("a photo nobody uses any more", () => {
     await later(0);
     expect(kept().join()).toMatch(/second/);
     expect(kept().join()).not.toMatch(/first/);
-    expect((await ana.agent.delete("/api/user/profile-image").expect(200)).body.profileImageUrl).toBeNull();
+    const photo = (await ana.agent.get("/api/user")).body.profileImageUrl;
+    expect((await ana.agent.delete("/api/user/profile-image").send({ photo }).expect(200)).body.profileImageUrl).toBeNull();
     await later(0);
     expect(store.files.size).toBe(0);
     await upload(ben, jpeg("Ben")).expect(200);

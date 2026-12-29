@@ -4,17 +4,19 @@ import { Trash2 } from "lucide-react";
 import { showMoney } from "@shared/money";
 import type { Debt } from "@shared/schema";
 import { deleteAccountKey, useAuth } from "@/hooks/use-auth";
-import { useHousehold } from "@/hooks/use-household";
-import { refresh } from "@/lib/live";
-import { queryClient } from "@/lib/queryClient";
+import { fetchHome, type HomeDetails } from "@/lib/home";
+import { ApiError, apiRequest, homeKey, queryClient } from "@/lib/queryClient";
 import { PasswordInput, passwordStyle } from "@/components/auth-card";
 import { ErrorNote } from "@/components/error-note";
 import { Field, focusFirstProblem } from "@/components/field";
-import { LoadFailed, waitingFor } from "@/components/load-state";
+import { LoadFailed, Loading } from "@/components/load-state";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
 const primaryText = { color: "var(--text-primary)" };
 const secondaryText = { color: "var(--text-secondary)" };
+
+/** From the moment it is sent, also before the screen shows it. */
+const isBeingDeleted = () => queryClient.isMutating({ mutationKey: deleteAccountKey }) > 0;
 
 export function DeleteAccount() {
   const { deleteMutation } = useAuth();
@@ -24,7 +26,7 @@ export function DeleteAccount() {
       open={isOpen}
       onOpenChange={(open) => {
         // It cannot be called back once it is on its way, and what went wrong has to be seen.
-        if (queryClient.isMutating({ mutationKey: deleteAccountKey }) > 0) return;
+        if (isBeingDeleted()) return;
         setIsOpen(open);
         deleteMutation.reset();
       }}
@@ -36,36 +38,58 @@ export function DeleteAccount() {
         <Trash2 size={20} aria-hidden />
         Delete my account
       </DialogTrigger>
-      <DialogContent role="alertdialog" hideClose={deleteMutation.isPending} className="p-6 max-h-[90dvh] overflow-y-auto">
+      <DialogContent
+        role="alertdialog"
+        hideClose={deleteMutation.isPending}
+        className="p-6 max-h-[90dvh] overflow-y-auto"
+        onOpenAutoFocus={(event) => {
+          // While it loads there is only the button that closes it, and Enter would press that.
+          event.preventDefault();
+          (event.currentTarget as HTMLElement).focus();
+        }}
+      >
         <Question />
       </DialogContent>
     </Dialog>
   );
 }
 
+/** Everything the question depends on. */
+interface Told {
+  home: HomeDetails | null;
+  debts: Debt[];
+}
+
+async function lookUp(): Promise<Told> {
+  const [home, debts] = await Promise.all([
+    queryClient.fetchQuery<HomeDetails | null>({ queryKey: homeKey, queryFn: fetchHome }),
+    apiRequest("GET", "/api/user/debts").then((res) => res.json()),
+  ]);
+  return { home, debts };
+}
+
 function Question() {
   const { user, deleteMutation } = useAuth();
-  const household = useHousehold().data;
-  // Never from the last time this was open, and not after a failed refresh either.
-  const debtsQuery = useQuery<Debt[]>({ queryKey: ["/api/user/debts"], gcTime: 0 });
-  const waiting = debtsQuery.isError
-    ? <LoadFailed what="what is still owed" error={debtsQuery.error} onRetry={() => void debtsQuery.refetch()} />
-    : waitingFor("what is still owed", debtsQuery);
+  // Looked up when it opens, and then it stays as it was read. Only the server saying that it has changed asks again.
+  const toldQuery = useQuery({ queryKey: ["what-deleting-does"], queryFn: lookUp, gcTime: 0, staleTime: "static" });
   const [password, setPassword] = useState("");
   const [isEmpty, setIsEmpty] = useState(false);
-  const isLastOne = household?.members.length === 1;
-  const isAdmin = household?.members.some((member) => member.userId === user!.id && member.role === "admin");
+  const told = toldQuery.isFetching || toldQuery.isError ? undefined : toldQuery.data;
+  const isLastOne = told?.home?.members.length === 1;
+  const isAdmin = told?.home?.members.some((member) => member.userId === user!.id && member.role === "admin");
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
+    if (!told || isBeingDeleted()) return;
     setIsEmpty(!password);
     if (!password) return focusFirstProblem();
+    const debts = told.debts.map(({ user: { id: userId }, owesYou, youOwe }) => ({ userId, owesYou, youOwe }));
     deleteMutation.mutate(
-      { password, home: household?.id ?? null, confirmDelete: isLastOne || undefined },
-      // Someone may have moved meanwhile, so this may have to say something else now.
-      { onError: () => refresh("members") },
+      { password, isLastOne, debts },
+      { onError: (error) => void (error instanceof ApiError && error.status === 409 && toldQuery.refetch()) },
     );
   };
+  const problem = deleteMutation.isError && <ErrorNote>{deleteMutation.error.message}</ErrorNote>;
 
   return (
     <>
@@ -73,15 +97,21 @@ function Question() {
         <DialogTitle className="text-xl font-bold leading-snug" style={primaryText}>Delete your account?</DialogTitle>
         <DialogDescription style={secondaryText}>
           Your profile, listings and photos are deleted.{" "}
-          {isLastOne
-            ? `You are the last one in “${household!.name}”, so the household and everything in it is deleted too.`
-            : "Bills and messages you shared stay with your household, marked Former member."}
+          {told &&
+            (isLastOne
+              ? `You are the last one in “${told.home!.name}”, so the household and everything in it is deleted too.`
+              : "Bills and messages you shared stay with your household, marked Former member.")}
           {isAdmin && !isLastOne && " Whoever has lived there longest becomes the admin."} This cannot be undone.
         </DialogDescription>
       </DialogHeader>
-      {waiting ? <div className="mt-4">{waiting}</div> : (
+      {!told ? (
+        <div className="mt-4 space-y-4">
+          {problem}
+          {toldQuery.isFetching ? <Loading /> : <LoadFailed what="what is still owed" error={toldQuery.error} onRetry={() => void toldQuery.refetch()} />}
+        </div>
+      ) : (
         <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-4">
-          <Debts debts={debtsQuery.data!} />
+          <Debts debts={told.debts} />
           <PasswordInput>
             {(type) => (
               <Field label="Your password" error={isEmpty && "Enter your password"}>
@@ -104,7 +134,7 @@ function Question() {
               </Field>
             )}
           </PasswordInput>
-          {deleteMutation.isError && <ErrorNote>{deleteMutation.error.message}</ErrorNote>}
+          {problem}
           {deleteMutation.isPending ? (
             <p role="status" className="min-h-12 flex items-center justify-center font-semibold" style={primaryText}>Deleting your account…</p>
           ) : (
@@ -116,11 +146,7 @@ function Question() {
               >
                 Keep it
               </DialogClose>
-              <button
-                type="submit"
-                disabled={debtsQuery.isFetching}
-                className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold text-white bg-red-700 disabled:opacity-60"
-              >
+              <button type="submit" className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold text-white bg-red-700">
                 Delete account
               </button>
             </div>

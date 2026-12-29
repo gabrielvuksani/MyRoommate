@@ -4,7 +4,7 @@ import { db } from "../server/db";
 import * as pushService from "../server/deliver";
 import { tick } from "../server/timer";
 import { expenses, reminders } from "../shared/schema";
-import { addDevice, bill, connect, join, leave, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
+import { addDevice, bill, connect, deleteBill, join, leave, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -123,7 +123,7 @@ describe("saving a draft again", () => {
     // The same draft is still the same, in whatever order the shares come.
     await ana.agent.post("/api/expenses").send({ ...draft, splits: draft.splits.toReversed() }).expect(200);
     // And once that one is gone, there is room for the corrected one.
-    await ben.agent.delete(`/api/expenses/${draft.expense.id}`).send({ repeats: false }).expect(200);
+    await deleteBill(ben, draft.expense.id);
     await ana.agent.post("/api/expenses").send(corrected).expect(200);
     expect(await bills(ben)).toEqual([expect.objectContaining({ amount: "130.00", notes: "And the cake" })]);
   });
@@ -185,6 +185,24 @@ describe("an even split", () => {
     await ana.agent.post("/api/expenses").send(bill(ana.id, { [ben.id]: "0.01", [ana.id]: 0 }, { splitType: "equal" })).expect(200);
     const [odd] = (await bills(ana)).filter(({ amount }: any) => amount === "0.01");
     expect(Object.fromEntries(odd.splits.map((split: any) => [split.userId, split.amount]))).toEqual({ [ana.id]: "0.01", [ben.id]: "0.00" });
+  });
+});
+
+describe("deleting a bill", () => {
+  it("only counts for what they were told is still owed", async () => {
+    const { expense, splits } = bill(ana.id, { [ana.id]: 20, [ben.id]: "20.50" });
+    await ana.agent.post("/api/expenses").send({ expense, splits }).expect(200);
+    const [{ splits: saved }] = await bills(ana);
+    const his = saved.find((split: any) => split.userId === ben.id).id;
+    const settle = (settled: boolean) => ben.agent.patch(`/api/expense-splits/${his}`).send({ settled }).expect(200);
+    await settle(true); // while she reads that $20.50 is still owed
+    expect((await deleteBill(ana, expense.id, { owed: 2050 }, 409)).body.message).toMatch(/still owed on this bill has changed/);
+    await settle(false); // and the other way round
+    await deleteBill(ana, expense.id, { owed: 0 }, 409);
+    await deleteBill(ana, expense.id, { owed: undefined }, 400);
+    expect(await bills(ana)).toHaveLength(1);
+    await deleteBill(ana, expense.id, { owed: 2050 });
+    expect(await bills(ana)).toEqual([]);
   });
 });
 

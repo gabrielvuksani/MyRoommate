@@ -83,14 +83,11 @@ export function AddChore() {
         // One that was typed but not added yet still counts.
         subtasks: [...chore.subtasks, subtask.trim()].filter(Boolean),
       }),
-    onSuccess: () => {
-      refresh("chores");
-      setLocation("/chores");
-    },
+    onSuccess: () => refresh("chores"),
   });
   const save = () => {
     setTriedToSave(true);
-    if (chore.title.trim() && chore.assignedTo && isDay(chore.dueDate)) createMutation.mutate();
+    if (chore.title.trim() && chore.assignedTo && isDay(chore.dueDate)) createMutation.mutate(undefined, { onSuccess: () => setLocation("/chores") }); // unless they have left this page by then
     else focusFirstProblem();
   };
   const addSubtask = () => {

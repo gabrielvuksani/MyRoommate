@@ -8,13 +8,14 @@ import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
 import { z } from "zod";
 import {
-  forgotPasswordSchema, loginSchema, moveSchema, registerSchema, resetPasswordSchema, updateUserSchema, type Account, type SessionUser,
+  deleteAccountSchema, deletePhotoSchema, forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema, updateUserSchema,
+  type Account, type SessionUser,
 } from "@shared/schema";
 import { config } from "./config";
 import { sendEmail } from "./email";
 import { HttpError } from "./errors";
-import { found, isAuthenticated, route } from "./http";
-import { movedOut } from "./news";
+import { found, homeOnScreen, isAuthenticated, route } from "./http";
+import { billAdded, movedOut } from "./news";
 import { announce, disconnectSession, disconnectUser } from "./realtime";
 import { storage } from "./storage";
 import { photoAddress, storesPhotos, uploadPhoto } from "./supabase";
@@ -221,10 +222,16 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
   }));
 
   app.delete("/api/user", signInLimit, isAuthenticated, route(async (req, res) => {
-    const { password, ...move } = moveSchema.extend({ password: z.string().min(1, "Enter your password") }).parse(req.body);
+    const { password, isLastOne, debts } = deleteAccountSchema.parse(req.body);
+    const home = homeOnScreen(req);
     const user = found(await storage.getUser(req.user!.id), "User");
     if (!(await comparePasswords(password, user.password))) throw new HttpError(403, "That is not your password");
-    movedOut(user.id, await storage.deleteAccount(user.id, move));
+    const { moved, addedBills } = await storage.deleteAccount(user.id, { home, isLastOne }, debts);
+    if (!moved) {
+      for (const bill of addedBills) billAdded(bill);
+      throw new HttpError(409, "What is still owed has changed since you opened this. Have a look and try again.");
+    }
+    movedOut(user.id, moved);
     await signOut(req);
     res.json({ success: true });
   }));
@@ -266,7 +273,8 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
   }));
 
   app.delete("/api/user/profile-image", isAuthenticated, route(async (req, res) => {
-    const updated = found(await storage.setProfilePhoto(req.user!.id, null), "User");
+    const { photo } = deletePhotoSchema.parse(req.body);
+    const updated = found(await storage.setProfilePhoto(req.user!.id, null, photo), "User");
     await announceMe(updated.id);
     res.json(toSessionUser(updated));
   }));

@@ -4,6 +4,8 @@ import { z } from "zod";
 import {
   changeTimeZoneSchema,
   createExpenseRequestSchema,
+  deleteChoreSchema,
+  deleteExpenseSchema,
   insertCalendarEventSchema,
   insertChoreSchema,
   insertHouseholdSchema,
@@ -17,7 +19,7 @@ import {
 } from "@shared/schema";
 import { isPlainlyPrivate } from "./addresses";
 import { HttpError } from "./errors";
-import { found, isAuthenticated, requireHousehold, route } from "./http";
+import { found, homeOnScreen, isAuthenticated, requireHousehold, route } from "./http";
 import { billAdded, movedOut } from "./news";
 import { pushPublicKey, pushToHousehold, pushToUser, testDevice } from "./push";
 import { announce, broadcast, disconnectUser } from "./realtime";
@@ -44,24 +46,27 @@ const byPerson = { keyGenerator: (req: Request) => req.user!.id };
 const subscribeLimit = limitTo(60, byPerson);
 const testLimit = limitTo(10, byPerson);
 
+/** What someone said yes to before they leave a home, whichever way. */
+const moveFrom = (req: Request) => ({ home: homeOnScreen(req), ...moveSchema.parse(req.body) });
+
 export function registerRoutes(app: Express) {
   // Households
   app.post("/api/households", isAuthenticated, route(async (req, res) => {
-    const { household, moved } = await storage.createHousehold(insertHouseholdSchema.parse(req.body), req.user!.id, moveSchema.parse(req.body));
+    const { household, moved } = await storage.createHousehold(insertHouseholdSchema.parse(req.body), req.user!.id, moveFrom(req));
     movedOut(req.user!.id, moved);
     res.json(household);
   }));
 
   app.post("/api/households/join", joinLimit, isAuthenticated, route(async (req, res) => {
     const { inviteCode } = z.object({ inviteCode: z.string().trim().min(1, "Invite code is required") }).parse(req.body);
-    const { household, moved } = await storage.joinHousehold(inviteCode.toUpperCase(), req.user!.id, moveSchema.parse(req.body));
+    const { household, moved } = await storage.joinHousehold(inviteCode.toUpperCase(), req.user!.id, moveFrom(req));
     movedOut(req.user!.id, moved);
     announce(household.id, "members");
     res.json(household);
   }));
 
   app.post("/api/households/leave", isAuthenticated, route(async (req, res) => {
-    movedOut(req.user!.id, await storage.leaveHousehold(req.user!.id, moveSchema.parse(req.body)));
+    movedOut(req.user!.id, await storage.leaveHousehold(req.user!.id, moveFrom(req)));
     res.json({ success: true });
   }));
 
@@ -87,32 +92,26 @@ export function registerRoutes(app: Express) {
     res.json(changed.household);
   }));
 
-  const atHome = z.object({ home: moveSchema.shape.home.unwrap() });
-
   app.delete("/api/households/current", isAuthenticated, route(async (req, res) => {
-    const { home } = atHome.parse(req.body);
-    for (const userId of await storage.deleteHousehold(home, req.user!.id)) disconnectUser(userId);
+    const { household } = await requireHousehold(req);
+    for (const userId of await storage.deleteHousehold(household.id, req.user!.id)) disconnectUser(userId);
     res.json({ success: true });
   }));
 
   app.delete("/api/households/members/:userId", isAuthenticated, route(async (req, res) => {
     const targetId = req.params.userId;
-    const { home } = atHome.parse(req.body);
+    const { household } = await requireHousehold(req);
     if (targetId === req.user!.id) throw new HttpError(400, "You cannot remove yourself from the household");
-    movedOut(targetId, await storage.removeMember(home, req.user!.id, targetId));
-    const name = (await storage.getUserHousehold(req.user!.id))?.household.name ?? "the household";
-    void pushToUser(home, targetId, {
+    movedOut(targetId, await storage.removeMember(household.id, req.user!.id, targetId));
+    void pushToUser(household.id, targetId, {
       title: "Removed from household",
-      body: `${req.user!.firstName || "An admin"} removed you from ${name}`,
+      body: `${req.user!.firstName || "An admin"} removed you from ${household.name}`,
       kind: "household",
-      about: ["removed", home],
+      about: ["removed", household.id],
       url: "/",
     });
     res.json({ success: true });
   }));
-
-  // Whether what is being deleted was shown as repeating. By now a newer one may have taken that over.
-  const shown = z.object({ repeats: z.boolean("Refresh the app and try again") });
 
   // Chores
   app.get("/api/chores", isAuthenticated, route(async (req, res) => {
@@ -161,7 +160,7 @@ export function registerRoutes(app: Express) {
   app.delete("/api/chores/:id", isAuthenticated, route(async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { household } = await requireHousehold(req);
-    found(await storage.deleteChore(household.id, req.user!.id, id, shown.parse(req.body).repeats), "Chore");
+    found(await storage.deleteChore(household.id, req.user!.id, id, deleteChoreSchema.parse(req.body).repeats), "Chore");
     announce(household.id, "chores");
     res.json({ success: true });
   }));
@@ -193,7 +192,7 @@ export function registerRoutes(app: Express) {
   app.delete("/api/expenses/:id", isAuthenticated, route(async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { household } = await requireHousehold(req);
-    found(await storage.deleteExpense(household.id, req.user!.id, id, shown.parse(req.body).repeats), "Expense");
+    found(await storage.deleteExpense(household.id, req.user!.id, id, deleteExpenseSchema.parse(req.body)), "Expense");
     announce(household.id, "bills");
     res.json({ success: true });
   }));

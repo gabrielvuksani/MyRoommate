@@ -6,7 +6,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { db } from "../server/db";
 import { storage } from "../server/storage";
 import * as schema from "../shared/schema";
-import { addDevice, bill, connect, deleteAccount, join, leave, moveIn, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
+import { addDays, dayOf } from "../shared/dates";
+import { addDevice, bill, connect, debtsOf, deleteAccount, join, leave, moveIn, newHousehold, removeMember, settle, signUp, startApp, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -98,6 +99,45 @@ describe("deleting an account", () => {
     expect(await debts(ana)).toMatchObject({ "Former member": [1001, 300] });
   });
 
+  it("only counts for the debts they were shown, and a bill that was due by then stays", async () => {
+    const today = dayOf(new Date(), ZONE);
+    const rent = bill(ana.id, { [ana.id]: 20, [ben.id]: 20 }, { title: "Rent", date: today, repeats: "weekly" });
+    await ana.agent.post("/api/expenses").send(rent).expect(200);
+    const read = await debtsOf(ben);
+    expect(read).toEqual([{ userId: ana.id, owesYou: 0, youOwe: 2000 }]);
+    // The next one comes due while he looks at the question, before the timer gets to it.
+    await db.update(schema.expenses).set({ date: addDays(today, -9), repeatsFrom: addDays(today, -9), nextOn: addDays(today, -2) });
+    const line = connect(port, { Cookie: ana.cookie });
+    await line.opened;
+    expect((await deleteAccount(ben, { debts: read }, 409)).body.message).toMatch(/still owed has changed/);
+    expect((await get(ben, "user")).email).toBe(ben.email);
+    expect((await get(ben, "households/current")).members).toHaveLength(3);
+    expect((await get(ana, "expenses")).map((one: any) => [one.date, !!one.nextOn]).sort()).toEqual([[addDays(today, -9), false], [addDays(today, -2), true]]);
+    await settle();
+    expect(line.received).toContainEqual({ type: "changed", what: "bills" });
+    line.socket.close();
+
+    // Each of these is not what is owed. The order does not matter.
+    await cleo.agent.post("/api/expenses").send(bill(cleo.id, { [ben.id]: 1 })).expect(200);
+    const now = await debtsOf(ben);
+    expect(now).toHaveLength(2);
+    const [first, second] = now;
+    for (const wrong of [[], [first], [first, { ...second, youOwe: second.youOwe + 1 }], [first, { ...second, owesYou: 1 }], [first, { ...second, userId: "someone" }], [...now, second]]) {
+      await deleteAccount(ben, { debts: wrong }, 409);
+    }
+    await deleteAccount(ben, { debts: undefined }, 400);
+    await deleteAccount(ben, { debts: now.toReversed() });
+    expect(await get(ana, "balance")).toEqual({ owedToYouCents: 4000, youOweCents: 0 });
+  });
+
+  it("looks at the debts of someone without a home too, and keeps the note that they were removed", async () => {
+    await ana.agent.post("/api/expenses").send(bill(ana.id, { [ben.id]: 5 })).expect(200);
+    await removeMember(ana, ben);
+    await deleteAccount(ben, { debts: [] }, 409);
+    expect((await get(ben, "user")).wasKickedFromHousehold).toBe(true);
+    await deleteAccount(ben);
+  });
+
   it("needs the right password", async () => {
     expect((await deleteAccount(ben, { password: "wrong-password" }, 403)).body.message).toBe("That is not your password");
     await deleteAccount(ben, { password: undefined }, 400);
@@ -123,9 +163,9 @@ describe("deleting an account", () => {
     const { admin, member } = await newHousehold(url, "Eve", "Finn");
     await admin.agent.post("/api/expenses").send(bill(admin.id, { [member.id]: 5 })).expect(200);
     await deleteAccount(admin);
-    expect((await deleteAccount(member, {}, 409)).body.message).toMatch(/deletes the household and everything in it/);
+    expect((await deleteAccount(member, { isLastOne: false }, 409)).body.message).toMatch(/deletes the household and everything in it/);
     expect((await get(member, "user")).email).toBe(member.email);
-    await deleteAccount(member, { confirmDelete: true });
+    await deleteAccount(member);
     expect(await db.select().from(schema.expenses)).not.toContainEqual(expect.objectContaining({ paidBy: admin.id }));
   });
 
@@ -144,7 +184,7 @@ describe("deleting an account", () => {
     const listing = { title: "Room", rent: 1, location: "x", city: "y", availableFrom: new Date(), roomType: "private", housingType: "house", contactInfo: ben.email } as const;
     await expect(storage.createRoommateListing(ben.id, listing as any, [])).rejects.toThrow(/sign in again/);
     await expect(storage.savePushSubscription(ben.id, { endpoint: "https://push.example/late", keys: { p256dh: "k", auth: "a" }, kinds: [] })).rejects.toThrow(/sign in again/);
-    await expect(storage.createHousehold({ name: "Late", timeZone: "UTC" }, ben.id, { home: null })).rejects.toThrow(/sign in again/);
+    await expect(storage.createHousehold({ name: "Late", timeZone: "UTC" }, ben.id, { home: null, isLastOne: false })).rejects.toThrow(/sign in again/);
     expect(await storage.updateUser(ben.id, { firstName: "Ben" })).toBeUndefined();
     expect(await storage.setProfilePhoto(ben.id, "https://photos.example/late.jpg")).toBeUndefined();
     expect(await storage.createPasswordReset(ben.email, "late", new Date())).toBeUndefined();

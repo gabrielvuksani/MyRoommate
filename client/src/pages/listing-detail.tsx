@@ -84,10 +84,7 @@ function Details({ listing }: { listing: Listing }) {
   const [, setLocation] = useLocation();
   const removeMutation = useMutation({
     mutationFn: () => apiRequest("DELETE", listingPaths.one(listing.id)),
-    onSuccess: () => {
-      setLocation("/roommates");
-      void refreshListings();
-    },
+    onSuccess: () => void refreshListings(),
   });
 
   const about: [LucideIcon, string][] = [];
@@ -173,7 +170,7 @@ function Details({ listing }: { listing: Listing }) {
               title={`Remove “${listing.title}”?`}
               description="The listing and its photos are deleted. People with the link can no longer open it."
               action="Remove listing"
-              onConfirm={() => removeMutation.mutate()}
+              onConfirm={() => removeMutation.mutate(undefined, { onSuccess: () => setLocation("/roommates") })}
             />
           ) : (
             listing.contactInfo && (

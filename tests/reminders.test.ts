@@ -31,7 +31,7 @@ afterAll(() => server.close());
 beforeEach(async () => {
   itIsNow("2027-01-04");
   const { inviteCode } = await moveIn(ana, ben);
-  await join(cleo, inviteCode, { confirmDelete: true });
+  await join(cleo, inviteCode);
   await Promise.all([ana, ben, cleo].map((person) => addDevice(person)));
   send.mockReset().mockResolvedValue(201);
 });

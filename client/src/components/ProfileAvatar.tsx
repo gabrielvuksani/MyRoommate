@@ -55,10 +55,10 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
   const ButtonIcon = hasPhotoOptions ? Camera : Palette;
 
   const change = useMutation({
-    mutationFn: async (next: { photo: File | null } | { color: string }) => {
+    mutationFn: async (next: { color: string } | { upload: File } | { remove: string }) => {
       if ("color" in next) return apiRequest("PATCH", "/api/user", { profileColor: next.color });
-      if (!next.photo) return apiRequest("DELETE", "/api/user/profile-image");
-      return uploadAvatar(await shrinkAvatar(next.photo));
+      if ("remove" in next) return apiRequest("DELETE", "/api/user/profile-image", { photo: next.remove });
+      return uploadAvatar(await shrinkAvatar(next.upload));
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/user"] });
@@ -103,7 +103,7 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
                     onChange={(event) => {
                       const photo = event.target.files?.[0];
                       event.target.value = "";
-                      if (photo) change.mutate({ photo });
+                      if (photo) change.mutate({ upload: photo });
                     }}
                   />
                   <Upload className="w-4 h-4 mr-2" aria-hidden />
@@ -121,7 +121,7 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
                   title="Remove your photo?"
                   description="Your initials show instead."
                   action="Remove photo"
-                  onConfirm={() => change.mutate({ photo: null })}
+                  onConfirm={() => change.mutate({ remove: user.profileImageUrl! })}
                 />
               )}
               <button type="button" className={menuItem} style={menuItemStyle} onClick={() => setMenu("colors")}>

@@ -8,7 +8,7 @@ import { expenseCategories } from "@/lib/categories";
 import { writeDate } from "@/lib/dates";
 import { formatShortName } from "@/lib/nameUtils";
 import { refresh } from "@/lib/live";
-import { ApiError, apiRequest } from "@/lib/queryClient";
+import { apiRequest } from "@/lib/queryClient";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
 import BackButton from "@/components/back-button";
 import { Choice } from "@/components/choice";
@@ -106,19 +106,12 @@ export default function AddExpense() {
           .map(({ userId }, i) => ({ userId, amount: formatCents(amounts[i]) }))
           .filter((_, i) => draft.splitType === "equal" || amounts[i] > 0),
       }),
-    onSuccess: () => {
-      refresh("bills");
-      setLocation("/expenses");
-    },
-    onError: (error) => {
-      // Someone joined or left while this was being filled in.
-      if (error instanceof ApiError && error.status === 409) refresh("members");
-    },
+    onSuccess: () => refresh("bills"),
   });
 
   const save = () => {
     setTriedToSave(true);
-    if (draft.title.trim() && isDay(draft.date) && draft.paidBy && shares) createMutation.mutate(shares);
+    if (draft.title.trim() && isDay(draft.date) && draft.paidBy && shares) createMutation.mutate(shares, { onSuccess: () => setLocation("/expenses") }); // unless they have left this page by then
     else focusFirstProblem();
   };
 

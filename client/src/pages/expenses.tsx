@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { DollarSign, Plus } from "lucide-react";
 import { useLocation } from "wouter";
-import type { ExpenseDetails, Sent } from "@shared/schema";
+import type { DeleteExpenseRequest, ExpenseDetails, Sent } from "@shared/schema";
 import { isSettled, totalsFor } from "@shared/money";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
@@ -35,12 +35,12 @@ export default function Expenses() {
   const waiting = waitingFor("your bills", expensesQuery, householdQuery);
 
   const deleteMutation = useMutation({
-    mutationFn: ({ id, repeats }: { id: string; repeats: boolean }) => apiRequest("DELETE", `/api/expenses/${id}`, { repeats }),
-    onSettled: () => refresh("bills"), // also when a newer bill repeats by now
+    mutationFn: ({ id, ...told }: { id: string } & DeleteExpenseRequest) => apiRequest("DELETE", `/api/expenses/${id}`, told),
+    onSettled: () => refresh("bills"), // also when someone else was first
   });
   const stopMutation = useMutation({
     mutationFn: (id: string) => apiRequest("PATCH", `/api/expenses/${id}`, { repeats: null }),
-    onSettled: () => refresh("bills"), // also when a newer bill repeats by now
+    onSettled: () => refresh("bills"), // also when someone else was first
   });
   const settleMutation = useMutation({
     mutationFn: ({ splitId, settled }: { splitId: string; settled: boolean }) =>

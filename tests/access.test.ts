@@ -53,7 +53,7 @@ describe("other households", () => {
     await stranger.delete(`/api/chores/${chore.id}`).send({ repeats: false }).expect(404);
     await stranger.delete(`/api/calendar-events/${event.id}`).expect(404);
     await stranger.patch(`/api/expense-splits/${expense.splits[0].id}`).send({ settled: true }).expect(404);
-    await stranger.delete(`/api/expenses/${expense.id}`).send({ repeats: false }).expect(404);
+    await stranger.delete(`/api/expenses/${expense.id}`).send({ repeats: false, owed: 4000 }).expect(404);
 
     expect((await us.get("/api/chores")).body.find((c: any) => c.id === chore.id).title).toBe("Bins");
     expect((await us.get("/api/calendar")).body.some((e: any) => e.id === event.id)).toBe(true);

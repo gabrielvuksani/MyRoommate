@@ -3,6 +3,7 @@ import request from "supertest";
 import { WebSocket } from "ws";
 import { createApp } from "../server/app";
 import { createSessionStore } from "../server/db";
+import { owedOn } from "../shared/money";
 
 export async function startApp() {
   const { server } = createApp({ sessionStore: createSessionStore() });
@@ -27,36 +28,76 @@ export async function signUp(url: string, firstName: string) {
     .post("/api/register")
     .send({ email, password: "correct-horse", firstName, lastName: "Tester" })
     .expect(201);
+  agent.set("X-Home", "none");
   const cookie = res.headers["set-cookie"][0].split(";")[0];
   return { agent, cookie, email, id: res.body.id as string };
 }
 
 export type Person = Awaited<ReturnType<typeof signUp>>;
 
-/** The home on someone's screen, or null. The app sends it along with everything that moves them. */
-export async function homeOf({ agent }: Person): Promise<string | null> {
-  const { status, body } = await agent.get("/api/households/current");
-  return status === 200 ? body.id : null;
+/** Puts a home on someone's screen, or none. The app says which one with every change. */
+export function shows(person: Person, home: string | null) {
+  person.agent.set("X-Home", home ?? "none");
+  return home;
 }
 
-// Every way to move, as the app does it. The last thing is the answer it should get.
-export const createHome = async (person: Person, more: object = {}, status = 200) =>
-  person.agent.post("/api/households").send({ name: "Maple Street", timeZone: ZONE, home: await homeOf(person), ...more }).expect(status);
-export const join = async (person: Person, inviteCode: string, more: object = {}, status = 200) =>
-  person.agent.post("/api/households/join").set("X-Forwarded-For", newAddress()).send({ inviteCode, home: await homeOf(person), ...more }).expect(status);
-export const leave = async (person: Person, more: object = {}, status = 200) =>
-  person.agent.post("/api/households/leave").send({ home: await homeOf(person), ...more }).expect(status);
-export const removeMember = async (admin: Person, member: Person, status = 200) =>
-  admin.agent.delete(`/api/households/members/${member.id}`).send({ home: await homeOf(admin) }).expect(status);
-export const deleteHome = async (person: Person, status = 200) =>
-  person.agent.delete("/api/households/current").send({ home: await homeOf(person) }).expect(status);
-export const deleteAccount = async (person: Person, more: object = {}, status = 200) =>
-  person.agent.delete("/api/user").send({ password: "correct-horse", home: await homeOf(person), ...more }).expect(status);
+/** Has someone's app look up where they live, as it does when it starts and after news. Says what a question about moving would say. */
+export async function look(person: Person): Promise<{ home: string | null; isLastOne: boolean }> {
+  const { status, body } = await person.agent.get("/api/households/current");
+  return { home: shows(person, status === 200 ? body.id : null), isLastOne: status === 200 && body.members.length === 1 };
+}
+export const homeOf = async (person: Person) => (await look(person)).home;
+/** What the question about deleting an account says is still owed. */
+export const debtsOf = async ({ agent }: Person) =>
+  ((await agent.get("/api/user/debts").expect(200)).body as any[]).map(({ user, owesYou, youOwe }) => ({ userId: user.id, owesYou, youOwe }));
+
+// Every way to move, as the app does it: with what is true, unless a test says otherwise. The last thing is the answer
+// it should get. Afterwards the app of whoever did it looks again.
+export const createHome = async (person: Person, more: object = {}, status = 200) => {
+  const { isLastOne } = await look(person);
+  const res = await person.agent.post("/api/households").send({ name: "Maple Street", timeZone: ZONE, isLastOne, ...more }).expect(status);
+  await look(person);
+  return res;
+};
+export const join = async (person: Person, inviteCode: string, more: object = {}, status = 200) => {
+  const { isLastOne } = await look(person);
+  const res = await person.agent.post("/api/households/join").set("X-Forwarded-For", newAddress()).send({ inviteCode, isLastOne, ...more }).expect(status);
+  await look(person);
+  return res;
+};
+export const leave = async (person: Person, more: object = {}, status = 200) => {
+  const { isLastOne } = await look(person);
+  const res = await person.agent.post("/api/households/leave").send({ isLastOne, ...more }).expect(status);
+  await look(person);
+  return res;
+};
+export const removeMember = async (admin: Person, member: Person, status = 200) => {
+  await look(admin);
+  const res = await admin.agent.delete(`/api/households/members/${member.id}`).expect(status);
+  await look(member);
+  return res;
+};
+export const deleteHome = async (person: Person, status = 200) => {
+  await look(person);
+  const res = await person.agent.delete("/api/households/current").expect(status);
+  await look(person);
+  return res;
+};
+export const deleteAccount = async (person: Person, more: object = {}, status = 200) => {
+  const [{ isLastOne }, debts] = [await look(person), await debtsOf(person)];
+  return person.agent.delete("/api/user").send({ password: "correct-horse", isLastOne, debts, ...more }).expect(status);
+};
+
+/** Deletes a bill after reading the question about it, unless a test says that it said something else. */
+export async function deleteBill({ agent }: Person, id: string, shown: object = {}, status = 200) {
+  const found = ((await agent.get("/api/expenses").expect(200)).body as any[]).find((one) => one.id === id);
+  return agent.delete(`/api/expenses/${id}`).send({ repeats: !!found?.nextOn, owed: found ? owedOn(found) : 0, ...shown }).expect(status);
+}
 
 /** Moves two people into a new home, wherever they lived before. */
 export async function moveIn(admin: Person, member: Person): Promise<{ id: string; inviteCode: string }> {
-  const { body } = await createHome(admin, { confirmDelete: true });
-  await join(member, body.inviteCode, { confirmDelete: true });
+  const { body } = await createHome(admin);
+  await join(member, body.inviteCode);
   return body;
 }
 

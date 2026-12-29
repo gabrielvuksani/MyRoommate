@@ -1,5 +1,7 @@
 import { MutationCache, QueryClient, type QueryFunction } from "@tanstack/react-query";
+import { HOME_HEADER, NO_HOME } from "@shared/rules";
 import { notice } from "./notice";
+import { screen } from "./screen";
 
 /** What went wrong, in words for the screen. Status 0 means no answer at all. */
 export class ApiError extends Error {
@@ -20,10 +22,14 @@ async function send(url: string, init?: RequestInit): Promise<Response> {
   throw new ApiError(res.status, body?.message ?? "Something went wrong. Please try again.");
 }
 
-/** Sends JSON, or a FormData as it is. Throws an ApiError unless it worked. */
+/**
+ * Sends JSON, or a FormData as it is. Throws an ApiError unless it worked. It says which home is on the screen,
+ * so the server never changes anything in another one.
+ */
 export function apiRequest(method: string, url: string, data?: unknown): Promise<Response> {
-  if (data === undefined || data instanceof FormData) return send(url, { method, body: data });
-  return send(url, { method, body: JSON.stringify(data), headers: { "Content-Type": "application/json" } });
+  const headers: Record<string, string> = screen.home === undefined ? {} : { [HOME_HEADER]: screen.home ?? NO_HOME };
+  if (data === undefined || data instanceof FormData) return send(url, { method, headers, body: data });
+  return send(url, { method, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(data) });
 }
 
 const fetchJson: QueryFunction<any> = async ({ queryKey }) => (await send(queryKey[0] as string)).json();
@@ -38,11 +44,23 @@ export const nullOn = (status: number): QueryFunction<any> => async (context) =>
   }
 };
 
+export const homeKey = ["/api/households/current"];
+
+/** Something on the screen is not true any more, so all of it is looked up again. */
+async function catchUp(reason: string) {
+  const before = screen.home;
+  await queryClient.invalidateQueries();
+  // They live somewhere else now. The pages started afresh, so whoever asked is not there to say why.
+  const home = queryClient.getQueryData<{ id: string } | null>(homeKey);
+  if ((home?.id ?? null) !== before) notice.show(reason);
+}
+
 export const queryClient = new QueryClient({
   // A save that fails always says so. Forms that show the message themselves set meta.inline.
   mutationCache: new MutationCache({
     onError: (error, _variables, _result, mutation) => {
       if (!mutation.meta?.inline) notice.show(error.message);
+      if (error instanceof ApiError && error.status === 409) void catchUp(error.message);
     },
     onSuccess: () => notice.clear(),
   }),
