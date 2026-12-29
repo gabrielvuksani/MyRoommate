@@ -63,25 +63,6 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
       statusBarMeta.setAttribute('content', appliedTheme === 'dark' ? 'black-translucent' : 'default');
     }
     
-    // Update PWA manifest theme-color dynamically
-    const manifestLink = document.querySelector('link[rel="manifest"]') as HTMLLinkElement;
-    if (manifestLink) {
-      // Create a new manifest with updated theme color
-      fetch(manifestLink.href)
-        .then(response => response.json())
-        .then(manifest => {
-          manifest.theme_color = appliedTheme === 'dark' ? '#1c1c1e' : '#f7f8fa';
-          manifest.background_color = appliedTheme === 'dark' ? '#1c1c1e' : '#f7f8fa';
-          
-          const blob = new Blob([JSON.stringify(manifest)], { type: 'application/json' });
-          const newManifestURL = URL.createObjectURL(blob);
-          manifestLink.href = newManifestURL;
-        })
-        .catch(() => {
-          // Fallback: just update the theme-color meta tag
-        });
-    }
-    
     // Notify service worker of theme change
     if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
       navigator.serviceWorker.controller.postMessage({
