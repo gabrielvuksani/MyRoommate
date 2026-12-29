@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  addDays, addMinutes, dayOf, daysBetween, eventOnClock, firstDateFrom, isDay, isTimeZone, minutesBetween,
+  addDays, addMinutes, clockName, dayOf, daysBetween, eventOnClock, firstDateFrom, isDay, isTimeZone, minutesBetween,
   momentAt, momentOf, nextBillDate, nextDateAfter, nextDueDate, occurrences, outlastsRepeat, reminderMoment, sameClock, wallTime, type Repeats,
 } from "../shared/dates";
 import { dayOnly, dueLabel, eventTime, pastLabel, within, writeDate } from "../client/src/lib/dates";
@@ -239,4 +239,9 @@ describe.each(["America/Toronto", "Asia/Tokyo", "UTC"])("days at home, worked ou
       expect(dayOnly("2027-01-01T00:00:00.000Z")).toBe("Jan 1, 2027");
     });
   });
+});
+
+it("a home's clock is called after its city, by the name it has today", () => {
+  const names = ["America/Toronto", "America/New_York", "America/Indiana/Knox", "Asia/Calcutta", "Asia/Kolkata", "UTC"].map(clockName);
+  expect(names).toEqual(["Toronto time", "New York time", "Knox, Indiana time", "Kolkata time", "Kolkata time", "UTC time"]);
 });

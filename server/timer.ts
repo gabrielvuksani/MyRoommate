@@ -1,3 +1,4 @@
+import { clockName } from "@shared/dates";
 import { pushToHousehold, tagFor, type Sent } from "./push";
 import { billAdded } from "./news";
 import { storage, type DueReminder } from "./storage";
@@ -38,11 +39,11 @@ async function addDueBills(clock: Clock) {
   }
 }
 
-/** Names the day, because "tomorrow" may be wrong by the time a phone is switched on. */
+/** Names the day, because "tomorrow" may be wrong by the time a phone is switched on, and whose clock the time is on. */
 function writeWhen({ startsAt, timeZone, allDay }: DueReminder): string {
-  return startsAt.toLocaleString("en-US", {
-    weekday: "short", month: "short", day: "numeric", timeZone, ...(!allDay && { hour: "numeric", minute: "2-digit" }),
-  });
+  const day = { weekday: "short", month: "short", day: "numeric", timeZone } as const;
+  if (allDay) return startsAt.toLocaleString("en-US", day);
+  return `${startsAt.toLocaleString("en-US", { ...day, hour: "numeric", minute: "2-digit" })}, ${clockName(timeZone)}`;
 }
 
 /** Sends a reminder and moves it on. After some time off, the next one of a repeating event can be due already, and goes out too. */

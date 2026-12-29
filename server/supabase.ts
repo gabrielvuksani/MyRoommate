@@ -3,7 +3,7 @@ import { MAX_PHOTO_BYTES } from "@shared/schema";
 
 const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
 const BUCKET = "roommate-images";
-const LIMIT = 15_000;
+const LIMIT = 8_000; // like a push, so a server that is told to stop is done in time
 
 // Profile photos need Supabase. Everything else works without it.
 const supabase =

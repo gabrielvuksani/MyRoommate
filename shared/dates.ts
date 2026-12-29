@@ -36,6 +36,24 @@ export function isCityZone(zone: string): boolean {
   return (zone === "UTC" || /^(?!Etc\/)[A-Z][A-Za-z]+\/\w/.test(zone)) && isTimeZone(zone);
 }
 
+/** Some browsers list the old name of these cities, and some people know no other. */
+const renamed = [
+  ["Calcutta", "Kolkata"], ["Kiev", "Kyiv"], ["Saigon", "Ho Chi Minh City"], ["Ho Chi Minh", "Ho Chi Minh City"],
+  ["Katmandu", "Kathmandu"], ["Rangoon", "Yangon"], ["Godthab", "Nuuk"], ["Asmera", "Asmara"], ["Faeroe", "Faroe"],
+  ["Coral Harbour", "Atikokan"], ["Enderbury", "Kanton"], ["Ponape", "Pohnpei"], ["Truk", "Chuuk"],
+];
+
+/** The city a zone is called after, such as "Toronto" or "Knox, Indiana", and then any other name it has had. */
+export function cityNames(zone: string): string[] {
+  const [area, ...places] = zone.replaceAll("_", " ").split("/");
+  const listed = places.reverse().join(", ") || area;
+  const names = renamed.find((pair) => pair.includes(listed));
+  return names ? [...names].reverse() : [listed];
+}
+
+/** Whose clock a time is on, such as "Toronto time". */
+export const clockName = (zone: string): string => `${cityNames(zone)[0]} time`;
+
 export function wallTime(moment: Date | string, zone: string): WallTime {
   const parts = Object.fromEntries(formatFor(zone).formatToParts(new Date(moment)).map(({ type, value }) => [type, value]));
   return { date: `${parts.year.padStart(4, "0")}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };

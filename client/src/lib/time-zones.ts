@@ -1,4 +1,4 @@
-import { isCityZone, wallTime } from "@shared/dates";
+import { cityNames, clockName, isCityZone, wallTime } from "@shared/dates";
 import { deviceZone } from "./dates";
 
 export interface ZoneChoice {
@@ -10,13 +10,6 @@ export interface ZoneChoice {
   /** Everything people may look for, as words. */
   words: string[];
 }
-
-/** Some browsers list the old name of these cities, and some people know no other. */
-const renamed = [
-  ["Calcutta", "Kolkata"], ["Kiev", "Kyiv"], ["Saigon", "Ho Chi Minh City"], ["Ho Chi Minh", "Ho Chi Minh City"],
-  ["Katmandu", "Kathmandu"], ["Rangoon", "Yangon"], ["Godthab", "Nuuk"], ["Asmera", "Asmara"], ["Faeroe", "Faroe"],
-  ["Coral Harbour", "Atikokan"], ["Enderbury", "Kanton"], ["Ponape", "Pohnpei"], ["Truk", "Chuuk"],
-];
 
 const formats = new Map<string, Intl.DateTimeFormat>();
 
@@ -38,25 +31,22 @@ export function timeIn(zone: string, now: Date): string {
   return `${weekday} ${hour}:${minute} ${dayPeriod}`;
 }
 
-/** Whose clock a time is on, such as "Toronto time". Null when a clock here shows the same. */
+/** "Toronto time", or null when a clock here shows the same. */
 export function homeClock(zone: string, moment: Date): string | null {
   const [there, here] = [zone, deviceZone()].map((one) => wallTime(moment, one));
-  return there.date === here.date && there.time === here.time ? null : `${zoneChoice(zone).city} time`;
+  return there.date === here.date && there.time === here.time ? null : clockName(zone);
 }
 
 /** Lower case and without accents, split where a new word starts. */
 const toWords = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().split(/[\s,/_-]+/).filter(Boolean);
 
 export function zoneChoice(zone: string): ZoneChoice {
-  const [area, ...places] = zone.replaceAll("_", " ").split("/");
-  const listed = places.reverse().join(", ") || area;
-  const names = renamed.filter((pair) => pair.includes(listed));
-  const city = names[0]?.[1] ?? listed;
+  const names = cityNames(zone);
   const name = clock(zone, new Date()).timeZoneName;
   // "Eastern Time" is also ET, EST and EDT, all year round.
   const letters = (name.match(/\b[A-Z]/g) ?? []).join("");
   const short = [letters, letters.replace(/T$/, "ST"), letters.replace(/T$/, "DT")];
-  return { zone, city, name, words: toWords([area, listed, ...names.flat(), name, ...short].join(" ")) };
+  return { zone, city: names[0], name, words: toWords([zone.split("/")[0], ...names, name, ...short].join(" ")) };
 }
 
 /** Every zone to choose from: the one in use, the one this device is in, and then all of them by city. */

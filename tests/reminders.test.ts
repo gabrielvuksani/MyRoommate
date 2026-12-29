@@ -84,8 +84,8 @@ describe("a reminder", () => {
     await tick();
     const sent = send.mock.calls.map(([, body, options]) => ({ ...JSON.parse(body), ttl: options!.TTL, topic: options!.topic }));
     expect(sent).toEqual(expect.arrayContaining([
-      expect.objectContaining({ title: "Bins", body: "Due Tue, Jan 5, 6:00 PM", url: "/chores", ttl: 3600 }),
-      expect.objectContaining({ title: "Dinner", body: "Tue, Jan 5, 7:00 PM", url: "/calendar", ttl: 7200 }),
+      expect.objectContaining({ title: "Bins", body: "Due Tue, Jan 5, 6:00 PM, Toronto time", url: "/chores", ttl: 3600 }),
+      expect.objectContaining({ title: "Dinner", body: "Tue, Jan 5, 7:00 PM, Toronto time", url: "/calendar", ttl: 7200 }),
     ]));
     // Push services take at most 32 of these characters, and the same topic would replace the other one.
     for (const { topic } of sent) expect(topic).toMatch(/^[\w-]{1,32}$/);
@@ -278,7 +278,7 @@ describe("a reminder that repeats", () => {
     // A week ahead of something daily, so one is due every day.
     await addEvent({ startDate: at("2027-01-12", "19:00"), repeats: "daily", reminder: "1week", attendees: [ana.id] });
     await tick(() => at("2027-01-07", "19:30"));
-    expect(send.mock.calls.map(([, body]) => JSON.parse(body).body)).toEqual(["Tue, Jan 12, 7:00 PM", "Wed, Jan 13, 7:00 PM", "Thu, Jan 14, 7:00 PM"]);
+    expect(send.mock.calls.map(([, body]) => JSON.parse(body).body)).toEqual(["Tue, Jan 12, 7:00 PM, Toronto time", "Wed, Jan 13, 7:00 PM, Toronto time", "Thu, Jan 14, 7:00 PM, Toronto time"]);
     reminded();
     await expectAt("2027-01-08", "19:00", ["Ana"]);
   });
