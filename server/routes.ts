@@ -71,7 +71,7 @@ export function registerRoutes(app: Express) {
   app.patch("/api/households/current", isAuthenticated, route(async (req, res) => {
     const { name } = z.object({ name: z.string().trim().min(1, "Household name is required").max(255) }).parse(req.body);
     const { household } = await requireHousehold(req);
-    const renamed = await storage.renameHousehold(household.id, name);
+    const renamed = await storage.renameHousehold(household.id, req.user!.id, name);
     announce(household.id, "members");
     res.json(renamed);
   }));
@@ -110,7 +110,7 @@ export function registerRoutes(app: Express) {
   app.post("/api/chores", isAuthenticated, route(async (req, res) => {
     const data = insertChoreSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    const chore = await storage.createChore(household.id, data);
+    const chore = await storage.createChore(household.id, req.user!.id, data);
 
     announce(household.id, "chores");
     if (chore.assignedTo && chore.assignedTo !== req.user!.id) {
@@ -129,7 +129,7 @@ export function registerRoutes(app: Express) {
     const id = uuid.parse(req.params.id);
     const updates = updateChoreSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    const chore = found(await storage.updateChore(household.id, id, updates), "Chore");
+    const chore = found(await storage.updateChore(household.id, req.user!.id, id, updates), "Chore");
 
     announce(household.id, "chores");
     if (updates.status === "done") {
@@ -147,7 +147,7 @@ export function registerRoutes(app: Express) {
   app.delete("/api/chores/:id", isAuthenticated, route(async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { household } = await requireHousehold(req);
-    found(await storage.deleteChore(household.id, id), "Chore");
+    found(await storage.deleteChore(household.id, req.user!.id, id), "Chore");
     announce(household.id, "chores");
     res.json({ success: true });
   }));
@@ -171,7 +171,7 @@ export function registerRoutes(app: Express) {
     const id = uuid.parse(req.params.id);
     stopRepeatingSchema.parse(req.body);
     const { household } = await requireHousehold(req);
-    const expense = found(await storage.stopRepeatingBill(household.id, id), "Expense");
+    const expense = found(await storage.stopRepeatingBill(household.id, req.user!.id, id), "Expense");
     announce(household.id, "bills");
     res.json(expense);
   }));
@@ -179,7 +179,7 @@ export function registerRoutes(app: Express) {
   app.delete("/api/expenses/:id", isAuthenticated, route(async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { household } = await requireHousehold(req);
-    found(await storage.deleteExpense(household.id, id), "Expense");
+    found(await storage.deleteExpense(household.id, req.user!.id, id), "Expense");
     announce(household.id, "bills");
     res.json({ success: true });
   }));
@@ -188,7 +188,7 @@ export function registerRoutes(app: Express) {
     const id = uuid.parse(req.params.id);
     const { settled } = z.object({ settled: z.boolean() }).parse(req.body);
     const { household } = await requireHousehold(req);
-    const split = found(await storage.updateExpenseSplit(household.id, id, settled), "Expense");
+    const split = found(await storage.updateExpenseSplit(household.id, req.user!.id, id, settled), "Expense");
     announce(household.id, "bills");
     res.json(split);
   }));
@@ -223,7 +223,7 @@ export function registerRoutes(app: Express) {
   app.delete("/api/calendar-events/:id", isAuthenticated, route(async (req, res) => {
     const id = uuid.parse(req.params.id);
     const { household } = await requireHousehold(req);
-    found(await storage.deleteCalendarEvent(household.id, id), "Event");
+    found(await storage.deleteCalendarEvent(household.id, req.user!.id, id), "Event");
     announce(household.id, "events");
     res.json({ success: true });
   }));

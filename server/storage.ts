@@ -55,6 +55,7 @@ import { db } from "./db";
 import { HttpError } from "./errors";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+type Home = Awaited<ReturnType<DatabaseStorage["holdHome"]>>;
 
 // No 0/O or 1/I, because people read these out to each other.
 const newInviteCode = customAlphabet("ABCDEFGHJKLMNPQRSTUVWXYZ23456789", 8);
@@ -273,22 +274,24 @@ export class DatabaseStorage {
   }
 
   /**
-   * Keeps everyone from moving in or out until this is saved, and says who lives here.
-   * Take it before any other lock, because moving out holds the household first too.
+   * Keeps everyone from moving in or out until this is saved, and says who lives here. Whoever
+   * is saving has to be one of them. The timer is nobody. Take it before any other lock,
+   * because moving out holds the household first too.
    */
-  private async holdHome(tx: Transaction, householdId: string) {
+  private async holdHome(tx: Transaction, householdId: string, userId: string | null) {
     const [home] = await tx
       .select({ timeZone: households.timeZone })
       .from(households)
       .where(eq(households.id, householdId))
       .for("key share");
-    if (!home) throw new HttpError(404, "No household found");
     const members = await tx
       .select({ userId: householdMembers.userId })
       .from(householdMembers)
       .where(eq(householdMembers.householdId, householdId))
       .orderBy(asc(householdMembers.joinedAt), asc(householdMembers.id));
-    const ids = members.map(({ userId }) => userId);
+    const ids = members.map((member) => member.userId);
+    // They may have moved out since the request came in.
+    if (!home || (userId !== null && !ids.includes(userId))) throw new HttpError(404, "No household found");
     return {
       timeZone: home.timeZone,
       members: ids,
@@ -296,6 +299,11 @@ export class DatabaseStorage {
         if (wanted.some((id) => id && !ids.includes(id))) throw new HttpError(400, "Everyone involved must be in your household");
       },
     };
+  }
+
+  /** Saves something for someone who lives here, all of it or nothing. */
+  private atHome<T>(householdId: string, userId: string, save: (tx: Transaction, home: Home) => Promise<T>): Promise<T> {
+    return db.transaction(async (tx) => save(tx, await this.holdHome(tx, householdId, userId)));
   }
 
   async createHousehold(household: InsertHousehold, userId: string, confirmDelete?: boolean) {
@@ -332,9 +340,11 @@ export class DatabaseStorage {
     return db.transaction((tx) => this.moveOut(tx, userId, { from: householdId, removed: true }));
   }
 
-  async renameHousehold(id: string, name: string): Promise<Household> {
-    const [household] = await db.update(households).set({ name, updatedAt: new Date() }).where(eq(households.id, id)).returning();
-    return household;
+  async renameHousehold(id: string, userId: string, name: string): Promise<Household> {
+    return this.atHome(id, userId, async (tx) => {
+      const [household] = await tx.update(households).set({ name, updatedAt: new Date() }).where(eq(households.id, id)).returning();
+      return household;
+    });
   }
 
   async getHouseholdMembers(householdId: string): Promise<HouseholdDetails["members"]> {
@@ -373,9 +383,8 @@ export class DatabaseStorage {
   }
 
   // Chores
-  async createChore(householdId: string, chore: InsertChore): Promise<Chore> {
-    return db.transaction(async (tx) => {
-      const home = await this.holdHome(tx, householdId);
+  async createChore(householdId: string, userId: string, chore: InsertChore): Promise<Chore> {
+    return this.atHome(householdId, userId, async (tx, home) => {
       home.requireAll([chore.assignedTo]);
       requireDueDate(chore);
       const isDone = chore.status === "done";
@@ -398,9 +407,8 @@ export class DatabaseStorage {
       .orderBy(asc(chores.createdAt));
   }
 
-  async updateChore(householdId: string, id: string, updates: UpdateChore): Promise<Chore | undefined> {
-    return db.transaction(async (tx) => {
-      const home = await this.holdHome(tx, householdId);
+  async updateChore(householdId: string, userId: string, id: string, updates: UpdateChore): Promise<Chore | undefined> {
+    return this.atHome(householdId, userId, async (tx, home) => {
       home.requireAll([updates.assignedTo]);
       const mine = and(eq(chores.id, id), eq(chores.householdId, householdId));
       const [before] = await tx.select().from(chores).where(mine).for("update");
@@ -450,12 +458,14 @@ export class DatabaseStorage {
     return ended;
   }
 
-  async deleteChore(householdId: string, id: string): Promise<boolean> {
-    const deleted = await db
-      .delete(chores)
-      .where(and(eq(chores.id, id), eq(chores.householdId, householdId)))
-      .returning({ id: chores.id });
-    return deleted.length > 0;
+  async deleteChore(householdId: string, userId: string, id: string): Promise<boolean> {
+    return this.atHome(householdId, userId, async (tx) => {
+      const deleted = await tx
+        .delete(chores)
+        .where(and(eq(chores.id, id), eq(chores.householdId, householdId)))
+        .returning({ id: chores.id });
+      return deleted.length > 0;
+    });
   }
 
   // Expenses
@@ -466,8 +476,7 @@ export class DatabaseStorage {
     expense: InsertExpense,
     splits: InsertExpenseSplit[],
   ): Promise<{ expense: Expense; isNew: boolean }> {
-    return db.transaction(async (tx) => {
-      const home = await this.holdHome(tx, householdId);
+    return this.atHome(householdId, userId, async (tx, home) => {
       const { repeats, date } = expense;
       const [created] = await tx
         .insert(expenses)
@@ -521,7 +530,7 @@ export class DatabaseStorage {
     return db.transaction(async (tx) => {
       const [bill] = await tx.select({ householdId: expenses.householdId }).from(expenses).where(eq(expenses.id, id));
       if (!bill) return null;
-      const { members, timeZone } = await this.holdHome(tx, bill.householdId);
+      const { members, timeZone } = await this.holdHome(tx, bill.householdId, null);
       const [last] = await tx.select().from(expenses).where(eq(expenses.id, id)).for("update");
       if (!last?.nextOn || !last.repeats || !last.repeatsFrom || !this.isBillDue({ ...last, timeZone }, now)) return null;
 
@@ -550,17 +559,19 @@ export class DatabaseStorage {
   }
 
   /** Undefined when there is no such bill. Says so when it was not repeating any more. */
-  async stopRepeatingBill(householdId: string, id: string): Promise<Expense | undefined> {
-    const mine = and(eq(expenses.id, id), eq(expenses.householdId, householdId));
-    const [stopped] = await db
-      .update(expenses)
-      .set({ repeats: null, repeatsFrom: null, nextOn: null, updatedAt: new Date() })
-      .where(and(mine, isNotNull(expenses.repeats)))
-      .returning();
-    if (stopped) return stopped;
-    const [bill] = await db.select({ id: expenses.id }).from(expenses).where(mine);
-    if (bill) throw new HttpError(409, "This bill does not repeat any more. If a newer one was just added, stop it there.");
-    return undefined;
+  async stopRepeatingBill(householdId: string, userId: string, id: string): Promise<Expense | undefined> {
+    return this.atHome(householdId, userId, async (tx) => {
+      const mine = and(eq(expenses.id, id), eq(expenses.householdId, householdId));
+      const [stopped] = await tx
+        .update(expenses)
+        .set({ repeats: null, repeatsFrom: null, nextOn: null, updatedAt: new Date() })
+        .where(and(mine, isNotNull(expenses.repeats)))
+        .returning();
+      if (stopped) return stopped;
+      const [bill] = await tx.select({ id: expenses.id }).from(expenses).where(mine);
+      if (bill) throw new HttpError(409, "This bill does not repeat any more. If a newer one was just added, stop it there.");
+      return undefined;
+    });
   }
 
   getExpenses(householdId: string): Promise<ExpenseDetails[]> {
@@ -597,19 +608,20 @@ export class DatabaseStorage {
     return rows.map((row) => ({ ...row, splits: splits.filter((split) => split.expenseId === row.id) }));
   }
 
-  async updateExpenseSplit(householdId: string, id: string, settled: boolean): Promise<ExpenseSplit | undefined> {
-    const ids = db.select({ id: expenses.id }).from(expenses).where(eq(expenses.householdId, householdId));
-    const [updated] = await db
-      .update(expenseSplits)
-      .set({ settled, settledAt: settled ? new Date() : null })
-      .where(and(eq(expenseSplits.id, id), inArray(expenseSplits.expenseId, ids)))
-      .returning();
-    return updated;
+  async updateExpenseSplit(householdId: string, userId: string, id: string, settled: boolean): Promise<ExpenseSplit | undefined> {
+    return this.atHome(householdId, userId, async (tx) => {
+      const ids = tx.select({ id: expenses.id }).from(expenses).where(eq(expenses.householdId, householdId));
+      const [updated] = await tx
+        .update(expenseSplits)
+        .set({ settled, settledAt: settled ? new Date() : null })
+        .where(and(eq(expenseSplits.id, id), inArray(expenseSplits.expenseId, ids)))
+        .returning();
+      return updated;
+    });
   }
 
-  async deleteExpense(householdId: string, id: string): Promise<boolean> {
-    return db.transaction(async (tx) => {
-      await this.holdHome(tx, householdId);
+  async deleteExpense(householdId: string, userId: string, id: string): Promise<boolean> {
+    return this.atHome(householdId, userId, async (tx) => {
       const [expense] = await tx
         .select({ id: expenses.id })
         .from(expenses)
@@ -628,9 +640,8 @@ export class DatabaseStorage {
 
   // Calendar
   async createCalendarEvent(householdId: string, userId: string, event: InsertCalendarEvent): Promise<CalendarEvent> {
-    return db.transaction(async (tx) => {
-      const home = await this.holdHome(tx, householdId);
-      home.requireAll([userId, ...(event.attendees ?? [])]);
+    return this.atHome(householdId, userId, async (tx, home) => {
+      home.requireAll(event.attendees ?? []);
       if (outlastsRepeat({ ...event, endDate: event.endDate ?? null }, home.timeZone)) {
         throw new HttpError(400, "It is still going on when it starts again");
       }
@@ -650,12 +661,14 @@ export class DatabaseStorage {
       .orderBy(asc(calendarEvents.startDate));
   }
 
-  async deleteCalendarEvent(householdId: string, id: string): Promise<boolean> {
-    const deleted = await db
-      .delete(calendarEvents)
-      .where(and(eq(calendarEvents.id, id), eq(calendarEvents.householdId, householdId)))
-      .returning({ id: calendarEvents.id });
-    return deleted.length > 0;
+  async deleteCalendarEvent(householdId: string, userId: string, id: string): Promise<boolean> {
+    return this.atHome(householdId, userId, async (tx) => {
+      const deleted = await tx
+        .delete(calendarEvents)
+        .where(and(eq(calendarEvents.id, id), eq(calendarEvents.householdId, householdId)))
+        .returning({ id: calendarEvents.id });
+      return deleted.length > 0;
+    });
   }
 
   // Reminders
@@ -728,9 +741,11 @@ export class DatabaseStorage {
 
   // Messages
   async createMessage(householdId: string, userId: string, content: string): Promise<MessageDetails> {
-    const [created] = await db.insert(messages).values({ content, householdId, userId }).returning();
-    const [user] = await db.select(householdUser(users)).from(users).where(eq(users.id, userId));
-    return { ...created, user };
+    return this.atHome(householdId, userId, async (tx) => {
+      const [created] = await tx.insert(messages).values({ content, householdId, userId }).returning();
+      const [user] = await tx.select(householdUser(users)).from(users).where(eq(users.id, userId));
+      return { ...created, user };
+    });
   }
 
   /** One page, oldest first: the latest, or the ones just before a message already shown. */

@@ -214,6 +214,54 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, gone.id))).toEqual([]);
   });
 
+  it("someone who is being removed cannot save anything any more", async () => {
+    const household = await moveIn(ana, ben);
+    const chore = (await ana.agent.post("/api/chores").send({ title: "Bins" }).expect(200)).body;
+    const event = (await ana.agent.post("/api/calendar").send({ title: "Dinner", startDate: new Date() }).expect(200)).body;
+    const [kept, repeating] = [bill(ana.id, { [ben.id]: 5 }), bill(ana.id, { [ana.id]: 5 }, { date: today, repeats: "weekly" })];
+    for (const draft of [kept, repeating]) await ana.agent.post("/api/expenses").send(draft).expect(200);
+    const [{ splits }] = (await bills(ana)).filter(({ id }) => id === kept.expense.id);
+    const everything = async () => JSON.stringify(await Promise.all(["chores", "calendar", "expenses", "messages"].map(async (path) => (await ana.agent.get(`/api/${path}`)).body)));
+    const before = await everything();
+
+    const { agent } = ben;
+    const saving = await db.transaction(async (tx) => {
+      // The removal is on its way, and everything below was allowed a moment ago.
+      await tx.select().from(households).where(eq(households.id, household.id)).for("update");
+      await tx.delete(householdMembers).where(eq(householdMembers.userId, ben.id));
+      const requests = [
+        agent.post("/api/chores").send({ title: "Mop" }),
+        agent.patch(`/api/chores/${chore.id}`).send({ status: "done" }),
+        agent.delete(`/api/chores/${chore.id}`),
+        agent.post("/api/expenses").send(bill(ana.id, { [ana.id]: 5 })),
+        agent.patch(`/api/expenses/${repeating.expense.id}`).send({ repeats: null }),
+        agent.delete(`/api/expenses/${kept.expense.id}`),
+        agent.patch(`/api/expense-splits/${splits[0].id}`).send({ settled: true }),
+        agent.post("/api/calendar").send({ title: "Party", startDate: new Date() }),
+      ].map((request) => request.then((res) => res.status));
+      await settle(400);
+      return { requests };
+    });
+    expect(await Promise.all(saving.requests)).toEqual(Array(8).fill(404));
+
+    // The rest, after moving back in. The pool has ten connections, and each request waits on one.
+    await db.insert(householdMembers).values({ householdId: household.id, userId: ben.id });
+    const others = await db.transaction(async (tx) => {
+      await tx.select().from(households).where(eq(households.id, household.id)).for("update");
+      await tx.delete(householdMembers).where(eq(householdMembers.userId, ben.id));
+      const requests = [
+        agent.post("/api/messages").send({ content: "Bye" }),
+        agent.delete(`/api/calendar-events/${event.id}`),
+        agent.patch("/api/households/current").send({ name: "Ben was here" }),
+      ].map((request) => request.then((res) => res.status));
+      await settle(400);
+      return { requests };
+    });
+    expect(await Promise.all(others.requests)).toEqual([404, 404, 404]);
+    expect(await everything()).toBe(before);
+    expect((await ana.agent.get("/api/households/current")).body.name).toBe("Maple Street");
+  });
+
   it("a join waits for a bill that is being saved", async () => {
     const household = await moveIn(ana, ben);
     let joined = false;
