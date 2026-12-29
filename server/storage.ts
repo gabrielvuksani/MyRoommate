@@ -16,6 +16,7 @@ import {
   reminders,
   sessions,
   unusedPhotos,
+  usedDrafts,
   type Account,
   type NewAccount,
   type UpdateUser,
@@ -382,6 +383,31 @@ export class DatabaseStorage {
     return db.transaction(async (tx) => save(tx, await this.holdHome(tx, householdId, userId)));
   }
 
+  /**
+   * Uses up a draft, in the same step that saves what it makes. Undefined the first time. When the same one comes
+   * again, that is what it made, as it is now. If that is not what they sent, or it is gone, they are told.
+   */
+  private async useDraft<T>(
+    tx: Transaction,
+    draft: typeof usedDrafts.$inferInsert,
+    find: () => Promise<T[]>,
+    written: (made: T) => string,
+  ): Promise<T | undefined> {
+    const [isNew] = await tx.insert(usedDrafts).values(draft).onConflictDoNothing().returning();
+    if (isNew) return undefined;
+    const [first] = await tx
+      .select()
+      .from(usedDrafts)
+      .where(and(eq(usedDrafts.id, draft.id), eq(usedDrafts.householdId, draft.householdId), eq(usedDrafts.userId, draft.userId)));
+    if (!first) throw notSaved();
+    const [made] = await find();
+    if (!made) throw new HttpError(409, "This was saved already, and has been deleted since. If you still need it, go back and add a new one.");
+    if (first.content !== draft.content) {
+      throw new HttpError(409, `This was saved already, as ${written(made)}. Your changes were not. To make them, delete that one, go back and add a new one.`);
+    }
+    return made;
+  }
+
   async createHousehold(household: InsertHousehold, userId: string, move: Move) {
     return db.transaction(async (tx) => {
       const moved = await this.moveOut(tx, userId, move);
@@ -500,6 +526,7 @@ export class DatabaseStorage {
     await tx.delete(expenses).where(eq(expenses.householdId, householdId));
     await tx.delete(chores).where(eq(chores.householdId, householdId));
     await tx.delete(calendarEvents).where(eq(calendarEvents.householdId, householdId));
+    await tx.delete(usedDrafts).where(eq(usedDrafts.householdId, householdId));
     await tx.delete(householdMembers).where(eq(householdMembers.householdId, householdId));
     await tx.delete(households).where(eq(households.id, householdId));
   }
@@ -512,27 +539,29 @@ export class DatabaseStorage {
   ): Promise<{ chore: Chore; isNew: boolean }> {
     return this.atHome(householdId, userId, async (tx, home) => {
       const zone = typedIn ?? home.timeZone;
-      const draft = fingerprint({ ...typed, dueDate: typed.dueDate && wallTime(typed.dueDate, zone) });
       const chore = { ...typed, dueDate: typed.dueDate && sameClock(typed.dueDate, zone, home.timeZone) };
+      const before = await this.useDraft(
+        tx,
+        { id: chore.id, householdId, userId, content: fingerprint({ ...typed, dueDate: typed.dueDate && wallTime(typed.dueDate, zone) }) },
+        () => tx.select().from(chores).where(and(eq(chores.id, chore.id), eq(chores.householdId, householdId))),
+        ({ title }) => `“${title}”`,
+      );
+      if (before) return { chore: before, isNew: false };
+      home.requireAll([chore.assignedTo]);
+      requireDueDate(chore);
       const isDone = chore.status === "done";
       const [created] = await tx
         .insert(chores)
         .values({
           ...chore,
           householdId,
-          draft,
           completedAt: isDone ? new Date() : null,
           completedBy: isDone ? userId : null,
           repeatsFrom: chore.repeats ? chore.dueDate : null,
         })
         .onConflictDoNothing({ target: chores.id })
         .returning();
-      if (!created) {
-        const [first] = await tx.select().from(chores).where(and(eq(chores.id, chore.id), eq(chores.householdId, householdId)));
-        return { chore: sameDraft(first, draft, ({ title }) => `“${title}”`), isNew: false };
-      }
-      home.requireAll([chore.assignedTo]);
-      requireDueDate(chore);
+      if (!created) throw notSaved(); // the id of one that came by itself
       if (isDone) return { chore: await this.handOnRepeat(tx, created, home.timeZone), isNew: true };
       await this.remindOfChore(tx, created, home.timeZone);
       return { chore: created, isNew: true };
@@ -631,26 +660,13 @@ export class DatabaseStorage {
   ): Promise<{ expense: Expense; isNew: boolean }> {
     return this.atHome(householdId, userId, async (tx, home) => {
       const { repeats, date } = expense;
-      const draft = fingerprint({ expense, splits: splits.toSorted((a, b) => a.userId.localeCompare(b.userId)) });
-      const [created] = await tx
-        .insert(expenses)
-        .values({
-          ...expense,
-          householdId,
-          createdBy: userId,
-          draft,
-          repeatsFrom: repeats ? date : null,
-          nextOn: repeats ? nextBillDate(date, repeats, dayOf(new Date(), home.timeZone)) : null,
-        })
-        .onConflictDoNothing({ target: expenses.id })
-        .returning();
-      if (!created) {
-        const [first] = await tx
-          .select()
-          .from(expenses)
-          .where(and(eq(expenses.id, expense.id), eq(expenses.householdId, householdId), eq(expenses.createdBy, userId)));
-        return { expense: sameDraft(first, draft, ({ title, amount }) => `“${title}”, ${showMoney(toCents(amount))}`), isNew: false };
-      }
+      const before = await this.useDraft(
+        tx,
+        { id: expense.id, householdId, userId, content: fingerprint({ expense, splits: splits.toSorted((a, b) => a.userId.localeCompare(b.userId)) }) },
+        () => tx.select().from(expenses).where(and(eq(expenses.id, expense.id), eq(expenses.householdId, householdId))),
+        ({ title, amount }) => `“${title}”, ${showMoney(toCents(amount))}`,
+      );
+      if (before) return { expense: before, isNew: false };
 
       const isEqual = expense.splitType === "equal";
       const allLiveHere = splits.every((split) => home.members.includes(split.userId));
@@ -658,6 +674,18 @@ export class DatabaseStorage {
         throw new HttpError(409, "Someone joined or left. Check the shares and save again.");
       }
       home.requireAll([expense.paidBy, ...splits.map((split) => split.userId)]);
+      const [created] = await tx
+        .insert(expenses)
+        .values({
+          ...expense,
+          householdId,
+          createdBy: userId,
+          repeatsFrom: repeats ? date : null,
+          nextOn: repeats ? nextBillDate(date, repeats, dayOf(new Date(), home.timeZone)) : null,
+        })
+        .onConflictDoNothing({ target: expenses.id })
+        .returning();
+      if (!created) throw notSaved(); // the id of one that came by itself
       const shares = isEqual ? evenShares(expense.amount, home.members) : splits;
       await tx.insert(expenseSplits).values(shares.map((share) => ({ ...share, expenseId: created.id })));
       return { expense: created, isNew: true };
@@ -720,7 +748,6 @@ export class DatabaseStorage {
         id: crypto.randomUUID(),
         date: last.nextOn,
         nextOn: nextDateAfter(last.repeatsFrom, last.repeats, last.nextOn),
-        draft: null,
         createdAt: undefined,
       })
       .returning();
@@ -834,23 +861,22 @@ export class DatabaseStorage {
     return this.atHome(householdId, userId, async (tx, home) => {
       const zone = typedIn ?? home.timeZone;
       const event = eventOnClock(typed, zone, home.timeZone);
-      const draft = fingerprint({
+      const content = fingerprint({
         ...typed,
         startDate: wallTime(typed.startDate, zone),
         endDate: typed.endDate && wallTime(typed.endDate, zone),
         attendees: typed.attendees?.toSorted(),
       });
-      const [created] = await tx
-        .insert(calendarEvents)
-        .values({ ...event, householdId, createdBy: userId, draft })
-        .onConflictDoNothing({ target: calendarEvents.id })
-        .returning();
-      if (!created) {
-        const [first] = await tx.select().from(calendarEvents).where(and(eq(calendarEvents.id, event.id), eq(calendarEvents.householdId, householdId)));
-        return { event: sameDraft(first, draft, ({ title }) => `“${title}”`), isNew: false };
-      }
+      const before = await this.useDraft(
+        tx,
+        { id: event.id, householdId, userId, content },
+        () => tx.select().from(calendarEvents).where(and(eq(calendarEvents.id, event.id), eq(calendarEvents.householdId, householdId))),
+        ({ title }) => `“${title}”`,
+      );
+      if (before) return { event: before, isNew: false };
       home.requireAll(event.attendees ?? []);
       if (outlastsRepeat(event, home.timeZone)) throw new HttpError(400, "It is still going on when it starts again");
+      const [created] = await tx.insert(calendarEvents).values({ ...event, householdId, createdBy: userId }).returning();
       await this.remindOfEvent(tx, created, home.timeZone);
       return { event: created, isNew: true };
     });
@@ -1117,17 +1143,8 @@ function movedRows(rows: [id: string, first: Date, second: Date | null][]) {
 /** What a form sent, in short, with times as they were on the clock. */
 const fingerprint = (sent: object) => createHash("sha256").update(JSON.stringify(sent)).digest("base64url");
 
-/**
- * A draft that is there already. Saved again as it was, that is what they get, so a lost answer never
- * makes two. If they changed something in between, they are told, because it was not saved.
- */
-function sameDraft<T extends { draft: string | null }>(first: T | undefined, draft: string, written: (first: T) => string): T {
-  if (!first) throw new HttpError(409, "This could not be saved. Please go back and add it again.");
-  if (first.draft !== draft) {
-    throw new HttpError(409, `This was saved already, as ${written(first)}. Your changes were not. To make them, delete that one and add it again.`);
-  }
-  return first;
-}
+/** Without a reason, because the draft or its id belongs to someone else. */
+const notSaved = () => new HttpError(409, "This could not be saved. Please go back and add it again.");
 
 const noLongerRepeats = (what: "bill" | "chore") =>
   new HttpError(409, `This ${what} does not repeat any more. If a newer one was just added, look there.`);

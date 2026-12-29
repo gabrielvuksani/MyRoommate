@@ -1,10 +1,12 @@
 import type { Server } from "http";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
 import * as pushService from "../server/deliver";
 import { tick } from "../server/timer";
-import { expenses, reminders } from "../shared/schema";
-import { addDevice, bill, connect, deleteBill, join, leave, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
+import { dayOf } from "../shared/dates";
+import { expenses, reminders, usedDrafts } from "../shared/schema";
+import { addDevice, bill, connect, createHome, deleteBill, join, leave, newHousehold, settle, signUp, startApp, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -117,15 +119,62 @@ describe("saving a draft again", () => {
     const corrected = { ...bill(ana.id, { [ana.id]: 65, [ben.id]: 65 }, { ...draft.expense, amount: 130, notes: "And the cake" }) };
     for (const changed of [corrected, { ...draft, expense: { ...draft.expense, notes: "Receipt on the fridge" } }]) {
       const { body } = await ana.agent.post("/api/expenses").send(changed).expect(409);
-      expect(body.message).toBe("This was saved already, as “Groceries”, $90.00. Your changes were not. To make them, delete that one and add it again.");
+      expect(body.message).toBe("This was saved already, as “Groceries”, $90.00. Your changes were not. To make them, delete that one, go back and add a new one.");
     }
     expect(await bills(ben)).toEqual([expect.objectContaining({ amount: "90.00", notes: null })]);
     // The same draft is still the same, in whatever order the shares come.
     await ana.agent.post("/api/expenses").send({ ...draft, splits: draft.splits.toReversed() }).expect(200);
-    // And once that one is gone, there is room for the corrected one.
+    // And once that one is gone, there is room for the corrected one, as a draft of its own.
     await deleteBill(ben, draft.expense.id);
-    await ana.agent.post("/api/expenses").send(corrected).expect(200);
+    for (const used of [draft, corrected]) {
+      expect((await ana.agent.post("/api/expenses").send(used).expect(409)).body.message).toMatch(/has been deleted since/);
+    }
+    await ana.agent.post("/api/expenses").send({ ...corrected, expense: { ...corrected.expense, id: crypto.randomUUID() } }).expect(200);
     expect(await bills(ben)).toEqual([expect.objectContaining({ amount: "130.00", notes: "And the cake" })]);
+  });
+
+  it("never starts a second series, even when the first of it is gone by then", async () => {
+    // The answer gets lost, the timer adds the next one, and someone deletes the first as history.
+    const today = dayOf(new Date(), ZONE);
+    const rent = bill(ana.id, { [ana.id]: 5, [ben.id]: 5 }, { repeats: "weekly", date: today });
+    await ana.agent.post("/api/expenses").send(rent).expect(200);
+    await tick(() => new Date(Date.now() + 8 * 86_400_000));
+    await deleteBill(ben, rent.expense.id);
+    const bins = { id: crypto.randomUUID(), title: "Bins", dueDate: new Date(), repeats: "weekly" };
+    await ana.agent.post("/api/chores").send(bins).expect(200);
+    await ben.agent.patch(`/api/chores/${bins.id}`).send({ status: "done" }).expect(200);
+    await ben.agent.delete(`/api/chores/${bins.id}`).send({ repeats: false }).expect(200);
+    const yoga = { id: crypto.randomUUID(), title: "Yoga", startDate: new Date(), repeats: "weekly" };
+    await ana.agent.post("/api/calendar").send(yoga).expect(200);
+    await ben.agent.delete(`/api/calendar-events/${yoga.id}`).expect(200);
+
+    const lists = async () => Promise.all(["expenses", "chores", "calendar"].map(async (path) => (await ana.agent.get(`/api/${path}`)).body));
+    const before = await lists();
+    expect(before.map((list) => list.length)).toEqual([1, 1, 0]);
+    for (const [path, draft] of [["expenses", rent], ["chores", bins], ["calendar", yoga]] as const) {
+      const { body } = await ana.agent.post(`/api/${path}`).send(draft).expect(409);
+      expect(body.message, path).toBe("This was saved already, and has been deleted since. If you still need it, go back and add a new one.");
+    }
+    expect(await lists()).toEqual(before);
+  });
+
+  it("is not used up when it could not be saved, nor by the id of something that came by itself", async () => {
+    const draft = { id: crypto.randomUUID(), title: "Bins", dueDate: new Date(), repeats: "daily" };
+    await ana.agent.post("/api/chores").send({ ...draft, assignedTo: "someone" }).expect(400);
+    expect(await db.select().from(usedDrafts).where(eq(usedDrafts.id, draft.id))).toEqual([]);
+    await ana.agent.post("/api/chores").send(draft).expect(200);
+    await ana.agent.patch(`/api/chores/${draft.id}`).send({ status: "done" }).expect(200);
+    const [next] = (await ana.agent.get("/api/chores")).body.filter(({ status }: any) => status === "todo");
+    await ana.agent.post("/api/chores").send({ id: next.id, title: "Mop" }).expect(409);
+  });
+
+  it("goes with the home", async () => {
+    const mine = () => db.select().from(usedDrafts).where(eq(usedDrafts.userId, ana.id));
+    await ana.agent.post("/api/chores").send({ id: crypto.randomUUID(), title: "Mop" }).expect(200);
+    await leave(ben);
+    expect(await mine()).toHaveLength(1);
+    await createHome(ana);
+    expect(await mine()).toEqual([]);
   });
 
   it("knows it again after it was paid, stopped, or repeated", async () => {
@@ -154,7 +203,7 @@ describe("saving a draft again", () => {
       const first = await save().expect(200);
       expect((await save().expect(200)).body.id).toBe(first.body.id);
       const { body } = await save({ title: "Something else" }).expect(409);
-      expect(body.message).toBe(`This was saved already, as “${draft.title}”. Your changes were not. To make them, delete that one and add it again.`);
+      expect(body.message).toBe(`This was saved already, as “${draft.title}”. Your changes were not. To make them, delete that one, go back and add a new one.`);
       expect((await ana.agent.get(`/api/${path}`)).body).toHaveLength(1);
       // Nobody in another home finds out about it by its id.
       const stranger = await newHousehold(url, "Cleo", "Dov");

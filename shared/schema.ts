@@ -79,9 +79,18 @@ export const householdMembers = pgTable("household_members", {
   joinedAt: timestamp("joined_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+// A form makes one id for what it saves, and each can be used once, whatever happens to the chore, bill or event it
+// made. So saving again after a lost answer never makes a second one.
+export const usedDrafts = pgTable("used_drafts", {
+  id: uuid("id").primaryKey(),
+  householdId: uuid("household_id").references(() => households.id).notNull(),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  content: varchar("content").notNull(), // a fingerprint of what was sent, to notice when something was changed in between
+});
+
 // Chores table
 export const chores = pgTable("chores", {
-  id: uuid("id").primaryKey().defaultRandom(), // made by the form, like the id of a bill
+  id: uuid("id").primaryKey().defaultRandom(), // from the form, see usedDrafts, unless it follows another one
   householdId: uuid("household_id").references(() => households.id).notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   description: text("description"),
@@ -101,14 +110,13 @@ export const chores = pgTable("chores", {
   notes: text("notes"),
   subtasks: text("subtasks").array(), // array of subtask strings
   reminder: varchar("reminder", { enum: reminderChoices }),
-  draft: varchar("draft"), // see expenses
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // Expenses table
 export const expenses = pgTable("expenses", {
-  id: uuid("id").primaryKey(), // made by the form, so saving twice makes one bill
+  id: uuid("id").primaryKey(), // from the form, see usedDrafts, unless it follows another one
   householdId: uuid("household_id").references(() => households.id).notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   amount: decimal("amount", { precision: 10, scale: 2 }).notNull(),
@@ -122,9 +130,6 @@ export const expenses = pgTable("expenses", {
   repeats: varchar("repeats", { enum: billRepeats }),
   repeatsFrom: date("repeats_from"), // the first date, which every later one is counted from
   nextOn: date("next_on"),
-  // A fingerprint of what the form sent, to tell the same draft saved again from one that was changed.
-  // Empty for what the server adds by itself.
-  draft: varchar("draft"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index("idx_expenses_next_on").on(table.nextOn)]);
 
@@ -140,7 +145,7 @@ export const expenseSplits = pgTable("expense_splits", {
 
 // Calendar events
 export const calendarEvents = pgTable("calendar_events", {
-  id: uuid("id").primaryKey(), // made by the form, like the id of a bill
+  id: uuid("id").primaryKey(), // from the form, see usedDrafts
   householdId: uuid("household_id").references(() => households.id).notNull(),
   title: varchar("title", { length: 255 }).notNull(),
   description: text("description"),
@@ -155,7 +160,6 @@ export const calendarEvents = pgTable("calendar_events", {
   allDay: boolean("all_day").default(false),
   notes: text("notes"),
   createdBy: varchar("created_by").references(() => users.id).notNull(),
-  draft: varchar("draft"), // see expenses
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
