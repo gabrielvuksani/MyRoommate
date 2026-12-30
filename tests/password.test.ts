@@ -90,6 +90,16 @@ describe("asking for a new password", () => {
     expect(JSON.stringify(await db.select().from(passwordResets))).not.toContain(kept);
   });
 
+  it("is limited for a whole day for one caller, because a mail plan only has so many for everyone", async () => {
+    const from = newAddress();
+    for (let i = 0; i < 20; i++) await ask(`someone${i}@example.com`, from).expect(200);
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 23 * 60 * 60_000 });
+    expect((await ask(ana.email, from).expect(429)).body.message).toMatch(/tomorrow/);
+    await ask(ana.email).expect(200); // from somewhere else
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
+    await ask(ana.email, from).expect(200);
+  });
+
   it("is limited, for one caller and for one inbox", async () => {
     const statuses = async (tries: number, request: (i: number) => request.Test) => {
       const all = [];

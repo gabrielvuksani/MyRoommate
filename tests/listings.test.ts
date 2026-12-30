@@ -1,7 +1,7 @@
 import type { Server } from "http";
 import { eq } from "drizzle-orm";
 import request from "supertest";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
 import { listingPhotos, typedListingSchema } from "../shared/schema";
 import { newAddress, signUp, startApp, type Person } from "./helpers";
@@ -97,6 +97,23 @@ describe("posting many listings", () => {
     for (let i = 0; i < 11; i++) statuses.push((await post(ana).set("X-Forwarded-For", from)).status);
     expect(statuses).toEqual([...Array(10).fill(200), 429]);
     await post(ben).expect(200);
+  });
+
+  it("is limited for a whole day too, because their photos stay in the database", async () => {
+    const from = newAddress();
+    const now = Date.now();
+    const statuses: number[] = [];
+    try {
+      for (let i = 0; i < 21; i++) {
+        vi.useFakeTimers({ toFake: ["Date"], now: now + Math.floor(i / 10) * 16 * 60_000 });
+        statuses.push((await post(ana).set("X-Forwarded-For", from)).status);
+      }
+      expect(statuses).toEqual([...Array(20).fill(200), 429]);
+      vi.setSystemTime(now + 24 * 60 * 60_000);
+      await post(ana).set("X-Forwarded-For", from).expect(200);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

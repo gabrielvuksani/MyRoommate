@@ -19,7 +19,7 @@ import {
 import { isPlainlyPrivate } from "./addresses";
 import { HttpError } from "./errors";
 import { found, homeOnScreen, isAuthenticated, requireHousehold, route } from "./http";
-import { byPerson, limitTo } from "./limits";
+import { aDay, byPerson, limitTo } from "./limits";
 import { billAdded, movedOut } from "./news";
 import { pushPublicKey, pushToHousehold, pushToUser, testDevice } from "./push";
 import { announce, broadcast, disconnectUser } from "./realtime";
@@ -40,7 +40,7 @@ const jsonField = z.string().transform((text, ctx) => {
 const homeLimit = limitTo(20); // each one has its own share of what the server sends
 const joinLimit = limitTo(20);
 const timeZoneLimit = limitTo(10); // moves every chore, event and reminder there is at home
-const listingLimit = limitTo(10); // each one can bring ten photos into the memory, and then into the database
+const listingLimit = [limitTo(10), limitTo(20, aDay)]; // each one can bring ten photos into the memory, and then into the database for good
 const subscribeLimit = limitTo(60, byPerson); // The app signs up again each time it starts.
 const testLimit = limitTo(10, byPerson);
 

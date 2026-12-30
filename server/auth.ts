@@ -14,7 +14,7 @@ import { config } from "./config";
 import { sendEmail } from "./email";
 import { HttpError } from "./errors";
 import { found, homeOnScreen, isAuthenticated, route } from "./http";
-import { limitTo } from "./limits";
+import { aDay, limitTo } from "./limits";
 import { billAdded, movedOut } from "./news";
 import { announce, disconnectSession, disconnectUser } from "./realtime";
 import { storage } from "./storage";
@@ -101,6 +101,7 @@ const allSignInsLimit = limitTo(60);
 // Everyone gets a share of what the server does at once, so nobody may have any number of accounts.
 const signUpLimit = limitTo(20);
 const resetLimit = limitTo(20);
+const mailLimit = limitTo(20, aDay); // a mail plan can have as few as 100 a day, for everyone
 const photoLimit = limitTo(20); // each one is held in memory and keeps a line to the photo storage
 // Counts the address asked for, whether or not it has an account, so nobody's inbox can be flooded.
 const addressAsked = (req: Request) => forgotPasswordSchema.safeParse(req.body).data?.email;
@@ -194,7 +195,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
 
   app.get("/api/forgot-password", (_req, res) => res.json({ available: !!config.email }));
 
-  app.post("/api/forgot-password", requireEmail, resetLimit, inboxLimit, route(async (req, res) => {
+  app.post("/api/forgot-password", requireEmail, mailLimit, inboxLimit, route(async (req, res) => {
     const { email } = forgotPasswordSchema.parse(req.body);
     res.json({ success: true });
     // Only looked up after the answer, so the time it takes gives nothing away either.
