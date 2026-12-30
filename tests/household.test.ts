@@ -214,14 +214,19 @@ describe("something typed for one home", () => {
   it("is not needed for reading, and every answer says which home it is about, so a page can tell", async () => {
     const { admin: ana, member: ben, household: oak } = await newHousehold(url, "Ana", "Ben");
     const reads = ["chores", "expenses", "balance", "calendar", "messages"];
-    const about = async (person: Person, path: string) => (await person.agent.get(`/api/${path}`).set("X-Home", oak.id)).headers["x-home"];
-    for (const path of reads) expect(await about(ana, path), path).toBe(oak.id);
+    // Like a page that still shows Oak, and like one that does not say what it shows.
+    const about = async (person: Person, path: string) => {
+      const [old, silent] = [await person.agent.get(`/api/${path}`).set("X-Home", oak.id), await person.agent.get(`/api/${path}`)];
+      expect([silent.status, silent.headers["x-home"]], path).toEqual([old.status, old.headers["x-home"]]);
+      return [old.status, old.headers["x-home"]];
+    };
+    for (const path of reads) expect(await about(ana, path), path).toEqual([200, oak.id]);
     await removeMember(ana, ben);
-    for (const path of reads) expect(await about(ben, path), path).toBe("none");
+    for (const path of reads) expect(await about(ben, path), path).toEqual([404, "none"]);
     const elm = (await createHome(ben)).body;
-    for (const path of reads) expect(await about(ben, path), path).toBe(elm.id);
+    for (const path of reads) expect(await about(ben, path), path).toEqual([200, elm.id]);
     // Where they live, who they are and what is owed in every home are about no home, so no page holds those answers up.
-    for (const path of ["households/current", "user", "user/debts"]) expect(await about(ben, path), path).toBeUndefined();
+    for (const path of ["households/current", "user", "user/debts"]) expect(await about(ben, path), path).toEqual([200, undefined]);
   });
 });
 
