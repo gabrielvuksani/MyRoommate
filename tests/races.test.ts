@@ -467,7 +467,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   });
 
   const VANCOUVER = "America/Vancouver";
-  const changeZone = (timeZone: string) => ana.agent.patch("/api/households/current/time-zone").send({ timeZone }).then((res) => res.status);
+  const changeZone = (timeZone: string) => ana.agent.patch("/api/households/current/time-zone").set("X-Forwarded-For", newAddress()).send({ timeZone }).then((res) => res.status);
 
   it("the time zone waits for what is being saved, and what comes after it waits too", async () => {
     const household = await moveIn(ana, ben);
