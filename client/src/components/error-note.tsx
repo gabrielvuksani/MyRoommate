@@ -26,13 +26,13 @@ export function ErrorNote({ children, onDismiss }: { children: ReactNode; onDism
   );
 }
 
-/** Shows failed saves from anywhere in the app. See the mutation cache in lib/queryClient. */
+/** Shows failed saves from anywhere in the app, once nobody is typing. See the mutation cache in lib/queryClient. */
 export function Notice() {
   const message = useSyncExternalStore(notice.subscribe, notice.get);
   if (!message) return null;
   return (
     <div
-      className="pointer-events-auto fixed inset-x-4 z-[200] mx-auto max-w-[398px]"
+      className="notice pointer-events-auto fixed inset-x-4 z-[200] mx-auto max-w-[398px]"
       style={{ top: "calc(12px + env(safe-area-inset-top, 0px))" }}
     >
       <ErrorNote onDismiss={notice.clear}>{message}</ErrorNote>

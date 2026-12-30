@@ -777,6 +777,8 @@ html:has(.typing) {
   scroll-padding-block: 8px 35%;
 }
 
+/* What has no place in the page waits until the keyboard is closed. */
+.typing .notice,
 .typing .install-banner {
   display: none;
 }
