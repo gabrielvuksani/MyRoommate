@@ -59,6 +59,8 @@ export default function AddExpense() {
   const waiting = waitingFor("your household", householdQuery);
   const members = householdQuery.data?.members ?? [];
   const nameOf = useNames();
+  // Someone can move out while this is open. Then nobody is chosen.
+  const paidBy = members.some(({ userId }) => userId === draft.paidBy) ? draft.paidBy : "";
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -85,7 +87,7 @@ export default function AddExpense() {
       (draft.amount.trim() !== "" && total === null && wrongAmount) ||
       (triedToSave && total === 0 && "The amount must be more than zero"),
     date: triedToSave && !isDay(draft.date) && "Choose a date",
-    paidBy: missing(draft.paidBy, "Choose who paid"),
+    paidBy: missing(paidBy, "Choose who paid"),
   };
 
   const createMutation = useMutation({
@@ -98,7 +100,7 @@ export default function AddExpense() {
           category: draft.category || null,
           notes: draft.notes.trim() || null,
           date: draft.date,
-          paidBy: draft.paidBy,
+          paidBy,
           splitType: draft.splitType,
           repeats: draft.isRecurring ? draft.frequency : null,
         },
@@ -111,7 +113,7 @@ export default function AddExpense() {
 
   const save = () => {
     setTriedToSave(true);
-    if (draft.title.trim() && isDay(draft.date) && draft.paidBy && shares) createMutation.mutate(shares, { onSuccess: () => setLocation("/expenses") }); // unless they have left this page by then
+    if (draft.title.trim() && isDay(draft.date) && paidBy && shares) createMutation.mutate(shares, { onSuccess: () => setLocation("/expenses") }); // unless they have left this page by then
     else focusFirstProblem();
   };
 
@@ -241,7 +243,7 @@ export default function AddExpense() {
 
                 <Field label="Who paid" hideLabel error={problems.paidBy}>
                   {(field) => (
-                    <Select value={draft.paidBy} onValueChange={(paidBy) => update({ paidBy })}>
+                    <Select value={paidBy} onValueChange={(paidBy) => update({ paidBy })}>
                       <SelectTrigger {...field} className={inputClass}>
                         <SelectValue placeholder="Who paid for this?" />
                       </SelectTrigger>

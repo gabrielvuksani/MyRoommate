@@ -59,6 +59,8 @@ export function AddChore() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
+  // Someone can move out while this is open. Then nobody is chosen.
+  const assignedTo = chore.assignedTo === ANYONE || members.some(({ userId }) => userId === chore.assignedTo) ? chore.assignedTo : "";
   const allDay = !chore.dueTime;
   const dueMoment = () => momentAt({ date: chore.dueDate, time: chore.dueTime || DAY_END }, zone);
   const reminder = chore.reminder === "none" ? null : (chore.reminder as Reminder);
@@ -70,7 +72,7 @@ export function AddChore() {
         id,
         title: chore.title,
         description: chore.description.trim(),
-        assignedTo: chore.assignedTo === ANYONE ? null : chore.assignedTo,
+        assignedTo: assignedTo === ANYONE ? null : assignedTo,
         dueDate: dueMoment(),
         allDay,
         timeZone: zone,
@@ -87,7 +89,7 @@ export function AddChore() {
   });
   const save = () => {
     setTriedToSave(true);
-    if (chore.title.trim() && chore.assignedTo && isDay(chore.dueDate)) createMutation.mutate(undefined, { onSuccess: () => setLocation("/chores") }); // unless they have left this page by then
+    if (chore.title.trim() && assignedTo && isDay(chore.dueDate)) createMutation.mutate(undefined, { onSuccess: () => setLocation("/chores") }); // unless they have left this page by then
     else focusFirstProblem();
   };
   const addSubtask = () => {
@@ -137,8 +139,8 @@ export function AddChore() {
             label="Who does it"
             hideLabel
             placeholder="Select household member..."
-            error={triedToSave && !chore.assignedTo && "Choose who does it"}
-            value={chore.assignedTo}
+            error={triedToSave && !assignedTo && "Choose who does it"}
+            value={assignedTo}
             onChange={(assignedTo) => update({ assignedTo })}
             options={[
               ...members.map((member): [string, string] => [member.userId, nameOf(member.userId)]),
