@@ -110,7 +110,7 @@ export function AddChore() {
         </div>
       </div>
 
-      <div className="content-with-header px-6 space-y-6 pb-32">
+      <div className="content-with-header px-6 space-y-6 pb-6">
         <FormSection Icon={ListTodo} color="from-blue-500 to-blue-600" title="Chore Details" text="What needs to be done?">
           <Field label="What's the task?" hideLabel error={triedToSave && !chore.title.trim() && "Give the chore a name"}>
             {(field) => (

@@ -90,6 +90,7 @@ html {
   --bar-height: 76px;
   --bar-padding: 8px;
   --bar-gap: 20px;
+  --above-bar: 112px; /* where the save button of a long form is */
 }
 
 /* Modern Typography */
@@ -420,6 +421,15 @@ html {
   overflow-x: clip; /* hidden would stop the header from staying on top */
 }
 
+/* The save button of a long form. It has its place at the end, and until that is in view it stays above the bottom bar. */
+.submit-bar {
+  position: sticky;
+  bottom: var(--above-bar);
+  margin-bottom: calc(var(--above-bar) - 120px); /* the page's own padding is the rest of that distance */
+  z-index: 30;
+  pointer-events: none;
+}
+
 /* visionOS Liquid Glass Header System */
 .floating-header {
   position: sticky;
@@ -712,6 +722,7 @@ textarea.message-input:focus-visible {
     --bar-height: 54px;
     --bar-padding: 4px;
     --bar-gap: max(8px, env(safe-area-inset-bottom, 0px));
+    --above-bar: calc(var(--bar-gap) + 62px);
   }
 
   html {
@@ -752,4 +763,20 @@ textarea.message-input:focus-visible {
 
 .chat-low .messages-content {
   padding-top: 8px;
+}
+
+/* While someone types on a phone, nothing of ours floats over the page: the header and the save button stay in their
+   places in it. The app says when, because a media query does not see every keyboard. The bottom bar goes in App.tsx. */
+.typing .floating-header,
+.typing .submit-bar {
+  position: static;
+}
+
+/* So the browser shows all of a text box above the keyboard, and has room for one on a phone held sideways too. */
+html:has(.typing) {
+  scroll-padding-block: 8px 35%;
+}
+
+.typing .install-banner {
+  display: none;
 }

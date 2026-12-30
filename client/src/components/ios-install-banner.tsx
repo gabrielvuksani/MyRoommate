@@ -23,7 +23,7 @@ export function IOSInstallBanner() {
 
   const step = "w-5 h-5 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0 text-[10px] font-bold";
   return (
-    <aside aria-label="Install myRoommate" className="fixed bottom-24 inset-x-6 z-50 max-w-[400px] mx-auto">
+    <aside aria-label="Install myRoommate" className="install-banner fixed bottom-24 inset-x-6 z-50 max-w-[400px] mx-auto">
       <div
         className="glass-card rounded-2xl animate-slide-up p-5 border"
         style={{ background: "var(--popover-surface)", borderColor: "var(--border)", color: "var(--text-secondary)" }}

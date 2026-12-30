@@ -129,7 +129,7 @@ export default function AddExpense() {
         </div>
       </div>
 
-      <div className="content-with-header px-6 space-y-6 pb-32">
+      <div className="content-with-header px-6 space-y-6 pb-6">
         {waiting ?? (
           <>
             <Card className="glass-card">

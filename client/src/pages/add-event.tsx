@@ -153,7 +153,7 @@ export function AddEvent() {
         </div>
       </div>
 
-      <div className="content-with-header px-6 space-y-6 pb-32">
+      <div className="content-with-header px-6 space-y-6 pb-6">
         <FormSection Icon={Calendar} color="from-blue-500 to-blue-600" title="Event Details" text="What's happening?">
           <Field label="Event title" hideLabel error={triedToSave && !event.title.trim() && "Give the event a name"}>
             {(field) => (
