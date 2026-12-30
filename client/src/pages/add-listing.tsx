@@ -124,7 +124,8 @@ export default function AddListing() {
   const checks = (field: "lifestylePreferences" | "amenities", title: string, options: Record<string, string>) => (
     <fieldset>
       <legend className="font-medium mb-2" style={{ color: "var(--text-primary)" }}>{title}</legend>
-      <div className="grid grid-cols-2 gap-x-3">
+      {/* Two columns where the longest word fits beside its box, and one where it does not. */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,8.75rem),1fr))] gap-x-3">
         {Object.entries(options).map(([value, name]) => (
           <label key={value} className="min-h-11 flex items-center gap-2 text-sm cursor-pointer">
             <Checkbox
@@ -133,7 +134,7 @@ export default function AddListing() {
                 update({ [field]: checked ? [...form[field], value] : form[field].filter((item) => item !== value) })
               }
             />
-            {name}
+            <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
           </label>
         ))}
       </div>
