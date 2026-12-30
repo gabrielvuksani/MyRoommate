@@ -91,11 +91,11 @@ describe("removing listings", () => {
 });
 
 describe("posting many listings", () => {
-  it("is limited, like tries to join a home", async () => {
+  it("is limited", async () => {
     const from = newAddress();
     const statuses: number[] = [];
-    for (let i = 0; i < 21; i++) statuses.push((await post(ana).set("X-Forwarded-For", from)).status);
-    expect(statuses).toEqual([...Array(20).fill(200), 429]);
+    for (let i = 0; i < 11; i++) statuses.push((await post(ana).set("X-Forwarded-For", from)).status);
+    expect(statuses).toEqual([...Array(10).fill(200), 429]);
     await post(ben).expect(200);
   });
 });
@@ -119,6 +119,13 @@ describe("listing photos", () => {
     await post(ana, {}, [jpeg(1024 * 1024)]).expect(400);
     // Named as a JPEG, but it is not one.
     await post(ana, {}, [Buffer.from("<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>")]).expect(400);
+  });
+
+  it("come with one short text and no more, so a form cannot fill the memory", async () => {
+    expect((await post(ana, { description: "x".repeat(5001) }).expect(400)).body.message).toMatch(/up to 5000 characters/);
+    await post(ana, { description: "😀".repeat(2500) }).expect(200);
+    await post(ana, { state: "x".repeat(20 * 1024) }).expect(400);
+    await post(ana).field("more", "text").expect(400);
   });
 
   it("need a sign-in to send, and nothing else takes a large body", async () => {

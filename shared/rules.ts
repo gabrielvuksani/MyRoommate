@@ -3,6 +3,7 @@
 import { z } from "zod";
 
 export const MAX_MESSAGE = 5000;
+const MAX_DESCRIPTION = 5000;
 export const MESSAGE_PAGE = 50;
 export const MAX_LISTING_PHOTOS = 10;
 export const MAX_PHOTO_BYTES = 1024 * 1024;
@@ -30,6 +31,7 @@ export const freeInOrder: [(room: { availableFrom: Date; availableTo?: Date | nu
 /** The parts of a listing that people type in. The rest is chosen from a list. */
 export const typedListingSchema = z.object({
   title,
+  description: z.string().max(MAX_DESCRIPTION, `Descriptions can be up to ${MAX_DESCRIPTION} characters`).nullish(),
   rent: wholeDollars.min(1, "Rent must be more than zero"),
   utilities: wholeDollars.min(0, "Utilities cannot be negative").nullish(),
   location: z.string().trim().min(1, "Enter the street address").max(255),

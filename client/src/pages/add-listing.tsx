@@ -158,7 +158,7 @@ export default function AddListing() {
       <div className="content-with-header px-6 space-y-6">
         <FormSection Icon={Home} color="from-blue-500 to-purple-500" title="Basic Information" text="Tell us about your listing">
           {text("title", "Listing Title *", { placeholder: "e.g., Quiet room near campus" })}
-          <Field label="Description">
+          <Field label="Description" error={triedToSave && problems.description}>
             {(props) => (
               <Textarea
                 {...props}
