@@ -1039,9 +1039,8 @@ export class DatabaseStorage {
     return db.transaction(async (tx) => {
       await this.holdAccount(tx, userId);
       const [{ id }] = await tx.insert(roommateListings).values({ ...listing, createdBy: userId }).returning({ id: roommateListings.id });
-      if (photos.length > 0) {
-        await tx.insert(listingPhotos).values(photos.map((data, position) => ({ listingId: id, position, data })));
-      }
+      // One at a time, because the database driver copies all that goes in one go.
+      for (const [position, data] of photos.entries()) await tx.insert(listingPhotos).values({ listingId: id, position, data });
       return id;
     });
   }
