@@ -174,7 +174,7 @@ export default function AddExpense() {
                   )}
                 </Field>
 
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {[10, 25, 50, 100].map((amount) => (
                     <button key={amount} type="button" onClick={() => update({ amount: String(amount) })} className={chip} style={chipStyle}>
                       ${amount}
