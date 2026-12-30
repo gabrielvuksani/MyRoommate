@@ -5,7 +5,7 @@ import { deviceZone } from "@/lib/dates";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import { findZones, timeIn, zoneChoice, zoneChoices } from "@/lib/time-zones";
-import { ErrorNote } from "@/components/error-note";
+import { SubmitError } from "@/components/error-note";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 
@@ -48,7 +48,7 @@ export function TimeZoneDialog({ zone, className }: { zone: string; className: s
             </DialogTitle>
             <DialogDescription style={secondaryText}>7:00 PM stays 7:00 PM. Reminders follow the new time.</DialogDescription>
           </DialogHeader>
-          {changeMutation.isError && <div className="mt-4"><ErrorNote>{changeMutation.error.message}</ErrorNote></div>}
+          <SubmitError error={changeMutation.error} className="mt-4" />
           <div className="mt-6 flex gap-3">
             <button
               type="button"
@@ -76,7 +76,7 @@ export function TimeZoneDialog({ zone, className }: { zone: string; className: s
       ) : (
         <DialogContent
           aria-describedby={undefined}
-          className="flex flex-col h-[min(36rem,calc(100dvh-2rem))] overflow-hidden"
+          className="flex flex-col h-[36rem] overflow-hidden"
           onOpenAutoFocus={(event) => {
             // On a phone the keyboard would cover half the list, and the likely ones are on top.
             if (!window.matchMedia("(pointer: coarse)").matches) return;
@@ -123,8 +123,8 @@ function ZoneList({ zone, query, onQuery, onChoose }: ZoneListProps) {
 
   return (
     <>
-      <DialogHeader className="p-6 pb-4 text-left space-y-4">
-        <DialogTitle className="text-xl font-bold pr-10" style={primaryText}>Time zone at home</DialogTitle>
+      <DialogHeader className="p-6 pb-4 text-left space-y-4 group-data-[tight]/dialog:p-2 group-data-[tight]/dialog:pr-14">
+        <DialogTitle className="text-xl font-bold pr-10 group-data-[tight]/dialog:sr-only" style={primaryText}>Time zone at home</DialogTitle>
         <Input
           role="combobox"
           aria-label="Search by city or name"

@@ -8,7 +8,7 @@ import { fetchHome, type HomeDetails } from "@/lib/home";
 import { tellApart } from "@/lib/nameUtils";
 import { ApiError, apiRequest, homeKey, queryClient } from "@/lib/queryClient";
 import { PasswordInput, passwordStyle } from "@/components/auth-card";
-import { ErrorNote } from "@/components/error-note";
+import { SubmitError } from "@/components/error-note";
 import { Field, focusFirstProblem } from "@/components/field";
 import { LoadFailed, Loading } from "@/components/load-state";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -42,7 +42,7 @@ export function DeleteAccount() {
       <DialogContent
         role="alertdialog"
         hideClose={deleteMutation.isPending}
-        className="p-6 max-h-[90dvh] overflow-y-auto"
+        className="p-6"
         onOpenAutoFocus={(event) => {
           // While it loads there is only the button that closes it, and Enter would press that.
           event.preventDefault();
@@ -90,7 +90,7 @@ function Question() {
       { onError: (error) => void (error instanceof ApiError && error.status === 409 && toldQuery.refetch()) },
     );
   };
-  const problem = deleteMutation.isError && <ErrorNote>{deleteMutation.error.message}</ErrorNote>;
+  const problem = <SubmitError error={deleteMutation.error} />;
 
   return (
     <>
