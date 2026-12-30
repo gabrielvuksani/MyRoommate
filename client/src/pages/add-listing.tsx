@@ -13,6 +13,7 @@ import BackButton from "@/components/back-button";
 import { Choice } from "@/components/choice";
 import { Field, FieldError, focusFirstProblem } from "@/components/field";
 import { FormSection } from "@/components/form-section";
+import { SubmitBar } from "@/components/submit-bar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -155,7 +156,7 @@ export default function AddListing() {
         </div>
       </div>
 
-      <div className="content-with-header px-6 space-y-6">
+      <div className="content-with-header px-6 space-y-6 pb-6">
         <FormSection Icon={Home} color="from-blue-500 to-purple-500" title="Basic Information" text="Tell us about your listing">
           {text("title", "Listing Title *", { placeholder: "e.g., Quiet room near campus" })}
           <Field label="Description" error={triedToSave && problems.description}>
@@ -263,20 +264,18 @@ export default function AddListing() {
           </p>
         </FormSection>
 
-        <div>
-          {triedToSave && (Object.keys(problems).length > 0 || photos.length === 0) && (
-            <div className="mb-3 text-center"><FieldError>Some fields above need your attention</FieldError></div>
-          )}
-          <button
-            type="button"
-            onClick={save}
-            disabled={createMutation.isPending || isShrinking}
-            className="w-full py-4 px-6 bg-gradient-to-r from-blue-600 to-purple-600 text-white rounded-2xl font-semibold text-lg disabled:opacity-60 disabled:cursor-not-allowed"
-          >
-            {createMutation.isPending ? "Creating Listing…" : "Create Listing"}
-          </button>
-        </div>
+        {triedToSave && (Object.keys(problems).length > 0 || photos.length === 0) && (
+          <div className="text-center"><FieldError>Some fields above need your attention</FieldError></div>
+        )}
       </div>
+
+      <SubmitBar
+        label="Create Listing"
+        pendingLabel={isShrinking ? "Adding photos…" : "Creating Listing…"}
+        isPending={createMutation.isPending || isShrinking}
+        onSubmit={save}
+        floats={false}
+      />
     </div>
   );
 }

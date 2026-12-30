@@ -43,7 +43,7 @@ function handleErrors(err: any, _req: Request, res: Response, next: NextFunction
   if (err.cause?.code?.startsWith("22")) {
     return res.status(400).json({ message: "Something you entered cannot be saved. Please check it and try again." });
   }
-  if (err.type === "entity.too.large") return res.status(413).json({ message: "That is too long. Please shorten it and try again." });
+  if (err.type === "entity.too.large" || err.code === "LIMIT_FIELD_VALUE") return res.status(413).json({ message: "That is too long. Please shorten it and try again." });
   const status = err.status || err.statusCode || (err.name === "MulterError" ? 400 : 500);
   if (status >= 500) console.error(err);
   res.status(status).json({ message: status >= 500 ? "Something went wrong. Please try again." : err.message });

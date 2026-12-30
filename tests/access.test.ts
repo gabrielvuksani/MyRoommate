@@ -170,10 +170,12 @@ describe("your own account", () => {
     };
     const kinds = Object.keys(add) as (keyof typeof add)[];
     for (const kind of kinds) await eve.agent.post(`/api/${kind}`).send(add[kind]()).expect(200);
+    const { id } = (await eve.agent.get("/api/chores").expect(200)).body[0];
     for (let i = kinds.length; i < 300; i += 37) {
       await Promise.all(Array.from({ length: 37 }, () => eve.agent.post("/api/messages").send(add.messages()).expect(200)));
     }
     for (const kind of kinds) await eve.agent.post(`/api/${kind}`).send(add[kind]()).expect(429);
+    await eve.agent.patch(`/api/chores/${id}`).send({ status: "done" }).expect(429); // would add the next one, if it repeats
     await finn.agent.post("/api/messages").send(add.messages()).expect(200);
   });
 });

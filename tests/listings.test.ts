@@ -142,8 +142,9 @@ describe("listing photos", () => {
     expect((await post(ana, { description: "x".repeat(5001) }).expect(400)).body.message).toMatch(/up to 5000 characters/);
     await post(ana, { description: "😀".repeat(2500) }).expect(200);
     const long = "가".repeat(255); // three bytes each, and still all of it fits
-    await post(ana, { description: "가".repeat(5000), title: long, location: long, city: long }).expect(200);
-    await post(ana, { state: "x".repeat(20 * 1024) }).expect(400);
+    const everyField = { title: long, location: long, city: long, state: long, zipCode: long, university: long, distanceToCampus: long };
+    await post(ana, { description: "가".repeat(5000), ...everyField }).expect(200);
+    expect((await post(ana, { state: "x".repeat(24 * 1024) }).expect(413)).body.message).toBe("That is too long. Please shorten it and try again.");
     await post(ana).field("more", "text").expect(400);
   });
 

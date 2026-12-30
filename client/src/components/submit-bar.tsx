@@ -6,10 +6,12 @@ interface SubmitBarProps {
   pendingLabel: string;
   isPending: boolean;
   onSubmit: () => void;
+  /** Stays in view above the bottom bar until its place at the end is reached. */
+  floats?: boolean;
 }
 
 /** The save button at the end of a long form. See .submit-bar and .typing in index.css for where it is. */
-export function SubmitBar({ label, pendingLabel, isPending, onSubmit }: SubmitBarProps) {
+export function SubmitBar({ label, pendingLabel, isPending, onSubmit, floats = true }: SubmitBarProps) {
   // Room to scroll this button up from behind a keyboard that covers the page. When the keyboard closes, the button
   // goes back above the bottom bar and the room is above it, until nobody sees it. Any sooner, and the page would jump.
   const covered = useKeyboardCover();
@@ -27,7 +29,7 @@ export function SubmitBar({ label, pendingLabel, isPending, onSubmit }: SubmitBa
   return (
     <>
       <div ref={space} style={room(covered > 0 ? 0 : kept)} />
-      <div className="submit-bar px-4">
+      <div className={`px-4 ${floats ? "submit-bar" : ""}`}>
         <button
           type="button"
           onClick={(event) => {

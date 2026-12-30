@@ -37,7 +37,8 @@ const jsonField = z.string().transform((text, ctx) => {
   }
 });
 
-// What people add stays for good, so nobody may fill the database. Many can share an address, such as a dorm.
+// What people add stays for good, so nobody may fill the database. That goes for a finished chore too, because the next
+// one of its series is added then. Many can share an address, such as a dorm.
 const addLimit = [limitTo(2000), limitTo(300, byPerson)];
 const homeLimit = limitTo(20); // each one has its own share of what the server sends
 const joinLimit = limitTo(20);
@@ -139,7 +140,7 @@ export function registerRoutes(app: Express) {
     res.json(chore);
   }));
 
-  app.patch("/api/chores/:id", isAuthenticated, route(async (req, res) => {
+  app.patch("/api/chores/:id", isAuthenticated, addLimit, route(async (req, res) => {
     const id = uuid.parse(req.params.id);
     const updates = updateChoreSchema.parse(req.body);
     const { household } = await requireHousehold(req);
