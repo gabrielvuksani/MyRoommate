@@ -5,6 +5,7 @@ import { MAX_MESSAGE } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { useKeyboard } from "@/hooks/use-keyboard";
+import { useReadingPlace } from "@/hooks/use-reading-place";
 import { useLive } from "@/lib/live";
 import { addMessage, useMessages } from "@/lib/messages";
 import { apiRequest } from "@/lib/queryClient";
@@ -27,8 +28,6 @@ const statusLooks = {
 };
 
 const smallButton = "min-h-11 px-4 rounded-xl text-sm font-semibold";
-/** Less than a message, so whoever has scrolled up to read one is left alone. */
-const AT_THE_END = 40;
 
 export default function Messages() {
   const [text, setText] = useState("");
@@ -39,43 +38,14 @@ export default function Messages() {
   const live = useLive();
   const keyboard = useKeyboard();
 
-  const list = useRef<HTMLDivElement>(null);
-  const content = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const typingEnds = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const { chat, messages } = useMessages(useHousehold().data!.id);
   const waiting = waitingFor("your chat", chat);
 
-  // Follow new messages from the end of the chat, and stay put when older ones appear above.
-  const newest = messages.at(-1)?.id;
-  const oldest = messages[0]?.id;
-  const seen = useRef<{ newest?: string; height: number }>({ height: 0 });
-  const isAtTheEnd = useRef(true);
-  useLayoutEffect(() => {
-    const element = list.current;
-    if (!element || !newest) return;
-    if (newest === seen.current.newest) element.scrollTop += element.scrollHeight - seen.current.height;
-    else if (isAtTheEnd.current || messages.at(-1)?.userId === user.id) element.scrollTop = element.scrollHeight;
-    seen.current = { newest, height: element.scrollHeight };
-  }, [newest, oldest]);
-  // The box grows, the phone is turned, its keyboard opens or someone starts typing: at the end, the newest
-  // stays in view, and further up nothing moves.
-  useEffect(() => {
-    const element = list.current!;
-    const look = () => {
-      isAtTheEnd.current = element.scrollTop + element.clientHeight > element.scrollHeight - AT_THE_END;
-    };
-    const resized = new ResizeObserver(() => {
-      if (isAtTheEnd.current && seen.current.newest) element.scrollTop = element.scrollHeight;
-    });
-    element.addEventListener("scroll", look);
-    for (const part of [element, content.current!]) resized.observe(part);
-    return () => {
-      element.removeEventListener("scroll", look);
-      resized.disconnect();
-    };
-  }, []);
+  const newest = messages.at(-1);
+  const { header, list, content } = useReadingPlace({ oldest: messages[0]?.id, newest: newest?.id, isNewestMine: newest?.userId === user.id });
 
   // As high as what is in it, up to a part of what can be seen.
   useLayoutEffect(() => {
@@ -122,10 +92,10 @@ export default function Messages() {
 
   return (
     <div
-      className={`flex flex-col page-transition ${keyboard.height <= 500 ? "chat-low" : ""}`}
+      className={`flex flex-col page-transition ${keyboard.isOpen || keyboard.height <= 500 ? "chat-low" : ""}`}
       style={{ height: `calc(100dvh - ${keyboard.behind}px)` }}
     >
-      <div className={`chat-header fixed top-0 left-0 right-0 z-50 ${keyboard.isTight ? "sr-only" : ""}`}>
+      <div ref={header} className={`chat-header fixed top-0 left-0 right-0 z-50 ${keyboard.isTight ? "sr-only" : ""}`}>
         <div className="page-header bg-transparent max-w-[430px] mx-auto">
           <div className="flex items-center justify-between">
             <div>
@@ -145,7 +115,7 @@ export default function Messages() {
         tabIndex={0}
         aria-label="Messages"
         role="region"
-        className="focus-inset flex-1 min-h-0 overflow-y-auto messages-content px-6 pb-4 low:pb-1"
+        className="focus-inset flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] messages-content px-6 pb-4 low:pb-1"
       >
         <div ref={content}>
           {waiting ??

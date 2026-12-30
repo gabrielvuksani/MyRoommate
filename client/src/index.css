@@ -730,14 +730,14 @@ textarea.message-input:focus-visible {
   }
 }
 
-/* The chat scrolls by itself, so with little height its header stays, on one line. The page says when, because a
-   keyboard can leave little height too, and that is not always something a media query sees. */
+/* The chat scrolls by itself, so with little height its header stays, on one line and in a place of its own. The page
+   says when: with any phone's keyboard open too, which is not always something a media query sees. */
 .chat-low .chat-header:not(.sr-only) {
   position: static;
 }
 
 .chat-low .chat-header .page-header {
-  padding-block: 4px;
+  padding-block: calc(4px + env(safe-area-inset-top, 0px)) 4px;
 }
 
 .chat-low .chat-header .page-title {

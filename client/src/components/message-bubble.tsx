@@ -13,7 +13,7 @@ function sentAt(value: string) {
 export default function MessageBubble({ message, isOwn }: { message: Sent<MessageDetails>; isOwn: boolean }) {
   const { user } = message;
   return (
-    <div className={`flex mb-4 animate-fade-in ${isOwn ? "justify-end" : "justify-start"}`}>
+    <div data-message className={`flex mb-4 animate-fade-in ${isOwn ? "justify-end" : "justify-start"}`}>
       <div className={`flex flex-col max-w-[80%] ${isOwn ? "items-end" : "items-start"}`}>
         <div className={`flex items-center gap-3 mb-2 ${isOwn ? "flex-row-reverse" : ""}`}>
           <QuickAvatar user={user} size="sm" className="shadow-lg" />
