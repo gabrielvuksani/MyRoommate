@@ -58,7 +58,9 @@ function sameOrigin(req: IncomingMessage): boolean {
   }
 }
 
+/** Says no and hangs up, also on someone who would keep their side open. */
 function refuse(socket: Duplex, status: string) {
+  socket.once("finish", () => socket.destroy());
   socket.end(`HTTP/1.1 ${status}\r\nConnection: close\r\n\r\n`);
 }
 
@@ -67,9 +69,14 @@ export function setupRealtime(server: Server, sessionMiddleware: RequestHandler)
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });
 
   server.on("upgrade", (req, socket, head) => {
-    // Leave every other path alone. In development Vite uses this server too.
-    if (new URL(req.url ?? "/", "http://localhost").pathname !== "/ws") return;
+    // From here on nobody else looks after this line: an error nobody hears stops the server, and one that gets no
+    // answer stays open.
     socket.on("error", () => socket.destroy());
+    if (URL.parse(req.url ?? "/", "http://localhost")?.pathname !== "/ws") {
+      const isAlone = server.listenerCount("upgrade") === 1; // In development Vite listens here too, for lines of its own.
+      if (isAlone) refuse(socket, "404 Not Found");
+      return;
+    }
     if (!sameOrigin(req)) return refuse(socket, "403 Forbidden");
 
     sessionMiddleware(req as any, {} as any, async () => {

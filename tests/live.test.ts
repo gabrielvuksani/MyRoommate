@@ -1,4 +1,5 @@
 import type { Server } from "http";
+import net from "net";
 import * as pushService from "../server/deliver";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Test } from "supertest";
@@ -24,6 +25,29 @@ describe("live updates", () => {
     expect(await connect(port, {}).opened).toBe(401);
     expect(await connect(port, { Cookie: loner.cookie }).opened).toBe(403);
     expect(await connect(port, { Cookie: ours.admin.cookie, Origin: "https://evil.example" }).opened).toBe(403);
+  });
+
+  it("answers whoever asks for any other line, hangs up, and is still there after that", async () => {
+    // Someone who never hangs up on their side. `goes` breaks the line off instead, as a phone without a signal does.
+    const ask = (target: string, goes = false) =>
+      new Promise<string>((resolve) => {
+        const line = net.connect({ port, host: "127.0.0.1", allowHalfOpen: true });
+        let answer = "";
+        line.on("data", (data) => (answer += data)).on("error", () => {}).on("end", () => resolve(answer.split("\r\n")[0]));
+        line.write(`GET ${target} HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`, () => {
+          if (goes) setTimeout(() => resolve(String(line.resetAndDestroy() && "")), 5);
+        });
+      });
+    const lines = () => new Promise<number>((resolve) => server.getConnections((_error, count) => resolve(count)));
+    const before = await lines();
+    for (const target of ["/", "/not-ws", "/ws/", "/socket.io/?EIO=4", "//a:b", "http://[", "*"]) {
+      expect([target, await ask(target)]).toEqual([target, "HTTP/1.1 404 Not Found"]);
+      await ask(target, true);
+    }
+    expect(await ask("/ws")).toBe("HTTP/1.1 401 Unauthorized");
+    await ask("/ws", true);
+    await until(async () => expect(await lines()).toBeLessThanOrEqual(before));
+    expect((await fetch(`${url}/api/forgot-password`)).status).toBe(200);
   });
 
   it("delivers a message to the household and nobody else", async () => {
