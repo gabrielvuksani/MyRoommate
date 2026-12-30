@@ -50,7 +50,7 @@ The hosted database needs its tables too. Run `npm run db:push` once with its `D
 
 Set `SESSION_SECRET` first, because the app will not start in production without it. Once it is built, it runs without the development packages.
 
-Put exactly one proxy in front that handles HTTPS and passes on `X-Forwarded-For`, as most hosts do by themselves. Sign-in does not work without HTTPS. The limits on sign-in tries trust the address that the proxy passes on, so nobody should be able to reach the server around it.
+Put exactly one proxy in front that handles HTTPS and passes on `X-Forwarded-For`, as most hosts do by themselves. Sign-in does not work without HTTPS. The limits on tries, such as signing in and signing up, trust the address that the proxy passes on, so nobody should be able to reach the server around it.
 
 If the database is on another machine, add `?sslmode=verify-full` to `DATABASE_URL`. This encrypts the connection and checks the certificate. A database on the same machine needs nothing extra.
 

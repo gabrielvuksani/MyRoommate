@@ -37,33 +37,74 @@ export const pushPublicKey = config.vapid?.publicKey ?? null;
 /** Push services take at most 32 characters, and only letters, digits, - and _. */
 const tagFor = (about: string[]) => createHash("sha256").update(JSON.stringify(about)).digest("base64url").slice(0, 32);
 
-/** How many can be on their way at once for one home. Each holds a line open, and an address that never answers holds it for long. */
+/**
+ * How many can be on their way at once, for one home and for all of them together. Each holds a line open, and an
+ * address that never answers holds it for long. A server can only have so many lines, and people need some too.
+ */
 const AT_ONCE = 20;
-const homes = new Map<string, { onTheirWay: number; waiting: (() => void)[] }>();
+const TOGETHER = 200;
+let onTheirWay = 0;
+const homes = new Map<string, { onTheirWay: number; waiting: Set<() => void> }>();
 
-/** Does the work once it is this home's turn. No home waits for another one's. */
-async function inTurn<T>(home: string, work: () => Promise<T>): Promise<T> {
-  const line = homes.get(home) ?? { onTheirWay: 0, waiting: [] };
-  homes.set(home, line);
-  if (line.onTheirWay < AT_ONCE) line.onTheirWay++;
-  else await new Promise<void>((goAhead) => line.waiting.push(goAhead)); // whoever is done hands over their place
+let isGiving = false;
+
+/**
+ * Gives away the lines that are free, each to the home that has the fewest. So however much one home sends, it is
+ * never in front of the others. One at a time, because starting a push keeps the whole server busy for a moment, and
+ * two hundred of those in a row would hold up everyone's pages.
+ */
+function giveLines() {
+  if (isGiving) return;
+  isGiving = true;
+  setImmediate(() => {
+    isGiving = false;
+    if (onTheirWay >= TOGETHER) return;
+    const [next] = [...homes.values()]
+      .filter((home) => home.waiting.size > 0 && home.onTheirWay < AT_ONCE)
+      .sort((a, b) => a.onTheirWay - b.onTheirWay);
+    if (!next) return;
+    const [start] = next.waiting;
+    next.waiting.delete(start);
+    next.onTheirWay++;
+    onTheirWay++;
+    start();
+    giveLines();
+  });
+}
+
+/**
+ * Sends once there is a line for it. The time limit includes waiting, so however many there are, each one is over by
+ * then. One that would get its line too late to connect gives up.
+ */
+async function send(home: string, device: PushSubscriptionRow, payload: PushPayload): Promise<"sent" | "gone" | "failed"> {
+  const askedAt = performance.now();
+  const ours = homes.get(home) ?? { onTheirWay: 0, waiting: new Set() };
+  homes.set(home, ours);
+  const hasLine = await new Promise<boolean>((resolve) => {
+    const start = () => {
+      clearTimeout(givingUp);
+      resolve(true);
+    };
+    const givingUp = setTimeout(() => {
+      ours.waiting.delete(start);
+      resolve(false);
+    }, (LIMIT * 7) / 8);
+    ours.waiting.add(start);
+    giveLines();
+  });
   try {
-    return await work();
+    return hasLine ? await sendNow(device, payload, Math.floor(LIMIT - (performance.now() - askedAt))) : "failed";
   } finally {
-    const next = line.waiting.shift();
-    if (next) next();
-    else if (--line.onTheirWay === 0) homes.delete(home);
+    if (hasLine) {
+      ours.onTheirWay--;
+      onTheirWay--;
+    }
+    if (ours.onTheirWay === 0 && ours.waiting.size === 0) homes.delete(home);
+    giveLines();
   }
 }
 
-/** The time limit includes waiting for its turn, so however many there are, each one is over by then. */
-function send(home: string, device: PushSubscriptionRow, payload: PushPayload): Promise<"sent" | "gone" | "failed"> {
-  const askedAt = performance.now();
-  return inTurn(home, () => sendNow(device, payload, Math.floor(LIMIT - (performance.now() - askedAt))));
-}
-
 async function sendNow(device: PushSubscriptionRow, { until, about, ...payload }: PushPayload, timeLeft: number): Promise<"sent" | "gone" | "failed"> {
-  if (timeLeft < LIMIT / 8) return "failed"; // too little to connect in
   const secondsLeft = until ? Math.ceil((until.getTime() - Date.now()) / 1000) : DAY;
   if (secondsLeft <= 0) return "failed";
   const tag = tagFor(about);

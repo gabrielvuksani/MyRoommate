@@ -1,10 +1,10 @@
-import { expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { deliver } from "../server/deliver";
 import { pushToHousehold } from "../server/push";
 import { storage } from "../server/storage";
 
-const LIMIT = 1500;
-vi.mock("../server/deliver", () => ({ LIMIT: 1500, deliver: vi.fn() }));
+const LIMIT = 3000;
+vi.mock("../server/deliver", () => ({ LIMIT: 3000, deliver: vi.fn() }));
 vi.spyOn(console, "error").mockImplementation(() => {});
 
 /** How many devices each home has. */
@@ -49,7 +49,7 @@ it("a home whose push services never answer holds a few lines open, however much
   expect(results.every(({ to, tryAgain }) => to.length === 0 && tryAgain)).toBe(true);
   expect(most.bad).toBe(20);
   // One whose turn comes too late to connect is not tried at all.
-  expect(Math.min(...timeGiven.mock.calls.map(([ms]) => ms))).toBeGreaterThanOrEqual(LIMIT / 8);
+  expect(Math.min(...timeGiven.mock.calls.map(([ms]) => ms))).toBeGreaterThanOrEqual(LIMIT / 8 - 5); // timers count in whole milliseconds
   // And then every place is free again.
   isDown = false;
   expect((await say("bad")).to).toHaveLength(10);
@@ -61,4 +61,63 @@ it("a morning with many bills reaches everyone", async () => {
   const results = await Promise.all(Array.from({ length: 10 }, () => say("full")));
   expect(results.map(({ to }) => to.length)).toEqual(Array(10).fill(16));
   expect([most.full, tried.full]).toEqual([20, 160]);
+});
+
+describe("many homes at once", () => {
+  /** Push services that answer when the test says so. */
+  function byHand() {
+    const [open, order]: [Map<string, () => void>, string[]] = [new Map(), []];
+    vi.mocked(deliver).mockImplementation(({ endpoint }) => {
+      order.push(endpoint.split("/")[3]);
+      return new Promise((resolve) => open.set(`${endpoint} ${order.length}`, () => resolve(201)));
+    });
+    const answer = (count = 1) => [...open].slice(0, count).forEach(([key, go]) => (open.delete(key), go()));
+    return { open, order, answer };
+  }
+  const crowd = Array.from({ length: 12 }, (_, i) => `crowd-${i}`);
+  for (const home of crowd) devices[home] = 10;
+  devices.quiet = 1;
+
+  it("hold two hundred lines together and no more, and one that sends little is next, however many are waiting", async () => {
+    const { open, order, answer } = byHand();
+    const theirs = Promise.all(crowd.flatMap((home) => [say(home), say(home), say(home)])); // 360 pushes, with lines for 200
+    await vi.waitFor(() => expect(open.size).toBe(200));
+    const ours = say("quiet");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(open.size).toBe(200);
+    answer();
+    await vi.waitFor(() => expect(order).toHaveLength(201));
+    expect([order.at(-1), open.size]).toEqual(["quiet", 200]);
+
+    // Every line is used again, and everyone gets theirs.
+    const going = setInterval(() => answer(200), 5);
+    expect((await ours).to).toHaveLength(1);
+    expect((await theirs).map(({ to }) => to.length)).toEqual(Array(36).fill(10));
+    clearInterval(going);
+    expect(order).toHaveLength(361);
+  });
+
+  it("get their lines one at a time, so that the server can do something else in between", async () => {
+    const { order, answer } = byHand();
+    const theirs = Promise.all(crowd.map((home) => say(home)));
+    // Whatever else is due gets its turn while there are still pushes to start.
+    const seen = new Set<number>();
+    while (order.length < 120) {
+      seen.add(order.length);
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    expect(seen.size).toBeGreaterThan(100);
+    answer(200);
+    await theirs;
+  });
+
+  it("wait no longer than the limit, also when no line ever comes free", async () => {
+    const { open, order, answer } = byHand();
+    const theirs = Promise.all(crowd.map((home) => Promise.all([say(home), say(home)])));
+    await vi.waitFor(() => expect(open.size).toBe(200));
+    expect(await say("quiet")).toEqual({ to: [], tryAgain: true });
+    expect(order).toHaveLength(200); // It was not even tried.
+    answer(200);
+    await theirs;
+  });
 });

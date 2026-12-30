@@ -3,7 +3,7 @@ import request from "supertest";
 import { db } from "../server/db";
 import { messages } from "../shared/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bill, deleteHome, join, newHousehold, removeMember, signUp, startApp } from "./helpers";
+import { bill, deleteHome, join, newAddress, newHousehold, removeMember, signUp, startApp } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -125,6 +125,23 @@ describe("your own account", () => {
     }
     expect(statuses[0]).toBe(401);
     expect(statuses.at(-1)).toBe(429);
+  });
+
+  it("limits how many accounts and homes can be made from one address, also when each one works", async () => {
+    const [from, cleo] = [newAddress(), await signUp(url, "Cleo")];
+    const many = (i: number) => ({ email: `many${i}@example.com`, password: "correct-horse", firstName: "Many", lastName: "Tester" });
+    const [accounts, homes]: number[][] = [[], []];
+    for (let i = 0; i < 21; i++) accounts.push((await request(url).post("/api/register").set("X-Forwarded-For", from).send(many(i))).status);
+    expect(accounts).toEqual([...Array(20).fill(201), 429]);
+    let home = "none";
+    for (let i = 0; i < 21; i++) {
+      const { status, body } = await cleo.agent.post("/api/households").set({ "X-Forwarded-For": from, "X-Home": home })
+        .send({ name: "One more", timeZone: "UTC", isLastOne: home !== "none" }); // each replaces the one before
+      homes.push(status);
+      home = body.id;
+    }
+    expect(homes).toEqual([...Array(20).fill(200), 429]);
+    await signUp(url, "Dee"); // from somewhere else
   });
 });
 

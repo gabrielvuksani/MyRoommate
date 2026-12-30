@@ -1,5 +1,4 @@
 import type { Express, Request } from "express";
-import { rateLimit, type Options } from "express-rate-limit";
 import { z } from "zod";
 import {
   changeTimeZoneSchema,
@@ -20,6 +19,7 @@ import {
 import { isPlainlyPrivate } from "./addresses";
 import { HttpError } from "./errors";
 import { found, homeOnScreen, isAuthenticated, requireHousehold, route } from "./http";
+import { byPerson, limitTo } from "./limits";
 import { billAdded, movedOut } from "./news";
 import { pushPublicKey, pushToHousehold, pushToUser, testDevice } from "./push";
 import { announce, broadcast, disconnectUser } from "./realtime";
@@ -37,13 +37,10 @@ const jsonField = z.string().transform((text, ctx) => {
   }
 });
 
-const limitTo = (limit: number, more: Partial<Options> = {}) =>
-  rateLimit({ windowMs: 15 * 60 * 1000, limit, message: { message: "Too many tries. Please wait a few minutes." }, ...more });
+const homeLimit = limitTo(20); // each one has its own share of what the server sends
 const joinLimit = limitTo(20);
 const listingLimit = limitTo(20); // each one can bring ten photos into the database
-// For each person, because people who live together often share an address. The app signs up again each time it starts.
-const byPerson = { keyGenerator: (req: Request) => req.user!.id };
-const subscribeLimit = limitTo(60, byPerson);
+const subscribeLimit = limitTo(60, byPerson); // The app signs up again each time it starts.
 const testLimit = limitTo(10, byPerson);
 
 /** What someone said yes to before they leave a home, whichever way. */
@@ -51,7 +48,7 @@ const moveFrom = (req: Request) => ({ home: homeOnScreen(req), ...moveSchema.par
 
 export function registerRoutes(app: Express) {
   // Households
-  app.post("/api/households", isAuthenticated, route(async (req, res) => {
+  app.post("/api/households", homeLimit, isAuthenticated, route(async (req, res) => {
     const { household, moved } = await storage.createHousehold(insertHouseholdSchema.parse(req.body), req.user!.id, moveFrom(req));
     movedOut(req.user!.id, moved);
     res.json(household);

@@ -57,7 +57,7 @@ export const debtsOf = async ({ agent }: Person) =>
 // it should get. Afterwards the app of whoever did it looks again.
 export const createHome = async (person: Person, more: object = {}, status = 200) => {
   const { isLastOne } = await look(person);
-  const res = await person.agent.post("/api/households").send({ name: "Maple Street", timeZone: ZONE, isLastOne, ...more }).expect(status);
+  const res = await person.agent.post("/api/households").set("X-Forwarded-For", newAddress()).send({ name: "Maple Street", timeZone: ZONE, isLastOne, ...more }).expect(status);
   await look(person);
   return res;
 };

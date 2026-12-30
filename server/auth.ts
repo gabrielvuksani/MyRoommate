@@ -1,7 +1,6 @@
 import { createHash, randomBytes, scrypt, timingSafeEqual } from "crypto";
 import { promisify } from "util";
 import type { Express, Request, RequestHandler } from "express";
-import { rateLimit } from "express-rate-limit";
 import session from "express-session";
 import { nanoid } from "nanoid";
 import passport from "passport";
@@ -15,6 +14,7 @@ import { config } from "./config";
 import { sendEmail } from "./email";
 import { HttpError } from "./errors";
 import { found, homeOnScreen, isAuthenticated, route } from "./http";
+import { limitTo } from "./limits";
 import { billAdded, movedOut } from "./news";
 import { announce, disconnectSession, disconnectUser } from "./realtime";
 import { storage } from "./storage";
@@ -93,22 +93,15 @@ async function announceMe(userId: string) {
   if (membership) announce(membership.householdId, "members");
 }
 
-const signInLimit = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 20,
-  skipSuccessfulRequests: true,
-  message: { message: "Too many tries. Please wait a few minutes." },
-});
-const resetLimit = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  limit: 20,
-  message: { message: "Too many tries. Please wait a few minutes." },
-});
+// Against guessing a password, so only the wrong ones count.
+const signInLimit = limitTo(20, { skipSuccessfulRequests: true });
+// Everyone gets a share of what the server does at once, so nobody may have any number of accounts.
+const signUpLimit = limitTo(20);
+const resetLimit = limitTo(20);
 // Counts the address asked for, whether or not it has an account, so nobody's inbox can be flooded.
 const addressAsked = (req: Request) => forgotPasswordSchema.safeParse(req.body).data?.email;
-const inboxLimit = rateLimit({
+const inboxLimit = limitTo(5, {
   windowMs: HOUR,
-  limit: 5,
   skip: (req) => !addressAsked(req), // Not an address, which the route says itself.
   keyGenerator: (req) => addressAsked(req)!,
   message: { message: "Too many tries for this address. Please wait an hour." },
@@ -157,7 +150,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     }
   });
 
-  app.post("/api/register", signInLimit, route(async (req, res) => {
+  app.post("/api/register", signUpLimit, route(async (req, res) => {
     const data = registerSchema.parse(req.body);
     const user = await storage.createUser({
       id: nanoid(),
