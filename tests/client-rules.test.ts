@@ -3,6 +3,7 @@ import { spentBy } from "../client/src/lib/numbers";
 import { returnTo, signInPath } from "../client/src/lib/return-to";
 import { eventColor, eventColors, eventType, eventTypes } from "../client/src/lib/categories";
 import { inSentence } from "../client/src/lib/dates";
+import { tellApart } from "../client/src/lib/nameUtils";
 import { doneBy, sortChores, type ChoreRow } from "../client/src/lib/chores";
 import { findZones, homeClock, timeIn, zoneChoice, zoneChoices } from "../client/src/lib/time-zones";
 import { isCityZone } from "../shared/dates";
@@ -129,5 +130,40 @@ describe("the list of time zones", () => {
     const now = new Date("2027-01-06T00:05:00Z");
     expect(["America/Toronto", "Asia/Kolkata", "Pacific/Auckland", "UTC"].map((zone) => timeIn(zone, now))).toEqual(["Tue 7:05 PM", "Wed 5:35 AM", "Wed 1:05 PM", "Wed 12:05 AM"]);
     expect(zoneChoice("America/Toronto")).toMatchObject({ city: "Toronto", name: "Eastern Time" });
+  });
+});
+
+describe("what people are called where it matters who is meant", () => {
+  const person = (id: string, firstName: string | null, lastName: string | null = null) => ({ id, firstName, lastName });
+  const names = (...people: ReturnType<typeof person>[]) => people.map(({ id }) => tellApart(people)(id));
+
+  it("is the first name, and more only for those who need it, as much as they need", () => {
+    const [ana, lake, wong, lane] = [person("a", "Ana", "Moreau"), person("b", "Sam", "Lake"), person("c", "Sam", "Wong"), person("d", "Sam", "Lane")];
+    expect(names(ana, lake)).toEqual(["Ana", "Sam"]);
+    expect(names(ana, lake, wong)).toEqual(["Ana", "Sam L.", "Sam W."]);
+    expect(names(ana, lake, wong, lane)).toEqual(["Ana", "Sam Lake", "Sam W.", "Sam Lane"]);
+    expect(names(lake, person("e", "sam", "Wong"))).toEqual(["Sam L.", "sam W."]); // however it is typed
+    expect(names(lake, person("f", "Sam"))).toEqual(["Sam L.", "Sam"]);
+    expect(names(lake, wong, person("g", "Sam L."))).toEqual(["Sam Lake", "Sam W.", "Sam L."]); // nobody ends up with a name someone has
+  });
+
+  it("is never the same for two people, and the number is the same on every screen", () => {
+    const [one, two] = [person("V1StGXR8_Z5jdHi6B-myT", "Sam", "Lake"), person("k3Fa9XR8_Z5jdHi6B-myU", "Sam", "Lake")];
+    const [first, second] = names(one, two);
+    expect(first).toMatch(/^Sam Lake \(\d{4}\)$/);
+    expect(second).not.toBe(first);
+    expect(names(person("a", "Ana"), two, one)).toEqual(["Ana", second, first]); // in any order, with anyone else
+    // Two who have deleted their accounts have no other name left.
+    const gone = names(person("x1", "Former member"), person("x2", "Former member"));
+    expect(new Set(gone).size).toBe(2);
+    for (const name of gone) expect(name).toMatch(/^Former member \(\d{4}\)$/);
+  });
+
+  it("is once for each person, however often they are in the list, and never an email", () => {
+    const sam = { ...person("b", "Sam", "Lake"), email: "sam@example.com" };
+    expect(tellApart([sam, sam, { ...sam }])("b")).toBe("Sam");
+    const nameless = { ...person("n", null), email: "nobody@example.com" };
+    expect(tellApart([nameless])("n")).toBe("Someone");
+    expect(tellApart([])("unknown")).toBe("Someone");
   });
 });

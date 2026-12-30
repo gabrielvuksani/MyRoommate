@@ -2,17 +2,18 @@ import { CheckCircle, Scale } from "lucide-react";
 import type { ExpenseDetails, HouseholdDetails, Sent, SharedUser } from "@shared/schema";
 import { debtsFor, showMoney } from "@shared/money";
 import { Card, CardContent } from "@/components/ui/card";
-import { formatShortName } from "@/lib/nameUtils";
 import { QuickAvatar } from "./ProfileAvatar";
 
 interface BalanceBreakdownProps {
   expenses: Sent<ExpenseDetails>[];
   currentUserId: string;
   members: Sent<HouseholdDetails>["members"];
+  /** What to call each person on the bills. */
+  nameOf: (id: string) => string;
 }
 
-export default function BalanceBreakdown({ expenses, currentUserId, members }: BalanceBreakdownProps) {
-  // Names come from the bills, so people who have moved out are still here.
+export default function BalanceBreakdown({ expenses, currentUserId, members, nameOf }: BalanceBreakdownProps) {
+  // They come from the bills, so people who have moved out are still here.
   const people = new Map<string, SharedUser>();
   for (const expense of expenses) {
     people.set(expense.paidBy, expense.paidByUser);
@@ -55,7 +56,7 @@ export default function BalanceBreakdown({ expenses, currentUserId, members }: B
                 <QuickAvatar user={person} size="sm" />
                 <div className="flex-1 min-w-0">
                   <p className="font-medium text-sm break-words" style={{ color: "var(--text-primary)" }}>
-                    {formatShortName(person?.firstName ?? null)}
+                    {nameOf(userId)}
                     {!livesHere.has(userId) && !person?.hasLeftApp && ( // "Former member" says it already
                       <span className="font-normal" style={{ color: "var(--text-secondary)" }}> (moved out)</span>
                     )}

@@ -5,11 +5,10 @@ import { useLocation } from "wouter";
 import {
   choreReminders, choreRepeats, DAY_END, isDay, momentAt, momentOf, reminderMoment, reminderName, repeatName, type Reminder,
 } from "@shared/dates";
-import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
 import { useReminderProblem } from "@/hooks/use-reminder-problem";
 import { choreCategories, priorities } from "@/lib/categories";
 import { refresh } from "@/lib/live";
-import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
 import { homeClock } from "@/lib/time-zones";
 import BackButton from "@/components/back-button";
@@ -29,6 +28,7 @@ const longText = "w-full min-h-[100px] p-4 rounded-xl resize-none text-base";
 export function AddChore() {
   const [, setLocation] = useLocation();
   const members = useHousehold().data?.members ?? [];
+  const nameOf = useNames();
   const { zone, today } = useHomeTime();
   const reminderProblem = useReminderProblem("chore");
   const [headerScrolled, setHeaderScrolled] = useState(false);
@@ -141,7 +141,7 @@ export function AddChore() {
             value={chore.assignedTo}
             onChange={(assignedTo) => update({ assignedTo })}
             options={[
-              ...members.map((member): [string, string] => [member.userId, formatShortName(member.user.firstName, member.user.email)]),
+              ...members.map((member): [string, string] => [member.userId, nameOf(member.userId)]),
               [ANYONE, "Anyone"],
             ]}
           />

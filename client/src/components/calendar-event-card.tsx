@@ -2,11 +2,10 @@ import { useId, useState, type ReactNode } from "react";
 import { Bell, ChevronDown, Clock, MapPin, Repeat, Trash2, Users } from "lucide-react";
 import type { CalendarEventDetails, HouseholdDetails, Sent } from "@shared/schema";
 import { reminderName } from "@shared/dates";
-import { useHomeTime } from "@/hooks/use-household";
+import { useHomeTime, useNames } from "@/hooks/use-household";
 import { Card, CardContent } from "@/components/ui/card";
 import { eventColor, eventType } from "@/lib/categories";
 import { eventTime, repeatText } from "@/lib/dates";
-import { formatShortName } from "@/lib/nameUtils";
 import { Confirm } from "./confirm";
 import { QuickAvatar } from "./ProfileAvatar";
 
@@ -22,6 +21,7 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
   const kind = eventType(event.type);
   const color = eventColor(event);
   const { zone } = useHomeTime();
+  const nameOf = useNames();
   const guests = event.attendees ?? [];
 
   return (
@@ -89,7 +89,7 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
                     return (
                       <span key={id} className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-xs bg-gray-100 dark:bg-gray-800/50">
                         <QuickAvatar user={user} size="sm" />
-                        {user ? formatShortName(user.firstName, user.email) : "Moved out"}
+                        {user ? nameOf(id) : "Moved out"}
                       </span>
                     );
                   })}

@@ -11,12 +11,14 @@ import { Confirm } from "./confirm";
 
 interface ExpenseCardProps {
   expense: Sent<ExpenseDetails>;
+  /** What to call each person on it. */
+  nameOf: (id: string) => string;
   onSettle: (change: { splitId: string; settled: boolean }) => void;
   onStopRepeating: (id: string) => void;
   onDelete: (bill: { id: string } & DeleteExpenseRequest) => void;
 }
 
-export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDelete }: ExpenseCardProps) {
+export default function ExpenseCard({ expense, nameOf, onSettle, onStopRepeating, onDelete }: ExpenseCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const detailsId = useId();
   const { user } = useAuth();
@@ -57,8 +59,8 @@ export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDele
                   <span className="block text-sm font-semibold break-words text-gray-900 dark:text-white">{expense.title}</span>
                   <span className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-600 dark:text-gray-400">
                     <span className="flex items-center gap-1">
-                      <Users size={12} aria-hidden />
-                      {expense.paidByUser.firstName || "Someone"} paid
+                      <Users size={12} className="shrink-0" aria-hidden />
+                      {nameOf(paidBy)} paid
                     </span>
                     <span className="flex items-center gap-1">
                       <Calendar size={12} aria-hidden />
@@ -133,7 +135,7 @@ export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDele
             <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-3">Shares</h4>
             <ul className="space-y-2">
               {splits.map((split) => {
-                const name = split.user.firstName || "Someone";
+                const name = nameOf(split.userId);
                 const isDebt = debts.includes(split);
                 const isPaid = isDebt && split.settled;
                 return (
@@ -154,7 +156,7 @@ export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDele
                         {name[0]}
                       </div>
                       <div className="min-w-0">
-                        <p className="text-sm font-medium truncate text-gray-900 dark:text-white">{name}</p>
+                        <p className="text-sm font-medium break-words text-gray-900 dark:text-white">{name}</p>
                         <p className="text-xs text-gray-600 dark:text-gray-400">
                           {split.userId === paidBy
                             ? `Own share ${showMoney(toCents(split.amount))}`
@@ -170,7 +172,7 @@ export default function ExpenseCard({ expense, onSettle, onStopRepeating, onDele
                         type="button"
                         onClick={() => onSettle({ splitId: split.id, settled: !split.settled })}
                         aria-label={split.settled ? `Undo ${name}'s payment` : `Settle ${name}'s share`}
-                        className={`min-h-11 min-w-11 px-4 rounded-lg text-xs font-semibold ${split.settled ? "" : "bg-green-700 text-white"}`}
+                        className={`shrink-0 min-h-11 min-w-11 px-4 rounded-lg text-xs font-semibold ${split.settled ? "" : "bg-green-700 text-white"}`}
                         style={split.settled ? { color: "var(--text-secondary)", border: "1px solid var(--border-strong)" } : undefined}
                       >
                         {split.settled ? "Undo" : "Settle"}

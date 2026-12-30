@@ -5,10 +5,9 @@ import { Link } from "wouter";
 import { dayOf } from "@shared/dates";
 import { showMoney, toCents } from "@shared/money";
 import type { CalendarEventDetails, ChoreDetails, ExpenseDetails, HouseholdDetails, Sent } from "@shared/schema";
-import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
 import { doneBy } from "@/lib/chores";
 import { eventsDuring, inSentence, pastLabel, within, type Period } from "@/lib/dates";
-import { formatShortName } from "@/lib/nameUtils";
 import { spentBy } from "@/lib/numbers";
 import { Amount } from "@/components/amount";
 import BackButton from "@/components/back-button";
@@ -70,6 +69,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
   const done = chores.filter((chore) => chore.completedAt && within(period, dayOf(chore.completedAt, zone), today));
   const open = chores.filter((chore) => chore.status !== "done");
   const bills = expenses.filter((expense) => within(period, expense.date, today));
+  const nameOf = useNames([...done.map((chore) => chore.completedByUser), ...bills.map((expense) => expense.paidByUser)]);
   const comingUp = eventsDuring(events, today, 7, zone);
 
   const spent = spentBy(bills);
@@ -84,7 +84,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
     ...done.map((chore) => ({
       id: chore.id,
       title: chore.title,
-      who: chore.completedByUser?.firstName ?? "Someone",
+      who: nameOf(chore.completedBy!),
       day: dayOf(chore.completedAt!, zone),
       at: chore.completedAt!,
       Icon: CheckCircle,
@@ -93,7 +93,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
     ...bills.filter((expense) => expense.date <= today).map((expense) => ({
       id: expense.id,
       title: `${showMoney(toCents(expense.amount))} - ${expense.title}`,
-      who: expense.paidByUser.firstName ?? "Someone",
+      who: nameOf(expense.paidBy),
       day: expense.date,
       at: `${expense.date}T12:00Z`,
       Icon: DollarSign,
@@ -138,7 +138,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
               <div className="flex items-center space-x-3 mb-3">
                 <QuickAvatar user={person.user} size="md" />
                 <div className="min-w-0">
-                  <h3 className="font-semibold truncate" style={primaryText}>{formatShortName(person.user.firstName, person.user.email)}</h3>
+                  <h3 className="font-semibold break-words" style={primaryText}>{nameOf(person.userId)}</h3>
                   <p className="text-xs" style={secondaryText}>{person.role === "admin" ? "Admin" : "Member"}</p>
                 </div>
               </div>
@@ -182,7 +182,7 @@ function Numbers({ household, chores, expenses, events }: NumbersProps) {
           <div className="flex items-center space-x-4 p-4 rounded-2xl" style={{ background: "var(--surface-secondary)" }}>
             <QuickAvatar user={top.user} size="lg" />
             <div className="min-w-0">
-              <h3 className="font-semibold truncate" style={primaryText}>{formatShortName(top.user.firstName, top.user.email)}</h3>
+              <h3 className="font-semibold break-words" style={primaryText}>{nameOf(top.userId)}</h3>
               <p className="text-sm" style={secondaryText}>
                 {top.choresDone} {top.choresDone === 1 ? "chore" : "chores"} done {period === "all" ? "so far" : `this ${period}`}
               </p>

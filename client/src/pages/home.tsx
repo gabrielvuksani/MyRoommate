@@ -8,7 +8,7 @@ import { Link } from "wouter";
 import { dayOf, daysBetween } from "@shared/dates";
 import type { CalendarEventDetails, ChoreDetails, HouseholdDetails, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
-import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
 import { eventColor } from "@/lib/categories";
 import { doneBy } from "@/lib/chores";
 import { dueLabel, eventsDuring, eventTime, inSentence } from "@/lib/dates";
@@ -337,6 +337,7 @@ function TodayItem({ color, title, text }: { color: string; title: string; text:
 
 function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; members: Sent<HouseholdDetails>["members"] }) {
   const { zone, today } = useHomeTime();
+  const nameOf = useNames();
   const done = chores.filter((chore) => chore.status === "done");
   const lastWeek = done.filter((chore) => daysBetween(dayOf(chore.completedAt!, zone), today) < 7).length;
   const people = members.map((member) => ({
@@ -360,7 +361,7 @@ function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; membe
         <Card className="glass-card">
           <CardContent className="p-5">
             <Award className="w-10 h-10 p-2.5 mb-4 rounded-xl text-white bg-gradient-to-br from-blue-400 to-blue-600" aria-hidden />
-            <p className="text-xl font-bold mb-1 truncate" style={primaryText}>{top.done > 0 ? top.user.firstName : "Nobody yet"}</p>
+            <p className="text-xl font-bold mb-1 break-words" style={primaryText}>{top.done > 0 ? nameOf(top.userId) : "Nobody yet"}</p>
             <p className="text-sm" style={secondaryText}>Top Performer</p>
             <p className="mt-3 pt-3 border-t text-xs" style={{ ...secondaryText, borderColor: "var(--border-strong)" }}>{top.done} {top.done === 1 ? "chore" : "chores"} done</p>
           </CardContent>
@@ -380,7 +381,7 @@ function ChoreNumbers({ chores, members }: { chores: Sent<ChoreDetails>[]; membe
                   <div className="flex items-center space-x-3 min-w-0">
                     <QuickAvatar user={person.user} size="sm" />
                     <div className="min-w-0">
-                      <p className="font-medium truncate" style={primaryText}>{formatShortName(person.user.firstName, person.user.email)}</p>
+                      <p className="font-medium break-words" style={primaryText}>{nameOf(person.userId)}</p>
                       <p className="text-xs" style={secondaryText}>{person.open} still open</p>
                     </div>
                   </div>

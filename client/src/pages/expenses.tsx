@@ -13,7 +13,7 @@ import { SegmentedTabs } from "@/components/segmented-tabs";
 import { waitingFor } from "@/components/load-state";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
-import { useHousehold } from "@/hooks/use-household";
+import { useHousehold, useNames } from "@/hooks/use-household";
 
 type Tab = "all" | "unsettled" | "settled";
 
@@ -55,6 +55,8 @@ export default function Expenses() {
     settled: expenses.filter(isSettled),
   };
   const { owedToYouCents, youOweCents } = totalsFor(expenses, user!.id);
+  // The bills name people who have moved out, too.
+  const nameOf = useNames(expenses.flatMap(({ paidByUser, splits }) => [paidByUser, ...splits.map((split) => split.user)]));
 
   return (
     <div className="page-container page-transition">
@@ -103,7 +105,7 @@ export default function Expenses() {
               </CardContent>
             </Card>
 
-            <BalanceBreakdown expenses={expenses} currentUserId={user!.id} members={householdQuery.data?.members ?? []} />
+            <BalanceBreakdown expenses={expenses} currentUserId={user!.id} members={householdQuery.data?.members ?? []} nameOf={nameOf} />
 
             <SegmentedTabs
               label="Show bills"
@@ -147,6 +149,7 @@ export default function Expenses() {
                   <ExpenseCard
                     key={expense.id}
                     expense={expense}
+                    nameOf={nameOf}
                     onSettle={settleMutation.mutate}
                     onStopRepeating={stopMutation.mutate}
                     onDelete={deleteMutation.mutate}

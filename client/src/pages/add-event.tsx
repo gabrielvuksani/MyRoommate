@@ -7,11 +7,10 @@ import {
   addMinutes, DAY_END, endAfter, eventRepeats, isDay, minutesBetween, momentAt, nextEventMoment, outlastsRepeat, reminderMoment, reminderName,
   reminders, repeatName, wallTime, type Reminder, type Repeats, type WallTime,
 } from "@shared/dates";
-import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
 import { useReminderProblem } from "@/hooks/use-reminder-problem";
 import { eventColors, eventType, eventTypes } from "@/lib/categories";
 import { refresh } from "@/lib/live";
-import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
 import { homeClock } from "@/lib/time-zones";
 import BackButton from "@/components/back-button";
@@ -30,6 +29,7 @@ export function AddEvent() {
   const chosenDay = new URLSearchParams(useSearch()).get("date");
   const user = useAuth().user!;
   const members = useHousehold().data?.members ?? [];
+  const nameOf = useNames();
   const reminderProblem = useReminderProblem("calendar");
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const [triedToSave, setTriedToSave] = useState(false);
@@ -46,7 +46,7 @@ export function AddEvent() {
     location: "",
     type: "meeting",
     // With their names, because someone may move out before this is saved.
-    guests: { [user.id]: formatShortName(user.firstName, user.email) } as Record<string, string>,
+    guests: { [user.id]: nameOf(user.id) } as Record<string, string>,
     repeats: "none",
     reminder: "15min",
     color: "#3B82F6",
@@ -105,7 +105,7 @@ export function AddEvent() {
 
   const livesHere = new Set(members.map((member) => member.userId));
   const choices = [
-    ...members.map((member) => ({ userId: member.userId, name: formatShortName(member.user.firstName, member.user.email) })),
+    ...members.map((member) => ({ userId: member.userId, name: nameOf(member.userId) })),
     ...Object.entries(event.guests).filter(([userId]) => !livesHere.has(userId)).map(([userId, name]) => ({ userId, name })),
   ];
   const someoneLeft = choices.length > members.length;

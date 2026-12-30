@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { dayOf } from "@shared/dates";
 import { deviceZone } from "@/lib/dates";
 import { fetchHome, type HomeDetails } from "@/lib/home";
+import { tellApart, type Named } from "@/lib/nameUtils";
 import { homeKey } from "@/lib/queryClient";
 import { useAuth } from "./use-auth";
 
@@ -15,4 +16,10 @@ export function useHousehold() {
 export function useHomeTime() {
   const zone = useHousehold().data?.timeZone ?? deviceZone();
   return { zone, today: dayOf(new Date(), zone) };
+}
+
+/** What to call everyone at home and whoever else is on the screen, such as people on old bills. See tellApart. */
+export function useNames(others: Iterable<Named | null> = []): (id: string) => string {
+  const members = useHousehold().data?.members ?? [];
+  return tellApart([...members.map(({ user }) => user), ...Array.from(others).filter((person) => person !== null)]);
 }

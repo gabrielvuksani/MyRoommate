@@ -4,7 +4,7 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 import { dayOf, reminderName } from "@shared/dates";
-import { useHomeTime } from "@/hooks/use-household";
+import { useHomeTime, useNames } from "@/hooks/use-household";
 import { choreCategory } from "@/lib/categories";
 import { isLate, sortChores, type ChoreRow } from "@/lib/chores";
 import { dueLabel, repeatText, writeTime } from "@/lib/dates";
@@ -31,6 +31,7 @@ const statuses = {
 
 export default function ChoreBoard({ chores, ...actions }: ChoreBoardProps) {
   const { open, done } = useMemo(() => sortChores(chores), [chores]);
+  const nameOf = useNames(chores.flatMap(({ assignedUser, completedByUser }) => [assignedUser, completedByUser]));
   const [showsAll, setShowsAll] = useState(false);
   const hidden = showsAll ? 0 : Math.max(0, done.length - DONE_SHOWN);
 
@@ -53,7 +54,7 @@ export default function ChoreBoard({ chores, ...actions }: ChoreBoardProps) {
   return (
     <div className="space-y-3">
       {[...open, ...done.slice(0, done.length - hidden)].map((chore) => (
-        <ChoreCard key={chore.id} chore={chore} {...actions} />
+        <ChoreCard key={chore.id} chore={chore} nameOf={nameOf} {...actions} />
       ))}
       {hidden > 0 && (
         <button
@@ -69,7 +70,13 @@ export default function ChoreBoard({ chores, ...actions }: ChoreBoardProps) {
   );
 }
 
-function ChoreCard({ chore, onChangeStatus, onStopRepeating, onDelete }: Omit<ChoreBoardProps, "chores"> & { chore: ChoreRow }) {
+interface ChoreCardProps extends Omit<ChoreBoardProps, "chores"> {
+  chore: ChoreRow;
+  /** What to call whoever it is for, or has done it. */
+  nameOf: (id: string) => string;
+}
+
+function ChoreCard({ chore, nameOf, onChangeStatus, onStopRepeating, onDelete }: ChoreCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
   const detailsId = useId();
   const { Icon, look, next, say } = statuses[chore.status];
@@ -114,8 +121,8 @@ function ChoreCard({ chore, onChangeStatus, onStopRepeating, onDelete }: Omit<Ch
               </span>
               <span className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs" style={{ color: "var(--text-secondary)" }}>
                 <span className="flex items-center gap-1">
-                  <User size={12} aria-hidden />
-                  {chore.completedByUser ? `Done by ${chore.completedByUser.firstName}` : chore.assignedUser?.firstName ?? "Anyone"}
+                  <User size={12} className="shrink-0" aria-hidden />
+                  {chore.completedBy ? `Done by ${nameOf(chore.completedBy)}` : chore.assignedTo ? nameOf(chore.assignedTo) : "Anyone"}
                 </span>
                 {dueDay && (
                   <span className="flex items-center gap-1" style={late ? { color: "var(--negative)", fontWeight: 500 } : undefined}>

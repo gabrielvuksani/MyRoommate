@@ -5,6 +5,7 @@ import { showMoney } from "@shared/money";
 import type { Debt } from "@shared/schema";
 import { deleteAccountKey, useAuth } from "@/hooks/use-auth";
 import { fetchHome, type HomeDetails } from "@/lib/home";
+import { tellApart } from "@/lib/nameUtils";
 import { ApiError, apiRequest, homeKey, queryClient } from "@/lib/queryClient";
 import { PasswordInput, passwordStyle } from "@/components/auth-card";
 import { ErrorNote } from "@/components/error-note";
@@ -111,7 +112,7 @@ function Question() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-4">
-          <Debts debts={told.debts} />
+          <Debts {...told} />
           <PasswordInput>
             {(type) => (
               <Field label="Your password" error={isEmpty && "Enter your password"}>
@@ -158,9 +159,10 @@ function Question() {
 }
 
 /** Says what is still open, so nobody forgets it. It does not keep them from going on. */
-function Debts({ debts }: { debts: Debt[] }) {
+function Debts({ home, debts }: Told) {
   if (debts.length === 0) return null;
-  const name = ({ user }: Debt) => user.firstName || "Someone";
+  // Together with everyone at home, because two people can have the same first name and only one of them a debt.
+  const nameOf = tellApart([...(home?.members ?? []), ...debts].map(({ user }) => user));
   return (
     <div className="p-3 rounded-xl text-sm" style={{ background: "var(--surface-secondary)", ...primaryText }}>
       <h3 className="font-semibold mb-1">Still owed</h3>
@@ -168,8 +170,8 @@ function Debts({ debts }: { debts: Debt[] }) {
         {debts.map((debt) => (
           <li key={debt.user.id} className="break-words">
             {[
-              debt.youOwe > 0 && `You owe ${name(debt)} ${showMoney(debt.youOwe)}`,
-              debt.owesYou > 0 && `${name(debt)} owes you ${showMoney(debt.owesYou)}`,
+              debt.youOwe > 0 && `You owe ${nameOf(debt.user.id)} ${showMoney(debt.youOwe)}`,
+              debt.owesYou > 0 && `${nameOf(debt.user.id)} owes you ${showMoney(debt.owesYou)}`,
             ].filter(Boolean).join(". ")}
           </li>
         ))}

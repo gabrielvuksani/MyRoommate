@@ -6,10 +6,9 @@ import { billRepeats, isDay, nextBillDate, repeatName, type Repeats } from "@sha
 import { formatCents, parseHundredths, sharesFor, showMoney, toCents, type SplitType } from "@shared/money";
 import { expenseCategories } from "@/lib/categories";
 import { writeDate } from "@/lib/dates";
-import { formatShortName } from "@/lib/nameUtils";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
-import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
 import BackButton from "@/components/back-button";
 import { Choice } from "@/components/choice";
 import { Field, FieldError, focusFirstProblem, inputClass } from "@/components/field";
@@ -59,6 +58,7 @@ export default function AddExpense() {
   const householdQuery = useHousehold();
   const waiting = waitingFor("your household", householdQuery);
   const members = householdQuery.data?.members ?? [];
+  const nameOf = useNames();
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -248,7 +248,7 @@ export default function AddExpense() {
                       <SelectContent>
                         {members.map((member) => (
                           <SelectItem key={member.userId} value={member.userId}>
-                            {formatShortName(member.user.firstName, member.user.email)}
+                            {nameOf(member.userId)}
                           </SelectItem>
                         ))}
                       </SelectContent>
@@ -281,13 +281,13 @@ export default function AddExpense() {
 
                 <ul className="space-y-3">
                   {members.map((member, i) => {
-                    const name = formatShortName(member.user.firstName, member.user.email);
+                    const name = nameOf(member.userId);
                     const isPercent = draft.splitType === "percentage";
                     return (
                       <li key={member.userId} className="text-sm" style={{ color: "var(--text-primary)" }}>
                         {draft.splitType === "equal" ? (
-                          <div className="flex justify-between font-medium">
-                            <span>{name}</span>
+                          <div className="flex justify-between gap-3 font-medium">
+                            <span className="min-w-0 break-words">{name}</span>
                             <span>{shares ? showMoney(shares[i]) : "$0.00"}</span>
                           </div>
                         ) : (
@@ -298,7 +298,7 @@ export default function AddExpense() {
                           >
                             {(field) => (
                               <div className="flex items-center gap-3">
-                                <span aria-hidden className="flex-1 min-w-0 truncate font-medium">{name}</span>
+                                <span aria-hidden className="flex-1 min-w-0 break-words font-medium">{name}</span>
                                 {isPercent && shares && <span style={{ color: "var(--text-secondary)" }}>{showMoney(shares[i])}</span>}
                                 <div className="relative w-28">
                                   <span
