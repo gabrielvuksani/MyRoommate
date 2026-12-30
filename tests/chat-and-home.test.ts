@@ -377,12 +377,19 @@ describe("the keyboard of a phone", () => {
     expect(phone({ page: 414, field: false })).toBe(false);
   });
 
+  it("is noticed however low it is", () => {
+    expect(phone({ page: 844, seen: 640 })).toBe(true);
+    expect(phone({ page: 844, seen: 740 })).toBe(true);
+    expect(phone({ page: 620 })).toBe(true);
+  });
+
   it("is not confused by turning the phone, by its own bars, or by a small window on a laptop", () => {
     for (const screen of [[390, 844], [844, 390]] as [number, number][]) {
       expect(phone({ width: 844, page: 300, screen })).toBe(false);
       expect(phone({ width: 844, page: 300, seen: 150, screen })).toBe(true);
     }
     expect(phone({ page: 640 })).toBe(false);
+    expect(phone({ width: 393, page: 659, screen: [393, 852] })).toBe(false); // an iPhone 15 with all of Safari's bars
     expect(phone({ width: 500, page: 400, coarse: false, screen: [1440, 900] })).toBe(false);
     expect(phone({ seen: 375, scale: 2 })).toBe(false); // zoomed in on the field
   });

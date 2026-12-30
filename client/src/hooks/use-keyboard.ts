@@ -7,15 +7,15 @@ function shownHeight(): number {
 }
 
 /**
- * Whether a phone's own keyboard covers part of the screen: someone is in a text field, and much less
- * of the screen is left than there is. Some browsers make the page smaller for it and others only the
- * part that shows, and visualViewport is right in both.
+ * Whether a phone's own keyboard covers part of the screen: someone is in a text field, and much less shows than
+ * could. Some browsers only make the part that shows smaller for it, so the page is higher than that. Others make the
+ * page smaller too, and then less of the screen is left than the browser's own bars ever leave.
  */
 export function isKeyboardOpen(): boolean {
   if (!window.matchMedia("(pointer: coarse)").matches || !document.activeElement?.matches("input, textarea")) return false;
   const [short, long] = [window.screen.width, window.screen.height].sort((a, b) => a - b); // Not every phone turns these around.
   const whole = window.innerWidth > short ? short : long;
-  return shownHeight() < whole * 0.7;
+  return window.innerHeight - shownHeight() > 100 || shownHeight() < whole * 0.74;
 }
 
 /** How much height there is to work with: above the keyboard, or all of the page. */
@@ -29,11 +29,15 @@ export function behindKeyboard(): number {
 }
 
 function subscribe(check: () => void) {
-  const all: [EventTarget | null, string][] = [
-    [window.visualViewport, "resize"], [window.visualViewport, "scroll"], [window, "resize"], [document, "focusin"], [document, "focusout"],
+  // A tap on something else takes the focus out of the field before it counts. What comes back once nobody is typing
+  // would then lie under the finger, so that waits until the tap is over.
+  const afterTap = () => setTimeout(check);
+  const all: [EventTarget | null, string, () => void][] = [
+    [window.visualViewport, "resize", check], [window.visualViewport, "scroll", check], [window, "resize", check],
+    [document, "focusin", afterTap], [document, "focusout", afterTap],
   ];
-  for (const [target, event] of all) target?.addEventListener(event, check);
-  return () => all.forEach(([target, event]) => target?.removeEventListener(event, check));
+  for (const [target, event, act] of all) target?.addEventListener(event, act);
+  return () => all.forEach(([target, event, act]) => target?.removeEventListener(event, act));
 }
 
 export const useKeyboardOpen = () => useSyncExternalStore(subscribe, isKeyboardOpen);
