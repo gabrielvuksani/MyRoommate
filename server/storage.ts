@@ -823,7 +823,7 @@ export class DatabaseStorage {
       .from(expenseSplits)
       .innerJoin(users, eq(expenseSplits.userId, users.id))
       .where(inArray(expenseSplits.expenseId, rows.map((row) => row.id)));
-    return rows.map((row) => ({ ...row, splits: splits.filter((split) => split.expenseId === row.id) }));
+    return withShares(rows, splits);
   }
 
   async updateExpenseSplit(householdId: string, userId: string, id: string, settled: boolean): Promise<ExpenseSplit | undefined> {
@@ -1129,6 +1129,12 @@ export class DatabaseStorage {
       .innerJoin(householdMembers, eq(pushSubscriptions.userId, householdMembers.userId))
       .where(eq(householdMembers.householdId, householdId));
   }
+}
+
+/** Bills with their shares. Looks at each share once, or a home with thousands of bills would hold up the whole server. */
+export function withShares<B extends { id: string }, S extends { expenseId: string }>(bills: B[], shares: S[]): (B & { splits: S[] })[] {
+  const byBill = Map.groupBy(shares, (share) => share.expenseId);
+  return bills.map((bill) => ({ ...bill, splits: byBill.get(bill.id) ?? [] }));
 }
 
 /** Two moments for each of many rows, to save in one go and not hold the home for long. */

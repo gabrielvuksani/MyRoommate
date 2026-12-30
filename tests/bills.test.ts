@@ -3,6 +3,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../server/db";
 import * as pushService from "../server/deliver";
+import { withShares } from "../server/storage";
 import { tick } from "../server/timer";
 import { dayOf } from "../shared/dates";
 import { expenses, reminders, usedDrafts } from "../shared/schema";
@@ -24,6 +25,14 @@ beforeEach(async () => {
 
 const bills = async (person: Person) => (await person.agent.get("/api/expenses").expect(200)).body;
 const balance = async (person: Person) => (await person.agent.get("/api/balance").expect(200)).body;
+
+it("the shares find their bills without each bill going through all of them, or a home with many would hold everyone up", () => {
+  let looks = 0;
+  const shares = Array.from({ length: 2000 }, (_, i) => ({ get expenseId() { looks++; return `bill ${i % 1000}`; } }));
+  const found = withShares(Array.from({ length: 1001 }, (_, i) => ({ id: `bill ${i}` })), shares);
+  expect(found.map(({ splits }) => splits.length)).toEqual([...Array(1000).fill(2), 0]);
+  expect(looks).toBeLessThanOrEqual(2 * shares.length);
+});
 
 describe("saving a bill", () => {
   it("keeps everything that was filled in", async () => {
