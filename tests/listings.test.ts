@@ -149,7 +149,9 @@ describe("listing photos", () => {
 
   it("need a sign-in to send, and nothing else takes a large body", async () => {
     await request(url).post("/api/roommate-listings").field("listing", JSON.stringify(listing)).expect(401);
-    const large = { title: "x".repeat(300_000) };
-    for (const path of ["/api/chores", "/api/roommate-listings"]) await ana.agent.post(path).send(large).expect(413);
+    const large = { title: "Dishes", notes: "x".repeat(20 * 1024) };
+    for (const path of ["/api/chores", "/api/roommate-listings"]) {
+      expect((await ana.agent.post(path).send(large).expect(413)).body.message).toBe("That is too long. Please shorten it and try again.");
+    }
   });
 });

@@ -37,6 +37,8 @@ const jsonField = z.string().transform((text, ctx) => {
   }
 });
 
+// What people add stays for good, so nobody may fill the database. Many can share an address, such as a dorm.
+const addLimit = [limitTo(2000), limitTo(300, byPerson)];
 const homeLimit = limitTo(20); // each one has its own share of what the server sends
 const joinLimit = limitTo(20);
 const timeZoneLimit = limitTo(10); // moves every chore, event and reminder there is at home
@@ -118,7 +120,7 @@ export function registerRoutes(app: Express) {
     res.json(await storage.getChores(household.id));
   }));
 
-  app.post("/api/chores", isAuthenticated, route(async (req, res) => {
+  app.post("/api/chores", isAuthenticated, addLimit, route(async (req, res) => {
     const data = insertChoreSchema.parse(req.body);
     const { household } = await requireHousehold(req);
     const { chore, isNew } = await storage.createChore(household.id, req.user!.id, data);
@@ -170,7 +172,7 @@ export function registerRoutes(app: Express) {
     res.json(await storage.getExpenses(household.id));
   }));
 
-  app.post("/api/expenses", isAuthenticated, route(async (req, res) => {
+  app.post("/api/expenses", isAuthenticated, addLimit, route(async (req, res) => {
     const { expense: data, splits } = createExpenseRequestSchema.parse(req.body);
     const { household } = await requireHousehold(req);
     const { expense, isNew } = await storage.createExpense(household.id, req.user!.id, data, splits);
@@ -216,7 +218,7 @@ export function registerRoutes(app: Express) {
     res.json(await storage.getCalendarEvents(household.id));
   }));
 
-  app.post("/api/calendar", isAuthenticated, route(async (req, res) => {
+  app.post("/api/calendar", isAuthenticated, addLimit, route(async (req, res) => {
     const data = insertCalendarEventSchema.parse(req.body);
     const { household } = await requireHousehold(req);
     const { event, isNew } = await storage.createCalendarEvent(household.id, req.user!.id, data);
@@ -248,7 +250,7 @@ export function registerRoutes(app: Express) {
     res.set("Cache-Control", "no-store").json(await storage.getMessages(household.id, before));
   }));
 
-  app.post("/api/messages", isAuthenticated, route(async (req, res) => {
+  app.post("/api/messages", isAuthenticated, addLimit, route(async (req, res) => {
     const { content } = insertMessageSchema.parse(req.body);
     const { household } = await requireHousehold(req);
     const message = await storage.createMessage(household.id, req.user!.id, content);

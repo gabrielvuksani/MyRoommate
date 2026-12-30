@@ -159,6 +159,23 @@ describe("your own account", () => {
     expect(homes).toEqual([...Array(20).fill(200), 429]);
     await signUp(url, "Dee"); // from somewhere else
   });
+
+  it("limits how much one person can add, whatever it is, and nobody else who lives there", async () => {
+    const { admin: eve, member: finn } = await newHousehold(url, "Eve", "Finn");
+    const add = {
+      messages: () => ({ content: "Hi" }),
+      chores: () => ({ id: crypto.randomUUID(), title: "Dishes" }),
+      calendar: () => ({ id: crypto.randomUUID(), title: "Dinner", startDate: "2027-01-05T18:00:00Z" }),
+      expenses: () => bill(eve.id, { [eve.id]: "10.00" }),
+    };
+    const kinds = Object.keys(add) as (keyof typeof add)[];
+    for (const kind of kinds) await eve.agent.post(`/api/${kind}`).send(add[kind]()).expect(200);
+    for (let i = kinds.length; i < 300; i += 37) {
+      await Promise.all(Array.from({ length: 37 }, () => eve.agent.post("/api/messages").send(add.messages()).expect(200)));
+    }
+    for (const kind of kinds) await eve.agent.post(`/api/${kind}`).send(add[kind]()).expect(429);
+    await finn.agent.post("/api/messages").send(add.messages()).expect(200);
+  });
 });
 
 describe("chat history", () => {
@@ -188,6 +205,7 @@ describe("chat history", () => {
   it("refuses a message over the limit with a reason", async () => {
     const { body } = await ours.admin.agent.post("/api/messages").send({ content: "x".repeat(5001) }).expect(400);
     expect(body.message).toMatch(/up to 5000 characters/);
+    await ours.admin.agent.post("/api/messages").send({ content: "가".repeat(5000) }).expect(200); // three bytes each
   });
 });
 
