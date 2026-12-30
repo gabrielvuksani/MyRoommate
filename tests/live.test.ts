@@ -80,6 +80,24 @@ describe("live updates", () => {
     cleo.socket.close();
   });
 
+  it("keeps up to twenty lines open for each person, and has room again once one closes", async () => {
+    const { admin, member } = await newHousehold(url, "Eve", "Finn");
+    const open = (person: typeof admin) => connect(port, { Cookie: person.cookie });
+    const lines = Array.from({ length: 20 }, () => open(admin));
+    expect(await Promise.all(lines.map(({ opened }) => opened))).toEqual(Array(20).fill(101));
+    expect(await open(admin).opened).toBe(429);
+    const others = open(member);
+    expect(await others.opened).toBe(101);
+    lines[0].socket.close();
+    await lines[0].closed;
+    const again = await until(async () => {
+      const line = open(admin);
+      expect(await line.opened).toBe(101);
+      return line;
+    });
+    for (const { socket } of [...lines, others, again]) socket.close();
+  });
+
   it("uses the real name for typing, not the one in the message", async () => {
     const ana = connect(port, { Cookie: ours.admin.cookie });
     const ben = connect(port, { Cookie: ours.member.cookie });

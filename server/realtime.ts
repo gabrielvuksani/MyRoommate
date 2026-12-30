@@ -15,6 +15,8 @@ interface Client {
 }
 
 const clients = new Map<WebSocket, Client>();
+/** Lines one person can have open at once. Each stays for as long as they like, and a server only has so many. */
+const MAX_LINES = 20;
 
 function send(socket: WebSocket, data: LiveMessage) {
   if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(data));
@@ -77,6 +79,7 @@ export function setupRealtime(server: Server, sessionMiddleware: RequestHandler)
         if (!user) return refuse(socket, "401 Unauthorized");
         const membership = await storage.getUserHousehold(user.id);
         if (!membership) return refuse(socket, "403 Forbidden");
+        if ([...clients.values()].filter((client) => client.userId === user.id).length >= MAX_LINES) return refuse(socket, "429 Too Many Requests");
 
         wss.handleUpgrade(req, socket, head, (ws) => {
           const client: Client = {
