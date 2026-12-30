@@ -30,7 +30,10 @@ export function SubmitBar({ label, pendingLabel, isPending, onSubmit }: SubmitBa
       <div className="submit-bar px-4">
         <button
           type="button"
-          onClick={onSubmit}
+          onClick={(event) => {
+            event.currentTarget.focus({ preventScroll: true }); // Some browsers leave it in the field. The keyboard has to go, or a note about a failed save stays hidden.
+            onSubmit();
+          }}
           disabled={isPending}
           className="w-full py-4 low:py-3 rounded-2xl font-semibold text-base text-white pointer-events-auto disabled:opacity-60 disabled:cursor-not-allowed"
           style={{

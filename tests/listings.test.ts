@@ -141,6 +141,8 @@ describe("listing photos", () => {
   it("come with one short text and no more, so a form cannot fill the memory", async () => {
     expect((await post(ana, { description: "x".repeat(5001) }).expect(400)).body.message).toMatch(/up to 5000 characters/);
     await post(ana, { description: "😀".repeat(2500) }).expect(200);
+    const long = "가".repeat(255); // three bytes each, and still all of it fits
+    await post(ana, { description: "가".repeat(5000), title: long, location: long, city: long }).expect(200);
     await post(ana, { state: "x".repeat(20 * 1024) }).expect(400);
     await post(ana).field("more", "text").expect(400);
   });
