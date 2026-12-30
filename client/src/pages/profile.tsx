@@ -4,9 +4,10 @@ import { Bell, Check, Copy, Edit3, LogOut, Moon, RefreshCw, Sun, Trash2, UserMin
 import { useLocation } from "wouter";
 import type { HouseholdDetails, MoveRequest, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
-import { useHousehold, useNames } from "@/hooks/use-household";
+import { useHousehold } from "@/hooks/use-household";
 import { movedHome } from "@/lib/home";
 import { refresh } from "@/lib/live";
+import { tellApart } from "@/lib/nameUtils";
 import { notice } from "@/lib/notice";
 import { apiRequest } from "@/lib/queryClient";
 import { useTheme } from "@/lib/ThemeProvider";
@@ -221,7 +222,7 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
   const [, setLocation] = useLocation();
   const [isCopied, setIsCopied] = useState(false);
   const { members, timeZone } = household;
-  const nameOf = useNames();
+  const nameOf = tellApart(members.map(({ user }) => user), { full: true });
   const { city, name: zoneName } = zoneChoice(timeZone);
   const isAdmin = members.some((member) => member.userId === userId && member.role === "admin");
   const isLastOne = members.length === 1;
@@ -296,7 +297,7 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
               <QuickAvatar user={member.user} size="md" />
               <div className="flex-1 min-w-0">
                 <p className="font-medium break-words" style={primaryText}>
-                  {[member.user.firstName, member.user.lastName].filter(Boolean).join(" ") || name}
+                  {name}
                   {member.userId === userId && " (you)"}
                 </p>
                 <p className="text-sm" style={secondaryText}>{member.role === "admin" ? "Admin" : "Member"}</p>

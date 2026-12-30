@@ -51,9 +51,10 @@ const waysToSay: ((person: Named) => string)[] = [
 /**
  * What to call each of these people, so that no two of them look the same: the first name, and only where it takes
  * more, "Sam L.", then "Sam Lake", then a number. Give it everyone who is shown together, or two can still be mixed up.
+ * Where there is room for it, all of them start with the full name.
  */
-export function tellApart(people: Iterable<Named>): (id: string) => string {
-  const all = new Map(Array.from(people, (person) => [person.id, { person, way: 0 }]));
+export function tellApart(people: Iterable<Named>, { full = false } = {}): (id: string) => string {
+  const all = new Map(Array.from(people, (person) => [person.id, { person, way: full ? 2 : 0 }]));
   const say = ({ person, way }: { person: Named; way: number }) => waysToSay[way](person);
   for (let again = true; again; ) {
     again = false;

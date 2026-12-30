@@ -147,6 +147,14 @@ describe("what people are called where it matters who is meant", () => {
     expect(names(lake, wong, person("g", "Sam L."))).toEqual(["Sam Lake", "Sam W.", "Sam L."]); // nobody ends up with a name someone has
   });
 
+  it("is the full name where there is room for it, and more only for those who need it", () => {
+    const people = [person("a", "Ana", "Moreau"), person("b", "Sam", "Lake"), person("c", "Sam", "Wong"), person("d", "Alex", "Kim"), person("e", "Alex", "Kim"), person("f", "Lou")];
+    const full = people.map(({ id }) => tellApart(people, { full: true })(id));
+    expect(full).toEqual(["Ana Moreau", "Sam Lake", "Sam Wong", expect.stringMatching(/^Alex Kim \(\d{4}\)$/), expect.stringMatching(/^Alex Kim \(\d{4}\)$/), "Lou"]);
+    expect(full.slice(3, 5)).toEqual(names(...people).slice(3, 5)); // the same as everywhere else
+    expect(new Set(full).size).toBe(6);
+  });
+
   it("is never the same for two people, and the number is the same on every screen", () => {
     const [one, two] = [person("V1StGXR8_Z5jdHi6B-myT", "Sam", "Lake"), person("k3Fa9XR8_Z5jdHi6B-myU", "Sam", "Lake")];
     const [first, second] = names(one, two);
