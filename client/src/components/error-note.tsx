@@ -1,4 +1,4 @@
-import { useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { AlertCircle, X } from "lucide-react";
 import { notice } from "@/lib/notice";
 
@@ -24,6 +24,15 @@ export function ErrorNote({ children, onDismiss }: { children: ReactNode; onDism
       )}
     </div>
   );
+}
+
+/** Why the button below it did not work. It comes into view by itself, because a form can be longer than the screen. */
+export function SubmitError({ error, className = "" }: { error: Error | null; className?: string }) {
+  const note = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    note.current?.scrollIntoView({ block: "nearest" });
+  }, [error]);
+  return error && <div ref={note} className={`scroll-my-4 ${className}`}><ErrorNote>{error.message}</ErrorNote></div>;
 }
 
 /** Shows failed saves from anywhere in the app, once nobody is typing. See the mutation cache in lib/queryClient. */

@@ -3,8 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { forgotPasswordSchema } from "@shared/rules";
 import { apiRequest } from "@/lib/queryClient";
-import { AuthCard, authButton, authLink } from "@/components/auth-card";
-import { ErrorNote } from "@/components/error-note";
+import { AuthCard, authLink, AuthSubmit } from "@/components/auth-card";
 import { Field, focusFirstProblem } from "@/components/field";
 
 export default function ForgotPassword() {
@@ -28,11 +27,7 @@ export default function ForgotPassword() {
   };
 
   return (
-    <AuthCard
-      title="New Password"
-      text="We email you a link to choose one"
-      note={askMutation.isError && <ErrorNote>{askMutation.error.message}</ErrorNote>}
-    >
+    <AuthCard title="New Password" text="We email you a link to choose one">
       {askMutation.isSuccess ? (
         <div role="status" className="space-y-2 text-sm" style={{ color: "var(--text-secondary)" }}>
           <p className="text-base font-semibold" style={{ color: "var(--text-primary)" }}>
@@ -61,9 +56,7 @@ export default function ForgotPassword() {
               />
             )}
           </Field>
-          <button type="submit" disabled={askMutation.isPending} className={authButton}>
-            {askMutation.isPending ? "Please wait…" : "Send link"}
-          </button>
+          <AuthSubmit label="Send link" mutation={askMutation} />
         </form>
       )}
       <div className="mt-6 text-center">

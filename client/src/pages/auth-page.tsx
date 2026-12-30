@@ -4,8 +4,7 @@ import { Link } from "wouter";
 import { loginSchema, registerSchema } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
 import { shrinkAvatar } from "@/lib/avatars";
-import { AuthCard, authButton, authLink, PasswordInput, passwordStyle } from "@/components/auth-card";
-import { ErrorNote } from "@/components/error-note";
+import { AuthCard, authLink, AuthSubmit, PasswordInput, passwordStyle } from "@/components/auth-card";
 import { Field, focusFirstProblem } from "@/components/field";
 import { SignupAvatarSelector } from "@/components/SignupAvatarSelector";
 
@@ -89,7 +88,6 @@ export default function AuthPage() {
     <AuthCard
       title={isLogin ? "Sign In" : "Create Account"}
       text={isLogin ? "Welcome back" : "There's always room for one more"}
-      note={mutation.isError && <ErrorNote>{mutation.error.message}</ErrorNote>}
     >
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
         {input("email", {
@@ -137,9 +135,7 @@ export default function AuthPage() {
           </>
         )}
 
-        <button type="submit" disabled={mutation.isPending || isPreparing} className={authButton}>
-          {mutation.isPending ? "Please wait…" : isLogin ? "Sign In" : "Create Account"}
-        </button>
+        <AuthSubmit label={isLogin ? "Sign In" : "Create Account"} mutation={mutation} disabled={isPreparing} />
       </form>
 
       <div className="mt-6 text-center">

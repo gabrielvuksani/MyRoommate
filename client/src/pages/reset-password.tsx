@@ -2,8 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { newPassword } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
-import { AuthCard, authButton, authLink, PasswordInput, passwordStyle } from "@/components/auth-card";
-import { ErrorNote } from "@/components/error-note";
+import { AuthCard, authLink, AuthSubmit, PasswordInput, passwordStyle } from "@/components/auth-card";
 import { Field, focusFirstProblem } from "@/components/field";
 
 /** What follows the # in the link from the email. Browsers never send that part anywhere. */
@@ -35,11 +34,7 @@ export default function ResetPassword() {
   };
 
   return (
-    <AuthCard
-      title="Choose a New Password"
-      text="This signs you out everywhere else"
-      note={resetMutation.isError && <ErrorNote>{resetMutation.error.message}</ErrorNote>}
-    >
+    <AuthCard title="Choose a New Password" text="This signs you out everywhere else">
       {hasToken ? (
         <form onSubmit={handleSubmit} noValidate>
           <PasswordInput>
@@ -63,9 +58,7 @@ export default function ResetPassword() {
               </Field>
             )}
           </PasswordInput>
-          <button type="submit" disabled={resetMutation.isPending} className={authButton}>
-            {resetMutation.isPending ? "Please wait…" : "Save and sign in"}
-          </button>
+          <AuthSubmit label="Save and sign in" mutation={resetMutation} />
         </form>
       ) : (
         <p className="text-sm" style={{ color: "var(--text-secondary)" }}>

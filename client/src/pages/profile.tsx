@@ -15,7 +15,7 @@ import { zoneChoice } from "@/lib/time-zones";
 import BackButton from "@/components/back-button";
 import { Confirm } from "@/components/confirm";
 import { DeleteAccount } from "@/components/delete-account";
-import { ErrorNote } from "@/components/error-note";
+import { SubmitError } from "@/components/error-note";
 import { Field } from "@/components/field";
 import { NotificationSettings } from "@/components/notification-settings";
 import { ProfileAvatar, QuickAvatar } from "@/components/ProfileAvatar";
@@ -208,7 +208,7 @@ function EditDialog({ label, title, fields, mutation }: EditDialogProps) {
               )}
             </Field>
           ))}
-          {mutation.isError && <ErrorNote>{mutation.error.message}</ErrorNote>}
+          <SubmitError error={mutation.error} />
           <button type="submit" disabled={mutation.isPending || values.some((value) => !value.trim())} className={wideButton} style={{ background: "var(--primary-fill)" }}>
             {mutation.isPending ? "Saving…" : "Save Changes"}
           </button>

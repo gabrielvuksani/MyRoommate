@@ -11,7 +11,7 @@ import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
 import BackButton from "@/components/back-button";
 import { Confirm } from "@/components/confirm";
-import { ErrorNote } from "@/components/error-note";
+import { SubmitError } from "@/components/error-note";
 import { Field } from "@/components/field";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -225,11 +225,7 @@ export default function Onboarding() {
                   </>
                 )}
               </p>
-              {moveMutation.isError && (
-                <div className="mb-6 text-left">
-                  <ErrorNote>{moveMutation.error.message}</ErrorNote>
-                </div>
-              )}
+              <SubmitError error={moveMutation.error} className="mb-6 text-left" />
               <div className="flex gap-3">
                 {back}
                 {home ? (

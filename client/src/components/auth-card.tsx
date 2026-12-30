@@ -1,17 +1,17 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Eye, EyeOff, Home, User } from "lucide-react";
+import { isKeyboardOpen } from "@/hooks/use-keyboard";
+import { SubmitError } from "@/components/error-note";
 import { Card, CardContent } from "@/components/ui/card";
 
 interface AuthCardProps {
   title: string;
   text: string;
-  /** Shown above the card, such as what went wrong. */
-  note?: ReactNode;
   children: ReactNode;
 }
 
 /** The page around signing in, signing up and choosing a new password. */
-export function AuthCard({ title, text, note, children }: AuthCardProps) {
+export function AuthCard({ title, text, children }: AuthCardProps) {
   return (
     // On a wide screen the page goes on beside the column, so colours of its own would look like a loose band.
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-blue-50 to-indigo-50 dark:from-slate-900 dark:via-slate-800 dark:to-slate-900 sm:bg-none">
@@ -23,8 +23,6 @@ export function AuthCard({ title, text, note, children }: AuthCardProps) {
             </div>
             <h1 className="text-3xl font-bold text-[#1a1a1a] dark:text-white mb-3">myRoommate</h1>
           </div>
-
-          {note}
 
           <Card className="glass-card">
             <CardContent className="p-6">
@@ -46,8 +44,31 @@ export function AuthCard({ title, text, note, children }: AuthCardProps) {
   );
 }
 
-export const authButton =
-  "w-full !mt-8 py-4 px-6 bg-gradient-to-r from-emerald-700 to-cyan-700 text-white rounded-2xl font-semibold text-lg hover:shadow-lg disabled:opacity-60 disabled:cursor-not-allowed";
+interface AuthSubmitProps {
+  label: string;
+  mutation: { isPending: boolean; error: Error | null };
+  disabled?: boolean;
+}
+
+/** The end of each of these forms: its button, and right above that why it did not work. */
+export function AuthSubmit({ label, mutation: { isPending, error }, disabled }: AuthSubmitProps) {
+  // On a phone the keyboard goes, or it would cover the answer.
+  useEffect(() => {
+    if (isPending && isKeyboardOpen()) (document.activeElement as HTMLElement).blur();
+  }, [isPending]);
+  return (
+    <>
+      <SubmitError error={error} className="!mt-6" />
+      <button
+        type="submit"
+        disabled={isPending || disabled}
+        className={`w-full ${error ? "!mt-4" : "!mt-8"} py-4 px-6 bg-gradient-to-r from-emerald-700 to-cyan-700 text-white rounded-2xl font-semibold text-lg hover:shadow-lg disabled:opacity-60 disabled:cursor-not-allowed`}
+      >
+        {isPending ? "Please wait…" : label}
+      </button>
+    </>
+  );
+}
 /** A link under the form. Tall enough to touch. */
 export const authLink = "inline-flex items-center text-sm font-semibold rounded-lg px-3 min-h-11";
 
