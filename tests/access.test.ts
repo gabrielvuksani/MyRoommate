@@ -1,7 +1,7 @@
 import type { Server } from "http";
 import request from "supertest";
 import { db } from "../server/db";
-import { messages } from "../shared/schema";
+import { messages, sessions } from "../shared/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { bill, deleteHome, join, newAddress, newHousehold, removeMember, signUp, startApp } from "./helpers";
 
@@ -125,6 +125,22 @@ describe("your own account", () => {
     }
     expect(statuses[0]).toBe(401);
     expect(statuses.at(-1)).toBe(429);
+  });
+
+  it("limits how often one address can sign in, also with the right password, and leaves the account open to everyone else", async () => {
+    const from = newAddress();
+    const signIn = async (address: string) => (await request(url).post("/api/login").set("X-Forwarded-For", address).send({ email: ours.member.email, password: "correct-horse" })).status;
+    const statuses: number[] = [];
+    for (let i = 0; i < 61; i++) statuses.push(await signIn(from));
+    expect(statuses).toEqual([...Array(60).fill(200), 429]);
+    expect(await signIn(newAddress())).toBe(200);
+  });
+
+  it("writes nothing down for someone who signs out without being signed in", async () => {
+    const rows = () => db.$count(sessions);
+    const before = await rows();
+    for (let i = 0; i < 3; i++) await request(url).post("/api/logout").expect(200);
+    expect(await rows()).toBe(before);
   });
 
   it("limits how many accounts and homes can be made from one address, also when each one works", async () => {

@@ -5,7 +5,7 @@ import { db } from "../server/db";
 import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { unusedPhotos } from "../shared/schema";
-import { deleteAccount, newHousehold, startApp, type Person } from "./helpers";
+import { deleteAccount, newAddress, newHousehold, startApp, type Person } from "./helpers";
 
 // Stands in for Supabase: keeps the files it is sent, and can be told to fail.
 const store = await vi.hoisted(async () => {
@@ -78,6 +78,16 @@ describe("a profile photo", () => {
     expect(type).toBe("image/jpeg");
     expect(body.profileImageUrl).toBe(`${process.env.SUPABASE_URL}/storage/v1/object/public/roommate-images/${name}`);
     expect((await ben.agent.get("/api/households/current")).text).toContain(name);
+  });
+});
+
+describe("many photos", () => {
+  it("are refused before they are read, whoever at that address sends them", async () => {
+    const page = Buffer.from("<html></html>"); // read, it would be a 400
+    const from = newAddress();
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) statuses.push((await upload([ana, ben][i % 2], page).set("X-Forwarded-For", from)).status);
+    expect(statuses).toEqual([...Array(20).fill(400), 429]);
   });
 });
 

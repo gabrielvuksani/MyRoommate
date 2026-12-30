@@ -57,7 +57,8 @@ function signIn(req: Request, user: Account): Promise<void> {
 
 /** Ends this session and its live connections. The next person on this device must not get their notifications. */
 async function signOut(req: Request, endpoint?: string): Promise<void> {
-  if (req.user && endpoint) await storage.deletePushSubscription(req.user.id, endpoint);
+  if (!req.user) return; // Nothing to end, and what follows would write down a new session for anyone who asks.
+  if (endpoint) await storage.deletePushSubscription(req.user.id, endpoint);
   const { sessionID } = req; // Signing out replaces it.
   await new Promise<void>((resolve, reject) => req.logout((err) => (err ? reject(err) : resolve())));
   disconnectSession(sessionID);
@@ -95,9 +96,12 @@ async function announceMe(userId: string) {
 
 // Against guessing a password, so only the wrong ones count.
 const signInLimit = limitTo(20, { skipSuccessfulRequests: true });
+// Each one that works takes time to check and stays for a week. Not for each account, or a stranger could lock someone out.
+const allSignInsLimit = limitTo(60);
 // Everyone gets a share of what the server does at once, so nobody may have any number of accounts.
 const signUpLimit = limitTo(20);
 const resetLimit = limitTo(20);
+const photoLimit = limitTo(20); // each one is held in memory and keeps a line to the photo storage
 // Counts the address asked for, whether or not it has an account, so nobody's inbox can be flooded.
 const addressAsked = (req: Request) => forgotPasswordSchema.safeParse(req.body).data?.email;
 const inboxLimit = limitTo(5, {
@@ -165,7 +169,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     res.status(201).json(toSessionUser(user));
   }));
 
-  app.post("/api/login", signInLimit, (req, res, next) => {
+  app.post("/api/login", allSignInsLimit, signInLimit, (req, res, next) => {
     const input = loginSchema.safeParse(req.body);
     if (!input.success) return next(new HttpError(400, input.error.issues[0].message));
     req.body = input.data;
@@ -203,7 +207,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     if (!user) throw new HttpError(400, "This link does not work any more. It lasts an hour and can be used once.");
     void sendPasswordChanged(user.email); // Saved by now, whatever happens next. Nobody waits for the email.
     disconnectUser(user.id);
-    if (req.user) await signOut(req, endpoint); // Someone else may have been using this device.
+    await signOut(req, endpoint); // Someone else may have been using this device.
     await signIn(req, user);
     res.json(toSessionUser(user));
   }));
@@ -246,7 +250,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
   // Profile photos. The app only offers them when this server can keep them.
   app.get("/api/user/profile-image", (_req, res) => res.json({ available: storesPhotos }));
 
-  app.post("/api/user/profile-image", isAuthenticated, takePhotos("profileImage", 1), route(async (req, res) => {
+  app.post("/api/user/profile-image", photoLimit, isAuthenticated, takePhotos("profileImage", 1), route(async (req, res) => {
     const [photo] = photosIn(req);
     if (!photo) throw new HttpError(400, "No image file provided");
     if (!storesPhotos) throw new HttpError(503, "This server cannot keep profile photos.");

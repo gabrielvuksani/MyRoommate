@@ -39,6 +39,7 @@ const jsonField = z.string().transform((text, ctx) => {
 
 const homeLimit = limitTo(20); // each one has its own share of what the server sends
 const joinLimit = limitTo(20);
+const timeZoneLimit = limitTo(10); // moves every chore, event and reminder there is at home
 const listingLimit = limitTo(10); // each one can bring ten photos into the memory, and then into the database
 const subscribeLimit = limitTo(60, byPerson); // The app signs up again each time it starts.
 const testLimit = limitTo(10, byPerson);
@@ -81,7 +82,7 @@ export function registerRoutes(app: Express) {
     res.json(renamed);
   }));
 
-  app.patch("/api/households/current/time-zone", isAuthenticated, route(async (req, res) => {
+  app.patch("/api/households/current/time-zone", timeZoneLimit, isAuthenticated, route(async (req, res) => {
     const { timeZone } = changeTimeZoneSchema.parse(req.body);
     const { household } = await requireHousehold(req);
     const changed = await storage.changeTimeZone(household.id, req.user!.id, timeZone);

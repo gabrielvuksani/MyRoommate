@@ -7,7 +7,7 @@ import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { momentAt, occurrences, wallTime } from "../shared/dates";
 import { pushSubscriptions, reminders } from "../shared/schema";
-import { addDevice, allSent, bill, connect, countFromHere, moveIn, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, allSent, bill, connect, countFromHere, moveIn, newAddress, signUp, startApp, ZONE, type Person } from "./helpers";
 
 const [VANCOUVER, LONDON, AUCKLAND] = ["America/Vancouver", "Europe/London", "Pacific/Auckland"];
 
@@ -43,7 +43,8 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-const change = (timeZone: unknown, person = ana) => person.agent.patch("/api/households/current/time-zone").send({ timeZone });
+const change = (timeZone: unknown, person = ana, from = newAddress()) =>
+  person.agent.patch("/api/households/current/time-zone").set("X-Forwarded-For", from).send({ timeZone });
 const get = async (path: string): Promise<any> => (await ana.agent.get(`/api/${path}`).expect(200)).body;
 const post = async (path: string, body: object) => {
   const saved = (await ana.agent.post(`/api/${path}`).send(path === "calendar" || path === "chores" ? { id: crypto.randomUUID(), ...body } : body).expect(200)).body;
@@ -66,6 +67,12 @@ async function expectAt(moment: Date, titles: string[]) {
 }
 
 describe("changing the time zone at home", () => {
+  it("is limited, because everything at home moves along", async () => {
+    const [from, statuses]: [string, number[]] = [newAddress(), []];
+    for (let i = 0; i < 11; i++) statuses.push((await change(i % 2 ? ZONE : LONDON, ana, from)).status);
+    expect(statuses).toEqual([...Array(10).fill(200), 429]);
+  });
+
   it("is for an admin who lives there", async () => {
     const cleo = await signUp(url, "Cleo");
     await request(url).patch("/api/households/current/time-zone").send({ timeZone: LONDON }).expect(401);
