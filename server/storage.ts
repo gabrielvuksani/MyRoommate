@@ -127,6 +127,12 @@ export interface DueReminder {
   sentTo: string[];
 }
 
+/** Whether a listing is the newest one of all. Two from the same moment go by their id, so it is always one. */
+const newest = alias(roommateListings, "newest");
+const isNewest = sql<boolean>`(${roommateListings.id} = (
+  select ${newest.id} from ${roommateListings} as newest order by ${newest.createdAt} desc, ${newest.id} desc limit 1
+))`;
+
 /** Devices that get notifications, for each person. */
 const MAX_DEVICES = 10;
 /** Long enough for any upload to be over. */
@@ -1032,12 +1038,7 @@ export class DatabaseStorage {
   async createRoommateListing(userId: string, listing: InsertRoommateListing, photos: Buffer[]): Promise<string> {
     return db.transaction(async (tx) => {
       await this.holdAccount(tx, userId);
-      // The newest listing is the featured one.
-      await tx.update(roommateListings).set({ featured: false }).where(eq(roommateListings.featured, true));
-      const [{ id }] = await tx
-        .insert(roommateListings)
-        .values({ ...listing, createdBy: userId, featured: true })
-        .returning({ id: roommateListings.id });
+      const [{ id }] = await tx.insert(roommateListings).values({ ...listing, createdBy: userId }).returning({ id: roommateListings.id });
       if (photos.length > 0) {
         await tx.insert(listingPhotos).values(photos.map((data, position) => ({ listingId: id, position, data })));
       }
@@ -1045,21 +1046,22 @@ export class DatabaseStorage {
     });
   }
 
-  private listings(...conditions: (SQL | undefined)[]): Promise<ListingDetails[]> {
+  /** Newest first. The newest of all is the featured one, worked out here, so there is always exactly one. */
+  private listings(condition?: SQL): Promise<ListingDetails[]> {
     const images = sql<string[]>`array(
       select '/api/listing-photos/' || ${listingPhotos.id} from ${listingPhotos}
       where ${listingPhotos.listingId} = ${roommateListings.id} order by ${listingPhotos.position}
     )`;
     return db
-      .select({ ...getTableColumns(roommateListings), creator: publicUser(users), images })
+      .select({ ...getTableColumns(roommateListings), creator: publicUser(users), images, featured: isNewest })
       .from(roommateListings)
       .leftJoin(users, eq(roommateListings.createdBy, users.id))
-      .where(and(...conditions))
-      .orderBy(desc(roommateListings.featured), desc(roommateListings.createdAt));
+      .where(condition)
+      .orderBy(desc(roommateListings.createdAt), desc(roommateListings.id));
   }
 
   getRoommateListings(featured?: boolean): Promise<ListingDetails[]> {
-    return this.listings(featured === undefined ? undefined : eq(roommateListings.featured, featured));
+    return this.listings(featured === undefined ? undefined : sql`${isNewest} = ${featured}`);
   }
 
   async getRoommateListing(id: string): Promise<ListingDetails | undefined> {
@@ -1082,16 +1084,7 @@ export class DatabaseStorage {
 
   /** The photos go with them. Says whether there were any. */
   private async removeListings(tx: Transaction, condition: SQL | undefined): Promise<boolean> {
-    const deleted = await tx.delete(roommateListings).where(condition).returning({ featured: roommateListings.featured });
-    if (deleted.some((listing) => listing.featured)) {
-      const newest = tx
-        .select({ id: roommateListings.id })
-        .from(roommateListings)
-        .orderBy(desc(roommateListings.createdAt))
-        .limit(1);
-      await tx.update(roommateListings).set({ featured: true }).where(eq(roommateListings.id, newest));
-    }
-    return deleted.length > 0;
+    return (await tx.delete(roommateListings).where(condition).returning({ id: roommateListings.id })).length > 0;
   }
 
   // Push subscriptions

@@ -220,7 +220,6 @@ export const roommateListings = pgTable("roommate_listings", {
   lifestylePreferences: text("lifestyle_preferences").array(), // ["non_smoking", "pet_friendly", "vegetarian", etc.]
   amenities: text("amenities").array(),
   contactInfo: text("contact_info"),
-  featured: boolean("featured").default(false).notNull(),
   createdBy: text("created_by").references(() => users.id),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
@@ -446,6 +445,8 @@ export type ListingDetails = RoommateListing & {
   creator: PublicUser | null;
   /** The address of each photo. */
   images: string[];
+  /** Whether it is the newest one of all. */
+  featured: boolean;
 };
 /** The same thing after a trip through JSON, where dates become text. */
 export type Sent<T> = T extends Date ? string : T extends object ? { [K in keyof T]: Sent<T[K]> } : T;

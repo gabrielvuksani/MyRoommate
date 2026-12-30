@@ -368,6 +368,22 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     await db.delete(reminders);
   });
 
+  it("listings posted at once have one featured one, the newest of all, also after it is removed", async () => {
+    const room = { title: "Room", rent: 900, location: "1 Main St", city: "Toronto", availableFrom: "2027-01-01", roomType: "private", housingType: "apartment", contactInfo: "host@example.com" };
+    const post = ({ agent }: Person) => agent.post("/api/roommate-listings").set("X-Forwarded-For", newAddress()).field("listing", JSON.stringify(room)).then((res) => res.body.id as string);
+    const list = async (query = ""): Promise<any[]> => (await ana.agent.get(`/api/roommate-listings${query}`).expect(200)).body;
+    await post(ana);
+    for (let round = 0; round < 5; round++) {
+      await Promise.all([ana, ben, cleo, dov].map(post));
+      const all = await list();
+      expect(all.map(({ featured }) => featured)).toEqual(all.map((_, i) => i === 0));
+      expect(all.map(({ createdAt }) => createdAt)).toEqual(all.map(({ createdAt }) => createdAt).sort().reverse());
+      expect((await list("?featured=true")).map(({ id }) => id)).toEqual([all[0].id]);
+      const host = [ana, ben, cleo, dov].find(({ id }) => id === all[0].createdBy)!;
+      await Promise.all([host.agent.delete(`/api/roommate-listings/${all[0].id}`).expect(200), post(late)]);
+    }
+  });
+
   it("two people joining while a bill is due are not charged for it", async () => {
     for (let round = 0; round < 5; round++) {
       const household = await moveIn(ana, ben);
