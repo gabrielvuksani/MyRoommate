@@ -1,8 +1,10 @@
 import type { AddressInfo } from "net";
+import { sql } from "drizzle-orm";
 import request from "supertest";
+import { expect, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createApp } from "../server/app";
-import { createSessionStore } from "../server/db";
+import { createSessionStore, db } from "../server/db";
 import { owedOn } from "../shared/money";
 
 export async function startApp() {
@@ -126,6 +128,16 @@ export async function addDevice({ agent, id }: Person, kinds?: string[]) {
   await agent.post("/api/push/subscribe").send({ endpoint, keys: { p256dh: "key", auth: "auth" }, kinds }).expect(200);
   return endpoint;
 }
+
+/** Asks again until it is so, for as long as a busy computer may need. */
+export const until = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 15_000, interval: 20 });
+
+/** How many requests are waiting for something that another one holds. Only a real Postgres can say. */
+export async function stuck(): Promise<number> {
+  const { rows } = await db.execute(sql`select count(*)::int as count from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'`);
+  return rows[0].count as number;
+}
+export const untilStuck = (count: number) => until(async () => expect(await stuck()).toBe(count));
 
 export const settle = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
 

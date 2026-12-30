@@ -171,7 +171,7 @@ export class DatabaseStorage {
    */
   async setProfilePhoto(id: string, url: string | null, asked?: string): Promise<Account | undefined> {
     return db.transaction(async (tx) => {
-      const [before] = await tx.select({ photo: users.profileImageUrl }).from(users).where(account(id)).for("update");
+      const [before] = await tx.select({ photo: users.profileImageUrl }).from(users).where(account(id)).for("no key update");
       if (!before) return undefined;
       if (asked !== undefined && asked !== before.photo) throw new HttpError(409, "Your photo has changed since you opened this. Have a look and try again.");
       if (url) await tx.delete(unusedPhotos).where(eq(unusedPhotos.url, url));
@@ -193,8 +193,12 @@ export class DatabaseStorage {
     await db.delete(unusedPhotos).where(eq(unusedPhotos.url, url));
   }
 
-  /** Keeps an account from being deleted until something new for it is saved. "update" also makes such saves wait for each other. */
-  private async holdAccount(tx: Transaction, id: string, lock: "key share" | "update" = "key share"): Promise<void> {
+  /**
+   * Keeps an account from being deleted until something new for it is saved. "no key update" also makes such saves
+   * wait for each other. "update" would even stop a message or a bill that only names this person, and two of those
+   * waits can hold each other up for ever, so only deleting an account does that, once its home is held.
+   */
+  private async holdAccount(tx: Transaction, id: string, lock: "key share" | "no key update" = "key share"): Promise<void> {
     const [user] = await tx.select({ id: users.id }).from(users).where(account(id)).for(lock);
     if (!user) throw signedOut();
   }
@@ -218,7 +222,7 @@ export class DatabaseStorage {
       const [link] = await tx.select().from(passwordResets).where(eq(passwordResets.tokenHash, tokenHash));
       if (!link) return undefined;
       // The person first, like everywhere else, and then the link, which only one of two tries can take.
-      await tx.select({ id: users.id }).from(users).where(eq(users.id, link.userId)).for("update");
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, link.userId)).for("no key update");
       const [taken] = await tx
         .delete(passwordResets)
         .where(and(eq(passwordResets.tokenHash, tokenHash), gt(passwordResets.expiresAt, new Date())))
@@ -1095,7 +1099,7 @@ export class DatabaseStorage {
   async savePushSubscription(userId: string, { endpoint, keys, kinds }: InsertPushSubscription): Promise<void> {
     const device = { userId, p256dhKey: keys.p256dh, authKey: keys.auth, kinds, lastUsedAt: new Date() };
     await db.transaction(async (tx) => {
-      await this.holdAccount(tx, userId, "update"); // so two at once cannot both be the last one that fits
+      await this.holdAccount(tx, userId, "no key update"); // so two at once cannot both be the last one that fits
       await tx
         .insert(pushSubscriptions)
         .values({ endpoint, ...device })

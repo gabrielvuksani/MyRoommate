@@ -6,8 +6,8 @@ import { db } from "../server/db";
 import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { addDays, dayOf, momentAt, wallTime } from "../shared/dates";
-import { calendarEvents, chores, expenses, householdMembers, households, pushSubscriptions, reminders, users } from "../shared/schema";
-import { addDevice, bill, connect, createHome, debtsOf, homeOf, join, look, moveIn, newAddress, settle, signUp, startApp, ZONE, type Person } from "./helpers";
+import { calendarEvents, chores, expenses, householdMembers, households, messages, pushSubscriptions, reminders, users } from "../shared/schema";
+import { addDevice, bill, connect, createHome, debtsOf, homeOf, join, look, moveIn, newAddress, settle, signUp, startApp, stuck, until, untilStuck, ZONE, type Person } from "./helpers";
 
 // Two things at the same moment need two database connections. See tests/setup.ts.
 describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
@@ -182,6 +182,49 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     }
   });
 
+  const subscribe = ({ agent, id }: Person) =>
+    agent.post("/api/push/subscribe").send({ endpoint: `https://push.example/${id}/${crypto.randomUUID()}`, keys: { p256dh: "key", auth: "auth" } });
+
+  it("a last message is saved while its account is deleted and its devices sign up again", async () => {
+    // Each one stops right after it has taken its first lock, in the order in which they would wait for each other for ever.
+    const gone = await signUp(url, "Gone");
+    await moveIn(ana, gone);
+    const inside = storage as any; // what holds a home and a person is nobody else's business
+    const stopAfter = (method: string) => {
+      const work = inside[method];
+      let goOn = () => {};
+      const stopped = new Promise<void>((reached) => {
+        vi.spyOn(inside, method).mockImplementationOnce(async (...all: any[]) => {
+          const result = await work.apply(storage, all);
+          reached();
+          await new Promise<void>((resolve) => (goOn = resolve));
+          return result;
+        });
+      });
+      return { stopped, goOn: () => goOn() };
+    };
+    const status = (request: PromiseLike<{ status: number }>) => Promise.resolve(request).then((res) => res.status);
+
+    const home = stopAfter("holdHome");
+    const message = status(gone.agent.post("/api/messages").send({ content: "Bye" }));
+    await home.stopped;
+    const person = stopAfter("holdAccount");
+    const first = status(subscribe(gone));
+    await person.stopped;
+    const removed = status(gone.agent.delete("/api/user").send({ password: "correct-horse", isLastOne: false, debts: [] }));
+    await untilStuck(1);
+    const second = status(subscribe(gone));
+    await untilStuck(2);
+    home.goOn();
+    // The message is saved by now. If it had to wait for one of the others, it would be the third.
+    const saved = () => db.select().from(messages).where(eq(messages.userId, gone.id));
+    await until(async () => expect((await saved()).length + (await stuck())).toBe(3));
+    person.goOn();
+    expect(await Promise.all([message, first, removed, second])).toEqual([200, 200, 200, 401]);
+    expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, gone.id))).toEqual([]);
+    vi.restoreAllMocks();
+  });
+
   it("an account can be deleted while bills, messages and the timer are busy with it", async () => {
     for (let round = 0; round < 6; round++) {
       const gone = await signUp(url, "Gone");
@@ -192,7 +235,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
         gone.agent.delete("/api/user").send({ password: "correct-horse", isLastOne: false, debts: [] }),
         ...Array.from({ length: 4 }, () => ana.agent.post("/api/expenses").send(shared())),
         gone.agent.post("/api/messages").send({ content: "Bye" }),
-        ...Array.from({ length: 4 }, () => addDevice(gone).then(() => ({ status: 200 }), () => ({ status: 401 }))),
+        ...Array.from({ length: 4 }, () => subscribe(gone)),
         ana.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Party", startDate: new Date(), attendees: [gone.id] }),
         tick().then(() => ({ status: 200 })),
       ]);
