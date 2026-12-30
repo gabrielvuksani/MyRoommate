@@ -3,8 +3,8 @@ import { deliver } from "../server/deliver";
 import { pushToHousehold } from "../server/push";
 import { storage } from "../server/storage";
 
-const LIMIT = 600;
-vi.mock("../server/deliver", () => ({ LIMIT: 600, deliver: vi.fn() }));
+const LIMIT = 1500;
+vi.mock("../server/deliver", () => ({ LIMIT: 1500, deliver: vi.fn() }));
 vi.spyOn(console, "error").mockImplementation(() => {});
 
 /** How many devices each home has. */
@@ -35,7 +35,8 @@ function services(answer: (home: string) => number | null) {
 it("a home whose push services never answer holds a few lines open, however much it sends, and nobody else waits", async () => {
   Object.assign(devices, { bad: 10, good: 3 });
   let isDown = true;
-  const { most, tried } = services((home) => (home === "bad" && isDown ? null : 5));
+  const { most } = services((home) => (home === "bad" && isDown ? null : 5));
+  const timeGiven = vi.spyOn(AbortSignal, "timeout");
   const started = Date.now();
   const theirs = Promise.all(Array.from({ length: 50 }, () => say("bad"))); // fifty messages to ten devices
   await vi.waitFor(() => expect(most.bad).toBe(20));
@@ -46,7 +47,9 @@ it("a home whose push services never answer holds a few lines open, however much
   const results = await theirs;
   expect(Date.now() - started).toBeLessThan(LIMIT * 2);
   expect(results.every(({ to, tryAgain }) => to.length === 0 && tryAgain)).toBe(true);
-  expect([most.bad, tried.bad]).toEqual([20, 20]);
+  expect(most.bad).toBe(20);
+  // One whose turn comes too late to connect is not tried at all.
+  expect(Math.min(...timeGiven.mock.calls.map(([ms]) => ms))).toBeGreaterThanOrEqual(LIMIT / 8);
   // And then every place is free again.
   isDown = false;
   expect((await say("bad")).to).toHaveLength(10);

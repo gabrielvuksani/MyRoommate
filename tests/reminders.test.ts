@@ -279,11 +279,15 @@ describe("a reminder that repeats", () => {
     send.mockImplementation(async ({ endpoint }) => (endpoint.includes(ben.id) ? 503 : 201));
     await addEvent({ ...everyDay, attendees: [ana.id, ben.id] });
     const [got, tries]: [string[], string[]] = [[], []];
-    for (; now < at("2027-01-09", "18:00"); now = new Date(now.getTime() + 5 * 60_000)) {
+    const MINUTE = 60_000;
+    while (now < at("2027-01-09", "18:00")) {
       await tick(() => now);
       const { date, time } = wallTime(now, ZONE);
       for (const [who, day] of told()) (who === "Ana" ? got : tries).push(who === "Ana" ? `${date} ${time} ${day}` : day);
       send.mockClear();
+      // On to the first minute in which there is something to do again.
+      const [{ sendAt }] = await db.select().from(reminders);
+      now = new Date(Math.max(now.getTime() + MINUTE, Math.ceil(sendAt.getTime() / MINUTE) * MINUTE));
     }
     // Ana has each date once, on time.
     expect(got).toEqual(["2027-01-05 19:00 Jan 12", "2027-01-06 19:00 Jan 13", "2027-01-07 19:00 Jan 14", "2027-01-08 19:00 Jan 15"]);
