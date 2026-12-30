@@ -101,7 +101,7 @@ export function AddEvent() {
   const isTooLate = !!reminder && isComplete && (!nextMoment || reminderMoment(nextMoment, reminder, zone) <= new Date());
   // Each for its own moment, because clocks may change in between.
   const startNote = event.allDay ? null : homeClock(zone, startMissing ? new Date() : momentAt(start, zone));
-  const endNote = homeClock(zone, (isComplete && times().endDate) || new Date());
+  const endNote = homeClock(zone, isDay(end.date) && end.time ? momentAt(end, zone) : new Date());
 
   const livesHere = new Set(members.map((member) => member.userId));
   const choices = [
