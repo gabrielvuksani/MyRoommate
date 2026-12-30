@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useKeyboard } from "@/hooks/use-keyboard";
+import { useKeyboardCover } from "@/hooks/use-keyboard";
 
 interface SubmitBarProps {
   label: string;
@@ -10,25 +10,23 @@ interface SubmitBarProps {
 
 /** The save button at the end of a long form. See .submit-bar and .typing in index.css for where it is. */
 export function SubmitBar({ label, pendingLabel, isPending, onSubmit }: SubmitBarProps) {
-  const { isOpen: isTyping, height: heightLeft } = useKeyboard();
-
   // Room to scroll this button up from behind a keyboard that covers the page. When the keyboard closes, the button
   // goes back above the bottom bar and the room is above it, until nobody sees it. Any sooner, and the page would jump.
+  const covered = useKeyboardCover();
+  const [kept, setKept] = useState(0);
   const space = useRef<HTMLDivElement>(null);
-  const [room, setRoom] = useState(0);
-  const covered = window.innerHeight - heightLeft;
-  if (isTyping && covered !== room) setRoom(covered);
   useEffect(() => {
-    if (isTyping || room === 0) return;
-    const sight = new IntersectionObserver(([{ isIntersecting }]) => isIntersecting || setRoom(0));
+    if (covered > 0) return setKept(covered);
+    if (kept === 0) return;
+    const sight = new IntersectionObserver(([{ isIntersecting }]) => isIntersecting || setKept(0));
     sight.observe(space.current!);
     return () => sight.disconnect();
-  }, [isTyping, room]);
-  const height = room && `calc(${room}px - var(--above-bar) + 16px)`; // less what is free already where the bar was
+  }, [covered, kept]);
+  const room = (height: number) => ({ height: height && `calc(${height}px - var(--above-bar) + 16px)` }); // less what is free where the bar was
 
   return (
     <>
-      <div ref={space} style={{ height: isTyping ? 0 : height }} />
+      <div ref={space} style={room(covered > 0 ? 0 : kept)} />
       <div className="submit-bar px-4">
         <button
           type="button"
@@ -44,7 +42,7 @@ export function SubmitBar({ label, pendingLabel, isPending, onSubmit }: SubmitBa
           {isPending ? pendingLabel : label}
         </button>
       </div>
-      <div style={{ height: isTyping ? height : 0 }} />
+      <div style={room(covered)} />
     </>
   );
 }

@@ -1,6 +1,6 @@
 import { focusManager, InfiniteQueryObserver, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { behindKeyboard, heightLeft, isKeyboardOpen } from "../client/src/hooks/use-keyboard";
+import { behindKeyboard, coveredByKeyboard, heightLeft, isKeyboardOpen } from "../client/src/hooks/use-keyboard";
 import { fetchHome, movedHome } from "../client/src/lib/home";
 import { openLine } from "../client/src/lib/live";
 import { addMessage, allMessages, chatQuery } from "../client/src/lib/messages";
@@ -392,6 +392,14 @@ describe("the keyboard of a phone", () => {
     expect(phone({ width: 393, page: 659, screen: [393, 852] })).toBe(false); // an iPhone 15 with all of Safari's bars
     expect(phone({ width: 500, page: 400, coarse: false, screen: [1440, 900] })).toBe(false);
     expect(phone({ seen: 375, scale: 2 })).toBe(false); // zoomed in on the field
+  });
+
+  it("says how much of the page it covers, also after the browser moved the view", () => {
+    const covered = (size: Parameters<typeof phone>[0]) => (phone(size), coveredByKeyboard());
+    expect(covered({ seen: 414 })).toBe(336);
+    expect(covered({ seen: 414, from: 100 })).toBe(336);
+    expect(covered({ seen: 207, scale: 2 })).toBe(336);
+    expect([covered({}), covered({ page: 414 }), covered({ seen: 414, field: false })]).toEqual([0, 0, 0]);
   });
 
   it("says how much height is left, and how much of the page is behind it", () => {

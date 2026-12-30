@@ -21,6 +21,9 @@ export function isKeyboardOpen(): boolean {
 /** How much height there is to work with: above the keyboard, or all of the page. */
 export const heightLeft = (): number => Math.round(isKeyboardOpen() ? shownHeight() : window.innerHeight);
 
+/** How much of the page the keyboard covers, wherever the view is. Nothing where the page itself got smaller. */
+export const coveredByKeyboard = (): number => (isKeyboardOpen() ? Math.max(0, Math.round(window.innerHeight - shownHeight())) : 0);
+
 /** How much of the bottom of the page is behind the keyboard. Nothing where the page itself got smaller. */
 export function behindKeyboard(): number {
   const seen = window.visualViewport;
@@ -41,6 +44,7 @@ function subscribe(check: () => void) {
 }
 
 export const useKeyboardOpen = () => useSyncExternalStore(subscribe, isKeyboardOpen);
+export const useKeyboardCover = () => useSyncExternalStore(subscribe, coveredByKeyboard);
 
 /** For what is at the bottom of a page, so it can sit right above the keyboard while that is open. */
 export function useKeyboard() {
