@@ -8,25 +8,38 @@ interface SubmitBarProps {
   onSubmit: () => void;
 }
 
+/** Between the button and the field above it. */
+const GAP = 12;
+
 /** The save button pinned above the bottom bar on the long forms, or right above a phone's keyboard while that is open. */
 export function SubmitBar({ label, pendingLabel, isPending, onSubmit }: SubmitBarProps) {
   const keyboard = useKeyboard();
   const isAboveKeyboard = keyboard.isOpen && !keyboard.isTight;
   const button = useRef<HTMLButtonElement>(null);
 
-  // The browser scrolls the field someone chooses into view, but knows nothing of the button.
+  // The browser scrolls the field someone is in into view, but knows nothing of the button. So the page makes room
+  // for it: when they choose a field, and when a keyboard opens or gets higher.
+  const room = useRef(keyboard.height);
   useEffect(() => {
-    if (!isAboveKeyboard) return;
-    const clearField = () =>
-      requestAnimationFrame(() => {
-        if (!button.current || !document.activeElement) return;
-        const under = document.activeElement.getBoundingClientRect().bottom + 12 - button.current.getBoundingClientRect().top;
-        if (under > 0) window.scrollBy(0, under);
-      });
-    clearField();
-    document.addEventListener("focusin", clearField);
-    return () => document.removeEventListener("focusin", clearField);
-  }, [isAboveKeyboard]);
+    const makeRoom = (atMost: number) => {
+      if (!isAboveKeyboard || !button.current || !document.activeElement) return;
+      const covered = document.activeElement.getBoundingClientRect().bottom - button.current.getBoundingClientRect().top;
+      if (covered > -GAP && covered <= atMost) window.scrollBy(0, covered + GAP);
+    };
+    const frame = requestAnimationFrame(() => {
+      const lost = room.current - keyboard.height;
+      room.current = keyboard.height;
+      // A field that could be seen is covered by no more than the room that was lost. If it is more, they have
+      // scrolled away from it to look at something, and a browser bar that slides in does not pull them back.
+      if (lost > 0) makeRoom(lost + 1);
+    });
+    const chosen = () => requestAnimationFrame(() => makeRoom(Infinity));
+    document.addEventListener("focusin", chosen);
+    return () => {
+      cancelAnimationFrame(frame);
+      document.removeEventListener("focusin", chosen);
+    };
+  }, [isAboveKeyboard, keyboard.height]);
 
   if (keyboard.isTight) return null;
   return (
