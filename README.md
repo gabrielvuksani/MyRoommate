@@ -76,4 +76,4 @@ The in-memory one handles a single request at a time, so the tests for two peopl
 | `shared/` | The database tables, the rules for what may be sent to the API, and one way to count money and dates |
 | `tests/` | Privacy, access between households, accounts, live updates, notifications, repeats, photos, listings, money and dates |
 
-Three rules keep households apart. Every query for household data takes the household id, so a row from another home is never found. Every change says which home was on the screen, so nothing typed in one ends up in another. Other people's details come from one short list of columns in `server/storage.ts`, so a new private column stays private unless someone adds it there.
+Three rules keep households apart. Every query for household data takes the household id, so a row from another home is never found. Every change says which home was on the screen, and every answer says which home it is about, so nothing typed in one ends up in another and nothing from one shows in another. Other people's details come from one short list of columns in `server/storage.ts`, so a new private column stays private unless someone adds it there.

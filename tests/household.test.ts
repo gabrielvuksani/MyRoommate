@@ -209,8 +209,19 @@ describe("something typed for one home", () => {
     await leave(ana);
     for (const change of changes) await seeing(ana, oak.id, change).expect(409);
     expect(await read()).toEqual(before);
-    // Reading is how the page finds out, so that is not held to it.
-    await ben.agent.get("/api/chores").set("X-Home", oak.id).expect(200);
+  });
+
+  it("is not needed for reading, and every answer says which home it is about, so a page can tell", async () => {
+    const { admin: ana, member: ben, household: oak } = await newHousehold(url, "Ana", "Ben");
+    const reads = ["chores", "expenses", "balance", "calendar", "messages"];
+    const about = async (person: Person, path: string) => (await person.agent.get(`/api/${path}`).set("X-Home", oak.id)).headers["x-home"];
+    for (const path of reads) expect(await about(ana, path), path).toBe(oak.id);
+    await removeMember(ana, ben);
+    for (const path of reads) expect(await about(ben, path), path).toBe("none");
+    const elm = (await createHome(ben)).body;
+    for (const path of reads) expect(await about(ben, path), path).toBe(elm.id);
+    // Where they live, who they are and what is owed in every home are about no home, so no page holds those answers up.
+    for (const path of ["households/current", "user", "user/debts"]) expect(await about(ben, path), path).toBeUndefined();
   });
 });
 

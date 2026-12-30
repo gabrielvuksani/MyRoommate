@@ -27,13 +27,16 @@ export function homeOnScreen(req: Request): string | null {
 }
 
 /**
- * Where someone lives. A change only counts for the home that was on the screen, so nothing typed in one home
- * ends up in another. Reading is not held to that, or an old page could not find out that they have moved.
+ * Where someone lives. The answer says which home it is about, whatever it is, so a page never shows one home's
+ * things in another. A change only counts for the home that was on the screen, so nothing typed in one home ends
+ * up in another. Reading is not held to that: the page finds out from the answer that they have moved.
  */
 export async function requireHousehold(req: Request): Promise<HouseholdMember & { household: Household }> {
   const membership = await storage.getUserHousehold(req.user!.id);
+  const home = membership?.householdId ?? null;
+  req.res!.set(HOME_HEADER, home ?? NO_HOME);
   const isReading = req.method === "GET" || req.method === "HEAD";
-  if (!isReading && homeOnScreen(req) !== (membership?.householdId ?? null)) throw changedMeanwhile();
+  if (!isReading && homeOnScreen(req) !== home) throw changedMeanwhile();
   if (!membership) throw new HttpError(404, "No household found");
   return membership;
 }

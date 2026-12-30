@@ -70,8 +70,9 @@ export function registerRoutes(app: Express) {
     res.json({ success: true });
   }));
 
+  // The one question that says where they live, so its answer is never held up for being about another home.
   app.get("/api/households/current", isAuthenticated, route(async (req, res) => {
-    const { household } = await requireHousehold(req);
+    const { household } = found(await storage.getUserHousehold(req.user!.id), "Household");
     res.json({ ...household, members: await storage.getHouseholdMembers(household.id) });
   }));
 

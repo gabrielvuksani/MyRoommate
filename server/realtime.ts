@@ -143,5 +143,5 @@ function onConnection(ws: WebSocket) {
     }
   });
 
-  send(ws, { type: "connection_confirmed" });
+  send(ws, { type: "connection_confirmed", home: clients.get(ws)!.householdId });
 }

@@ -4,7 +4,7 @@ import type { Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { addMessage } from "./messages";
-import { queryClient } from "./queryClient";
+import { askHome, queryClient } from "./queryClient";
 
 interface Live {
   status: "connecting" | "connected" | "offline";
@@ -33,74 +33,99 @@ export function refresh(what: Changed) {
   else paths.forEach((path) => void queryClient.invalidateQueries({ queryKey: [path] }));
 }
 
-/** The app's one live connection. The server knows who you are from your sign-in. */
+interface Told {
+  status: (status: Live["status"]) => void;
+  /** Someone types, or with null for the name, has stopped. */
+  typist: (id: string, name: string | null) => void;
+}
+
+/** Keeps a line open to the server for one home, and opens it again when it drops. The server knows who you are from your sign-in. */
+export function openLine(home: string, told: Told) {
+  let stopped = false;
+  let isOurs = false;
+  let attempts = 0;
+  let retry: ReturnType<typeof setTimeout>;
+  let socket: WebSocket;
+
+  const receive = (message: Sent<LiveMessage>) => {
+    switch (message.type) {
+      case "connection_confirmed":
+        // The server heard of a move before this page did. Nothing on that line belongs on this screen, and nothing
+        // typed here belongs there, so it closes. The next try asks again.
+        if (message.home !== home) {
+          void askHome();
+          return socket.close();
+        }
+        // Anything may have changed while there was no connection.
+        if (attempts > 0) void queryClient.invalidateQueries();
+        attempts = 0;
+        isOurs = true;
+        return told.status("connected");
+      case "changed":
+        return refresh(message.what);
+      case "new_message":
+        return addMessage(message.message);
+      case "user_typing":
+        return told.typist(message.userId, message.userName);
+      case "user_stopped_typing":
+        return told.typist(message.userId, null);
+    }
+  };
+
+  const connect = () => {
+    const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+    socket = new WebSocket(`${protocol}//${window.location.host}/ws`);
+    socket.onmessage = (event) => receive(JSON.parse(event.data));
+    socket.onclose = (event) => {
+      isOurs = false;
+      if (stopped) return;
+      told.status("offline");
+      if (event.code === CHECK_AGAIN) void queryClient.invalidateQueries();
+      retry = setTimeout(connect, Math.min(500 * 1.5 ** attempts++, MAX_WAIT));
+    };
+  };
+  told.status("connecting");
+  connect();
+
+  return {
+    say: (type: "user_typing" | "user_stopped_typing") => {
+      if (isOurs && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type }));
+    },
+    close: () => {
+      stopped = true;
+      clearTimeout(retry);
+      socket.close();
+    },
+  };
+}
+
+/** The app's one live connection, for the home on the screen. */
 export function LiveProvider({ children }: { children: ReactNode }) {
   const userId = useAuth().user?.id;
   const householdId = useHousehold().data?.id;
   const [status, setStatus] = useState<Live["status"]>("connecting");
   const [typing, setTyping] = useState<Record<string, string>>({});
-  const socket = useRef<WebSocket | null>(null);
+  const line = useRef<ReturnType<typeof openLine> | null>(null);
 
   useEffect(() => {
     if (!userId || !householdId) return;
 
-    let stopped = false;
-    let attempts = 0;
-    let retry: ReturnType<typeof setTimeout>;
     const typingEnds = new Map<string, ReturnType<typeof setTimeout>>();
-
     const setTypist = (id: string, name: string | null) => {
       clearTimeout(typingEnds.get(id));
       setTyping(({ [id]: _, ...others }) => (name ? { ...others, [id]: name } : others));
       if (name) typingEnds.set(id, setTimeout(() => setTypist(id, null), 3000));
     };
-
-    const receive = (message: Sent<LiveMessage>) => {
-      switch (message.type) {
-        case "connection_confirmed":
-          // Anything may have changed while there was no connection.
-          if (attempts > 0) void queryClient.invalidateQueries();
-          attempts = 0;
-          return setStatus("connected");
-        case "changed":
-          return refresh(message.what);
-        case "new_message":
-          return addMessage(message.message);
-        case "user_typing":
-          return setTypist(message.userId, message.userName);
-        case "user_stopped_typing":
-          return setTypist(message.userId, null);
-      }
-    };
-
-    const connect = () => {
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${protocol}//${window.location.host}/ws`);
-      socket.current = ws;
-      ws.onmessage = (event) => receive(JSON.parse(event.data));
-      ws.onclose = (event) => {
-        if (stopped) return;
-        setStatus("offline");
-        if (event.code === CHECK_AGAIN) void queryClient.invalidateQueries();
-        retry = setTimeout(connect, Math.min(500 * 1.5 ** attempts++, MAX_WAIT));
-      };
-    };
-    setStatus("connecting");
-    connect();
+    line.current = openLine(householdId, { status: setStatus, typist: setTypist });
 
     return () => {
-      stopped = true;
-      clearTimeout(retry);
+      line.current?.close();
       typingEnds.forEach(clearTimeout);
       setTyping({});
-      socket.current?.close();
     };
   }, [userId, householdId]);
 
-  const sayTyping = (isTyping: boolean) => {
-    if (socket.current?.readyState !== WebSocket.OPEN) return;
-    socket.current.send(JSON.stringify({ type: isTyping ? "user_typing" : "user_stopped_typing" }));
-  };
+  const sayTyping = (isTyping: boolean) => line.current?.say(isTyping ? "user_typing" : "user_stopped_typing");
 
   return <LiveContext.Provider value={{ status, typing: Object.values(typing), sayTyping }}>{children}</LiveContext.Provider>;
 }

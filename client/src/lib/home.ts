@@ -1,3 +1,4 @@
+import type { QueryFunctionContext } from "@tanstack/react-query";
 import type { HouseholdDetails, Sent } from "@shared/schema";
 import { homeKey, nullOn, queryClient } from "./queryClient";
 
@@ -10,10 +11,11 @@ function forgetHome() {
 }
 
 /** The home someone lives in, or null. Anyone can be moved out while they look at something else, so this is where it shows. */
-export async function fetchHome(...context: Parameters<ReturnType<typeof nullOn>>): Promise<HomeDetails | null> {
-  const home: HomeDetails | null = await nullOn(404)(...context);
+export async function fetchHome(context: QueryFunctionContext<any>): Promise<HomeDetails | null> {
+  const home: HomeDetails | null = await nullOn(404)(context);
   const before = queryClient.getQueryData<HomeDetails | null>(homeKey);
-  if (before !== undefined && before?.id !== home?.id) forgetHome();
+  // When it was asked again meanwhile, this answer is not used, and nothing may go because of it.
+  if (!context.signal.aborted && before !== undefined && before?.id !== home?.id) forgetHome();
   return home;
 }
 

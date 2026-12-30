@@ -3,6 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Calendar, Coffee, Home, MessageCircle, Send, ShoppingCart } from "lucide-react";
 import { MAX_MESSAGE } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
+import { useHousehold } from "@/hooks/use-household";
 import { useKeyboard } from "@/hooks/use-keyboard";
 import { useLive } from "@/lib/live";
 import { addMessage, useMessages } from "@/lib/messages";
@@ -43,7 +44,7 @@ export default function Messages() {
   const box = useRef<HTMLTextAreaElement>(null);
   const typingEnds = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const { chat, messages } = useMessages();
+  const { chat, messages } = useMessages(useHousehold().data!.id);
   const waiting = waitingFor("your chat", chat);
 
   // Follow new messages from the end of the chat, and stay put when older ones appear above.

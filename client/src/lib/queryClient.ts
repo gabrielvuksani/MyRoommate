@@ -10,12 +10,25 @@ export class ApiError extends Error {
   }
 }
 
-async function send(url: string, init?: RequestInit): Promise<Response> {
+/** The home on the screen as the server writes it. Undefined while nobody knows. */
+const homeOnScreen = () => (screen.home === null ? NO_HOME : screen.home);
+
+/**
+ * Every answer comes through here. One that says it is about another home than the one on the screen is dropped,
+ * and the only thing asked again is where they live. Until that is known, nothing on the screen changes. What a
+ * change says is not dropped: the server held it to its home already, so it did happen.
+ */
+async function send(url: string, init: RequestInit = {}): Promise<Response> {
   let res: Response;
   try {
     res = await fetch(url, init);
   } catch {
     throw new ApiError(0, "Could not reach the server. Check your connection and try again.");
+  }
+  const [home, isReading] = [res.headers.get(HOME_HEADER), (init.method ?? "GET") === "GET"];
+  if (isReading && home !== null && home !== homeOnScreen()) {
+    await askHome();
+    throw new ApiError(409, "Your household may have changed, and that could not be checked. Please try again.");
   }
   if (res.ok) return res;
   const body = await res.json().catch(() => null);
@@ -27,7 +40,8 @@ async function send(url: string, init?: RequestInit): Promise<Response> {
  * so the server never changes anything in another one.
  */
 export function apiRequest(method: string, url: string, data?: unknown): Promise<Response> {
-  const headers: Record<string, string> = screen.home === undefined ? {} : { [HOME_HEADER]: screen.home ?? NO_HOME };
+  const home = homeOnScreen();
+  const headers: Record<string, string> = home === undefined ? {} : { [HOME_HEADER]: home };
   if (data === undefined || data instanceof FormData) return send(url, { method, headers, body: data });
   return send(url, { method, headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(data) });
 }
@@ -45,6 +59,11 @@ export const nullOn = (status: number): QueryFunction<any> => async (context) =>
 };
 
 export const homeKey = ["/api/households/current"];
+
+let asking: Promise<void> | undefined;
+/** Asks where they live now, once for everything that finds out at the same time. Over when there is an answer, or none. */
+export const askHome = (): Promise<void> =>
+  (asking ??= queryClient.refetchQueries({ queryKey: homeKey }).finally(() => (asking = undefined)));
 
 /** Something on the screen is not true any more, so all of it is looked up again. */
 async function catchUp(reason: string) {

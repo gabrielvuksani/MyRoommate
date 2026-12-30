@@ -74,7 +74,7 @@ describe("live updates", () => {
     await change("members", gil.agent.post("/api/households/join").send({ inviteCode, isLastOne: false }));
     await change("members", agent.delete(`/api/households/members/${gil.id}`));
 
-    expect(cleo.received).toEqual([{ type: "connection_confirmed" }]);
+    expect(cleo.received).toEqual([{ type: "connection_confirmed", home: theirs.household.id }]);
     finn.socket.close();
     cleo.socket.close();
   });

@@ -1,7 +1,8 @@
-import { InfiniteQueryObserver, QueryObserver, type InfiniteData } from "@tanstack/react-query";
+import { focusManager, InfiniteQueryObserver, QueryObserver, type InfiniteData } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { behindKeyboard, heightLeft, isKeyboardOpen } from "../client/src/hooks/use-keyboard";
 import { fetchHome, movedHome } from "../client/src/lib/home";
+import { openLine } from "../client/src/lib/live";
 import { addMessage, allMessages, chatQuery } from "../client/src/lib/messages";
 import { notice } from "../client/src/lib/notice";
 import { ApiError, apiRequest, homeKey, queryClient } from "../client/src/lib/queryClient";
@@ -22,17 +23,19 @@ beforeEach(() => {
   });
 });
 afterEach(() => vi.unstubAllGlobals());
-const json = (body: unknown) => () => Promise.resolve(Response.json(body));
-function later(body: unknown) {
+/** An answer, about a home if it is about one. */
+const json = (body: unknown, home?: string) => () => Promise.resolve(Response.json(body, home ? { headers: { "X-Home": home } } : {}));
+function later(body: unknown, home?: string) {
   let arrive = () => {};
-  const answer = new Promise<Response>((resolve) => (arrive = () => resolve(Response.json(body))));
-  return { answer: () => answer, arrive };
+  const waiting = new Promise<void>((resolve) => (arrive = resolve));
+  return { answer: () => waiting.then(json(body, home)), arrive };
 }
+const failing = () => Promise.resolve(Response.json({ message: "Something went wrong. Please try again." }, { status: 503 }));
 
 describe("the chat", () => {
-  const message = (n: number) => ({ id: `m${String(n).padStart(3, "0")}`, householdId: "oak", content: `${n}`, createdAt: new Date(Date.UTC(2027, 0, 1, 0, n)).toISOString() }) as any;
+  const message = (n: number, householdId = "oak") => ({ id: `m${String(n).padStart(3, "0")}`, householdId, content: `${n}`, createdAt: new Date(Date.UTC(2027, 0, 1, 0, n)).toISOString() }) as any;
   const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => message(from + i));
-  const shown = () => allMessages(queryClient.getQueryData(chatQuery.queryKey), queryClient.getQueryData([...chatQuery.queryKey, "live"])).map(({ content }) => Number(content));
+  const shown = (home = "oak") => allMessages(queryClient.getQueryData(chatQuery.queryKey), queryClient.getQueryData([...chatQuery.queryKey, "live", home])).map(({ content }) => Number(content));
   const open = () => {
     const observer = new InfiniteQueryObserver<any, Error, InfiniteData<any>, any, string>(queryClient, chatQuery);
     return { observer, close: observer.subscribe(() => {}) };
@@ -99,16 +102,179 @@ describe("the chat", () => {
     close();
   });
 
-  it("takes nothing from another home, however late it arrives", async () => {
+  it("never shows a live message from another home, whichever home is on the screen when it arrives", async () => {
     answers["/api/messages"] = json(range(1, 2));
     const { close } = open();
     await vi.waitFor(() => expect(shown()).toEqual([1, 2]));
-    for (const home of ["elm", null, undefined]) {
+    for (const home of ["oak", "elm", null, undefined]) {
       screen.home = home;
-      addMessage(message(3));
+      addMessage(message(3, "elm"));
     }
     expect(shown()).toEqual([1, 2]);
+    addMessage(message(4)); // sent just before the move, and its answer comes after it
+    expect(shown("elm")).toEqual([1, 2, 3]);
     close();
+  });
+});
+
+describe("after a move on another device, while the question about the home fails", () => {
+  const home = homeKey[0];
+  /** Oak is on the screen with its chores and its chat, and from now on the server talks about Elm. */
+  const moved = async () => {
+    answers[home] = json({ id: "oak" });
+    answers["/api/chores"] = json(["Oak's bins"], "oak");
+    answers["/api/messages"] = json([{ id: "a", content: "Oak only", createdAt: "2027-01-01T00:00:00Z" }], "oak");
+    const observers = [
+      new QueryObserver<any>(queryClient, { queryKey: homeKey, queryFn: fetchHome }),
+      new QueryObserver<any>(queryClient, { queryKey: ["/api/chores"] }),
+      new InfiniteQueryObserver<any, Error, InfiniteData<any>, any, string>(queryClient, chatQuery),
+    ];
+    const closes = observers.map((observer) => observer.subscribe(() => {}));
+    await vi.waitFor(() => expect(observers.every((observer) => observer.getCurrentResult().isSuccess)).toBe(true));
+    answers[home] = failing;
+    answers["/api/chores"] = json([], "elm"); // nothing in it says whose it is
+    answers["/api/messages"] = json([{ id: "b", content: "Elm only", createdAt: "2027-01-01T00:00:00Z" }], "elm");
+    asked.length = 0;
+    return { chores: observers[1], close: () => closes.forEach((close) => close()) };
+  };
+  const everything = () => JSON.stringify(queryClient.getQueryCache().getAll().map((query) => [query.queryKey, query.state.data]));
+  const isOver = () => vi.waitFor(() => expect(queryClient.isFetching()).toBe(0));
+
+  it("the old home stays as it was after a reconnect, on coming back to the window and with another try, and only the home is asked for again", async () => {
+    const { chores, close } = await moved();
+    const before = everything();
+    queryClient.mount(); // which is what listens for the window
+    const ways = {
+      reconnect: () => queryClient.invalidateQueries(),
+      window: () => (focusManager.setFocused(false), focusManager.setFocused(true)),
+      "another try": () => chores.refetch(),
+    };
+    for (const [way, ask] of Object.entries(ways)) {
+      asked.length = 0;
+      void ask();
+      await vi.waitFor(() => expect(asked).toContain("/api/chores"));
+      await isOver();
+      expect(everything(), way).toBe(before);
+      expect(chores.getCurrentResult().isError, way).toBe(true);
+      expect(asked.filter((path) => path === "/api/chores"), way).toHaveLength(1);
+      expect(asked.lastIndexOf(home), way).toBeGreaterThan(asked.indexOf("/api/chores"));
+    }
+    queryClient.unmount();
+    focusManager.setFocused(undefined);
+
+    // Once it answers, nothing of the old home is left.
+    answers[home] = json({ id: "elm" });
+    await chores.refetch();
+    expect(queryClient.getQueryData(homeKey)).toEqual({ id: "elm" });
+    expect(everything()).not.toContain("Oak");
+    close();
+  });
+
+  it("a page that opens says that it could not load, and shows nothing of the new home", async () => {
+    answers[home] = json({ id: "oak" });
+    const homeObserver = new QueryObserver<any>(queryClient, { queryKey: homeKey, queryFn: fetchHome });
+    const close = homeObserver.subscribe(() => {});
+    await isOver();
+    answers[home] = failing;
+    answers["/api/messages"] = json([{ id: "b", content: "Elm only", createdAt: "2027-01-01T00:00:00Z" }], "elm");
+    const chat = new InfiniteQueryObserver<any, Error, InfiniteData<any>, any, string>(queryClient, chatQuery);
+    const closeChat = chat.subscribe(() => {});
+    for (const ask of [() => {}, () => chat.refetch()]) { // and again with "Try again"
+      void ask();
+      await isOver();
+      const { data, error } = chat.getCurrentResult();
+      expect([data, error?.message]).toEqual([undefined, "Your household may have changed, and that could not be checked. Please try again."]);
+    }
+    closeChat();
+    close();
+  });
+
+  it("an answer that was asked for before the move and comes after it is dropped as well, also one that says there is no home", async () => {
+    screen.home = "elm";
+    for (const [about, body] of [["oak", ["Oak's bins"]], ["none", { message: "No household found" }]] as const) {
+      const late = later(body, about);
+      answers["/api/chores"] = late.answer;
+      const asking = queryClient.fetchQuery({ queryKey: ["/api/chores"] });
+      late.arrive();
+      await expect(asking, about).rejects.toMatchObject({ status: 409 });
+      expect(queryClient.getQueryData(["/api/chores"])).toBeUndefined();
+    }
+    answers["/api/chores"] = json(["Elm's bins"], "elm");
+    expect(await queryClient.fetchQuery({ queryKey: ["/api/chores"] })).toEqual(["Elm's bins"]);
+  });
+
+  it("an answer about the home that was replaced by a newer question takes nothing away", async () => {
+    const { close } = await moved();
+    const before = everything();
+    const first = later({ id: "elm" });
+    answers[home] = first.answer;
+    const asking = queryClient.refetchQueries({ queryKey: homeKey });
+    answers[home] = failing;
+    await queryClient.refetchQueries({ queryKey: homeKey });
+    first.arrive();
+    await asking;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(everything()).toBe(before);
+    close();
+  });
+
+  it("what someone changed did happen, so its answer counts although they have moved since", async () => {
+    screen.home = "elm";
+    answers["/api/messages"] = json({ id: "a" }, "oak");
+    expect(await (await apiRequest("POST", "/api/messages", { content: "Hi" })).json()).toEqual({ id: "a" });
+    expect(asked).toEqual(["/api/messages"]);
+  });
+});
+
+describe("the live line", () => {
+  class Socket {
+    static OPEN = 1;
+    static all: Socket[] = [];
+    readyState = 1;
+    sent: string[] = [];
+    onmessage = (_event: { data: string }) => {};
+    onclose = (_event: { code: number }) => {};
+    constructor() {
+      Socket.all.push(this);
+    }
+    says = (message: object) => this.readyState === 1 && this.onmessage({ data: JSON.stringify(message) });
+    send = (data: string) => this.sent.push(data);
+    close = (code = 1005) => {
+      this.readyState = 3;
+      this.onclose({ code });
+    };
+  }
+
+  it("shows and says nothing while the server is at another home, and asks where they live at every try", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    vi.stubGlobal("window", { location: { protocol: "https:", host: "example.com" } });
+    vi.stubGlobal("WebSocket", Socket);
+    answers[homeKey[0]] = json({ id: "oak" });
+    const home = new QueryObserver<any>(queryClient, { queryKey: homeKey, queryFn: fetchHome });
+    const close = home.subscribe(() => {});
+    await queryClient.refetchQueries({ queryKey: homeKey });
+    answers[homeKey[0]] = failing;
+    asked.length = 0;
+
+    const [statuses, typists]: string[][] = [[], []];
+    const line = openLine("oak", { status: (status) => statuses.push(status), typist: (_id, name) => typists.push(name!) });
+    const talk = (socket: Socket, at: string) => {
+      line.say("user_typing");
+      socket.says({ type: "connection_confirmed", home: at });
+      line.say("user_typing");
+      socket.says({ type: "user_typing", userId: "olga", userName: "Olga" });
+      socket.says({ type: "new_message", message: { id: "b", householdId: at, createdAt: "2027-01-01T00:00:00Z" } });
+    };
+    talk(Socket.all[0], "elm");
+    expect([Socket.all[0].readyState, Socket.all[0].sent, typists, statuses]).toEqual([3, [], [], ["connecting", "offline"]]);
+    expect(asked).toEqual([homeKey[0]]);
+
+    vi.advanceTimersByTime(500);
+    talk(Socket.all[1], "oak"); // they have moved back
+    expect([Socket.all[1].readyState, Socket.all[1].sent, typists, statuses.at(-1)]).toEqual([1, ['{"type":"user_typing"}'], ["Olga"], "connected"]);
+    line.close();
+    close();
+    vi.useRealTimers();
   });
 });
 
