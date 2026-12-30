@@ -5,7 +5,11 @@ import { expect, vi } from "vitest";
 import { WebSocket } from "ws";
 import { createApp } from "../server/app";
 import { createSessionStore, db } from "../server/db";
+import * as push from "../server/push";
 import { owedOn } from "../shared/money";
+import { settle, until } from "./until";
+
+export { settle, until };
 
 export async function startApp() {
   const { server } = createApp({ sessionStore: createSessionStore() });
@@ -119,7 +123,13 @@ export function connect(port: number, headers: Record<string, string>) {
     socket.on("unexpected-response", (_req, res) => resolve(res.statusCode ?? 0));
   });
   const closed = new Promise<number>((resolve) => socket.on("close", (code) => resolve(code)));
-  return { socket, received, opened, closed };
+  /** Once everything the server has said by now is here. It answers in turn, so this comes last. */
+  const caughtUp = async () => {
+    socket.send(JSON.stringify({ type: "ping" }));
+    await until(() => expect(received).toContainEqual({ type: "pong" }));
+    received.splice(received.findIndex(({ type }) => type === "pong"), 1);
+  };
+  return { socket, received, opened, closed, caughtUp };
 }
 
 /** A phone that gets notifications. Its address starts with whose it is. */
@@ -129,8 +139,14 @@ export async function addDevice({ agent, id }: Person, kinds?: string[]) {
   return endpoint;
 }
 
-/** Asks again until it is so, for as long as a busy computer may need. */
-export const until = <T>(check: () => T | Promise<T>) => vi.waitFor(check, { timeout: 15_000, interval: 20 });
+const asked = [vi.spyOn(push, "pushToHousehold"), vi.spyOn(push, "pushToUser")];
+/** Once every push that was asked for is over. A request asks for them before it answers, and does not wait for them. */
+export const allSent = () => Promise.all(asked.flatMap(({ mock }) => mock.results.map(({ value }) => value)));
+/** Counts what is sent from here on. What was asked for before is over first, or it would still be counted. */
+export const countFromHere = async (send: { mockClear(): unknown }) => {
+  await allSent();
+  send.mockClear();
+};
 
 /** How many requests are waiting for something that another one holds. Only a real Postgres can say. */
 export async function stuck(): Promise<number> {
@@ -138,8 +154,6 @@ export async function stuck(): Promise<number> {
   return rows[0].count as number;
 }
 export const untilStuck = (count: number) => until(async () => expect(await stuck()).toBe(count));
-
-export const settle = (ms = 100) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A bill as the form sends it. Split by hand unless told otherwise. */
 export function bill(paidBy: string, shares: Record<string, number | string>, expense: object = {}) {

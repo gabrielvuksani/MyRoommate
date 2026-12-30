@@ -6,7 +6,7 @@ import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { momentAt, wallTime } from "../shared/dates";
 import { pushSubscriptions } from "../shared/schema";
-import { addDevice, bill, connect, createHome, debtsOf, deleteAccount, deleteBill, join, leave, moveIn, newHousehold, removeMember, settle, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, allSent, bill, connect, countFromHere, createHome, debtsOf, deleteAccount, deleteBill, join, leave, moveIn, newHousehold, removeMember, signUp, startApp, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -30,7 +30,7 @@ afterAll(() => server.close());
 beforeEach(async () => {
   itIsNow("2027-01-31");
   home = await moveIn(ana, ben);
-  send.mockClear();
+  await countFromHere(send);
 });
 afterEach(async () => {
   await db.delete(pushSubscriptions);
@@ -116,21 +116,19 @@ describe("a bill that repeats", () => {
     await Promise.all([addDevice(ana), addDevice(ben)]);
     const listener = connect(port, { Cookie: ben.cookie });
     await listener.opened;
-    await settle();
-    send.mockClear();
+    await countFromHere(send);
 
     await tick(() => at("2027-02-28"));
-    await settle();
+    await Promise.all([allSent(), listener.caughtUp()]);
     expect((await bills())[1].splits.map((split: any) => split.settled)).toEqual([false, false]);
     expect(listener.received).toContainEqual({ type: "changed", what: "bills" });
     expect(pushes()).toEqual(Array(2).fill(expect.objectContaining({ title: "New expense", body: "Rent: $1,200.50", url: "/expenses" })));
 
     // The same topic would replace the other one on a phone that is off.
     await addBill({ [ben.id]: 5 }, { title: "Power", date: "2027-02-28" });
-    await settle();
-    send.mockClear();
+    await countFromHere(send);
     await tick(() => at("2027-03-31"));
-    await settle();
+    await allSent();
     const topics = new Map(send.mock.calls.map(([, body, { topic }]) => [JSON.parse(body).body, topic!]));
     expect([...topics.keys()].sort()).toEqual(["Power: $5.00", "Rent: $1,200.50"]);
     expect(new Set(topics.values()).size).toBe(2);
@@ -146,10 +144,10 @@ describe("a bill that repeats", () => {
     await addBill({ [ana.id]: 5, [cleo.id]: 5, [ben.id]: 0 }, { title: "Nothing to do with Ben" });
     await addBill({ [ana.id]: 5, [ben.id]: 5, [cleo.id]: 5 }, { title: "Even", ...evenly });
     await addDevice(ana);
-    send.mockClear();
+    await countFromHere(send);
 
     await leave(ben);
-    await settle();
+    await allSent();
     expect(pushes()).toEqual([expect.objectContaining({ title: "2 bills stopped repeating", kind: "expense" })]);
     expect(pushes()[0].body).toMatch(/Shared/);
     expect(pushes()[0].body).toMatch(/Paid by Ben/);
@@ -223,7 +221,7 @@ describe("a bill that is due when people move", () => {
     await line.opened;
     await join(cleo, home.inviteCode);
     expect(await sharesOn("2027-01-31")).toEqual(both());
-    await settle();
+    await line.caughtUp();
     expect(line.received).toContainEqual({ type: "changed", what: "bills" });
     line.socket.close();
     await tick(() => at("2027-02-07"));
@@ -294,9 +292,9 @@ describe("several things at once", () => {
   it("each show their own notification, and a new one about the same thing replaces the one before", async () => {
     await addDevice(ben);
     const said = async (work: () => Promise<unknown>) => {
-      send.mockClear();
+      await countFromHere(send);
       await work();
-      await settle();
+      await allSent();
       return send.mock.calls.map(([, body, { topic }]) => {
         const { title, body: text, tag } = JSON.parse(body);
         expect(tag, title).toBe(topic); // on the phone, and on its way there
@@ -414,9 +412,9 @@ describe("a chore that repeats", () => {
     const { id } = await add({ repeats: null });
     for (const person of [ana, ben, cleo]) await addDevice(person, ["chore"]);
     const says = async (person: Person, status: string) => {
-      send.mockClear();
+      await countFromHere(send);
       await person.agent.patch(`/api/chores/${id}`).send({ status }).expect(200);
-      await settle();
+      await allSent();
       return send.mock.calls.map(([{ endpoint }, body]) => [[ana, ben, cleo].find((one) => endpoint.includes(one.id))!.email[0], JSON.parse(body).body]).sort();
     };
     const byAna = [["b", "Ana finished Bins"], ["c", "Ana finished Bins"]];
@@ -432,7 +430,7 @@ describe("a chore that repeats", () => {
     const [next] = await open();
     expect(next).toMatchObject({ assignedTo: null, assignedUser: null, repeats: "weekly" });
     await Promise.all([addDevice(ana), addDevice(ben)]);
-    send.mockClear();
+    await countFromHere(send);
     await tick(() => at("2027-02-08", "17:00"));
     expect(send.mock.calls.map(([{ endpoint }]) => endpoint.split("/")[3]).sort()).toEqual([ana.id, ben.id].sort());
   });

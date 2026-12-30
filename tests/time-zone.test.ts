@@ -7,7 +7,7 @@ import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { momentAt, occurrences, wallTime } from "../shared/dates";
 import { pushSubscriptions, reminders } from "../shared/schema";
-import { addDevice, bill, connect, moveIn, settle, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, allSent, bill, connect, countFromHere, moveIn, signUp, startApp, ZONE, type Person } from "./helpers";
 
 const [VANCOUVER, LONDON, AUCKLAND] = ["America/Vancouver", "Europe/London", "Pacific/Auckland"];
 
@@ -47,8 +47,7 @@ const change = (timeZone: unknown, person = ana) => person.agent.patch("/api/hou
 const get = async (path: string): Promise<any> => (await ana.agent.get(`/api/${path}`).expect(200)).body;
 const post = async (path: string, body: object) => {
   const saved = (await ana.agent.post(`/api/${path}`).send(path === "calendar" || path === "chores" ? { id: crypto.randomUUID(), ...body } : body).expect(200)).body;
-  await settle(30); // the news about the new thing itself
-  send.mockClear();
+  await countFromHere(send); // the news about the new thing itself
   return saved;
 };
 const addChore = (more: object = {}) => post("chores", { title: "Bins", assignedTo: ben.id, dueDate: at("2027-01-06", "18:00"), ...more });
@@ -137,13 +136,12 @@ describe("changing the time zone at home", () => {
   it("goes live for everyone at home, and for nobody when it fails", async () => {
     const line = connect(port, { Cookie: ben.cookie });
     expect(await line.opened).toBe(101);
-    await settle();
     await change("Mars/Olympus").expect(400);
     await change(LONDON, ben).expect(403);
-    await settle();
+    await line.caughtUp();
     expect(line.received).not.toContainEqual({ type: "changed", what: "members" });
     await change(LONDON).expect(200);
-    await settle();
+    await line.caughtUp();
     expect(line.received).toContainEqual({ type: "changed", what: "members" });
     line.socket.close();
   });
@@ -249,7 +247,7 @@ describe("reminders, after the time zone changed", () => {
   it("do not come back for a chore that is done", async () => {
     const { id } = await addChore({ reminder: "1hour" });
     await ben.agent.patch(`/api/chores/${id}`).send({ status: "done" }).expect(200);
-    await settle(30);
+    await allSent();
     await change(VANCOUVER).expect(200);
     await ben.agent.patch(`/api/chores/${id}`).send({ dueDate: at("2027-01-08", "18:00", VANCOUVER) }).expect(200);
     expect(await db.select().from(reminders)).toEqual([]);

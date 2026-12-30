@@ -3,7 +3,7 @@ import * as pushService from "../server/deliver";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Test } from "supertest";
 import { storage } from "../server/storage";
-import { bill, connect, newAddress, newHousehold, removeMember, settle, signUp, startApp } from "./helpers";
+import { allSent, bill, connect, countFromHere, newAddress, newHousehold, removeMember, settle, signUp, startApp, until } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -33,10 +33,10 @@ describe("live updates", () => {
     expect(await cleo.opened).toBe(101);
     // Claiming to be in our household changes nothing.
     cleo.socket.send(JSON.stringify({ type: "connect", userId: ours.admin.id, householdId: ours.household.id }));
-    await settle();
+    await cleo.caughtUp();
 
     await ours.admin.agent.post("/api/messages").send({ content: "Dinner at 7" }).expect(200);
-    await settle();
+    await Promise.all([ben.caughtUp(), cleo.caughtUp()]);
     expect(ben.received.find((m) => m.type === "new_message")?.message.content).toBe("Dinner at 7");
     expect(JSON.stringify(cleo.received)).not.toContain("Dinner");
     ben.socket.close();
@@ -50,10 +50,10 @@ describe("live updates", () => {
     await Promise.all([finn.opened, cleo.opened]);
     const { agent } = admin;
     const change = async (what: string, request: Test) => {
-      await settle(30);
+      await finn.caughtUp();
       finn.received.length = 0;
       const { body } = await request.expect(200);
-      await settle(30);
+      await finn.caughtUp();
       expect(finn.received, `${request.method} ${request.url}`).toEqual([{ type: "changed", what }]);
       return body;
     };
@@ -74,6 +74,7 @@ describe("live updates", () => {
     await change("members", gil.agent.post("/api/households/join").send({ inviteCode, isLastOne: false }));
     await change("members", agent.delete(`/api/households/members/${gil.id}`));
 
+    await cleo.caughtUp();
     expect(cleo.received).toEqual([{ type: "connection_confirmed", home: theirs.household.id }]);
     finn.socket.close();
     cleo.socket.close();
@@ -84,8 +85,8 @@ describe("live updates", () => {
     const ben = connect(port, { Cookie: ours.member.cookie });
     await Promise.all([ana.opened, ben.opened]);
     ana.socket.send(JSON.stringify({ type: "user_typing", userName: "Landlord", userId: "x" }));
-    await vi.waitFor(() => expect(ben.received.find((m) => m.type === "user_typing")).toMatchObject({ userName: "Ana", userId: ours.admin.id }));
-    await settle();
+    await until(() => expect(ben.received.find((m) => m.type === "user_typing")).toMatchObject({ userName: "Ana", userId: ours.admin.id }));
+    await ana.caughtUp();
     expect(ana.received.some((m) => m.type === "user_typing")).toBe(false);
     ana.socket.close();
     ben.socket.close();
@@ -111,24 +112,26 @@ describe("a live connection that opens at the wrong moment", () => {
     });
     const line = connect(port, { Cookie: cookie });
     expect(await line.opened).toBe(101);
-    const code = await Promise.race([line.closed, settle(2000)]);
     spy.mockRestore();
-    line.socket.close();
-    return code;
+    return line;
   };
 
   it("does not stay open for someone who has just been removed", async () => {
     const { member, household } = await newHousehold(url, "Eve", "Finn");
-    expect(await during(member.cookie, () => storage.leaveHousehold(member.id, { home: household.id, isLastOne: false }))).toBe(4001);
+    const line = await during(member.cookie, () => storage.leaveHousehold(member.id, { home: household.id, isLastOne: false }));
+    expect(await line.closed).toBe(4001);
   });
 
   it("does not stay open for someone who has just signed out", async () => {
     const { member } = await newHousehold(url, "Eve", "Finn");
-    expect(await during(member.cookie, () => member.agent.post("/api/logout").expect(200))).toBe(4001);
+    const line = await during(member.cookie, () => member.agent.post("/api/logout").expect(200));
+    expect(await line.closed).toBe(4001);
   });
 
   it("stays open for everyone else", async () => {
-    expect(await during(ours.member.cookie, async () => {})).toBeUndefined();
+    const line = await during(ours.member.cookie, async () => {});
+    expect(await Promise.race([line.closed, settle(500)])).toBeUndefined();
+    line.socket.close();
   });
 });
 
@@ -146,7 +149,7 @@ describe("push notifications", () => {
     await ours.admin.agent.post("/api/push/subscribe").send(device(1)).expect(200);
     await ours.member.agent.post("/api/push/subscribe").send(device(2)).expect(200);
     await ours.admin.agent.post("/api/messages").send({ content: "Pizza?" }).expect(200);
-    await settle();
+    await allSent();
     expect(send.mock.calls.map(([subscription]) => subscription.endpoint)).toEqual([device(2).endpoint]);
     expect(JSON.parse(send.mock.calls[0][1])).toMatchObject({ title: "Ana", body: "Pizza?", url: "/messages" });
   });
@@ -154,7 +157,7 @@ describe("push notifications", () => {
   it("never names a day, which would be the server's day", async () => {
     await ours.member.agent.post("/api/push/subscribe").send(device(2)).expect(200);
     await ours.admin.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Dinner", startDate: "2026-12-30T01:00:00Z" }).expect(200);
-    await settle();
+    await allSent();
     expect(JSON.parse(send.mock.calls[0][1])).toMatchObject({ title: "New event", body: "Dinner" });
   });
 
@@ -162,7 +165,7 @@ describe("push notifications", () => {
     await ours.member.agent.post("/api/push/subscribe").send(device(3)).expect(200);
     await theirs.member.agent.post("/api/push/subscribe").send(device(3)).expect(200);
     await ours.admin.agent.post("/api/messages").send({ content: "Private" }).expect(200);
-    await settle();
+    await allSent();
     expect(send.mock.calls.map(([s]) => s.endpoint)).not.toContain(device(3).endpoint);
   });
 
@@ -172,9 +175,9 @@ describe("push notifications", () => {
     await member.agent.post("/api/push/subscribe").send({ ...device(5), kinds }).expect(200);
     await member.agent.post("/api/push/subscribe").send({ ...device(6), kinds: ["message"] }).expect(200);
     const sentTo = async (request: Test) => {
-      send.mockClear();
+      await countFromHere(send);
       await request.expect(200);
-      await settle();
+      await allSent();
       return send.mock.calls.map(([subscription]) => subscription.endpoint);
     };
     const { agent } = admin;
@@ -210,7 +213,7 @@ describe("push notifications", () => {
     await subscribe(1); // the app was opened there again
     await subscribe(11);
     await admin.agent.post("/api/messages").send({ content: "Hi" }).expect(200);
-    await settle();
+    await allSent();
     expect(send.mock.calls.map(([s]) => s.endpoint).sort()).toEqual([1, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(endpoint).sort());
     await Promise.all(Array.from({ length: 15 }, (_, i) => subscribe(20 + i)));
     expect(await storage.getUserPushSubscriptions(member.id)).toHaveLength(10);

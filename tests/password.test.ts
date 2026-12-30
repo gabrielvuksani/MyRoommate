@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { db } from "../server/db";
 import { storage } from "../server/storage";
 import { passwordResets, sessions } from "../shared/schema";
-import { addDevice, connect, newAddress, newHousehold, settle, signUp, startApp, type Person } from "./helpers";
+import { addDevice, connect, newAddress, newHousehold, settle, signUp, startApp, until, type Person } from "./helpers";
 
 vi.hoisted(() => Object.assign(process.env, { RESEND_API_KEY: "test-key", EMAIL_FROM: "myRoommate <hello@example.com>", APP_URL: "https://home.example.com/" }));
 
@@ -41,14 +41,14 @@ const signIn = (password: string) =>
 async function newToken(): Promise<string> {
   emails.length = 0;
   await ask(ana.email).expect(200);
-  await vi.waitFor(() => expect(emails).toHaveLength(1));
+  await until(() => expect(emails).toHaveLength(1));
   return new URL(emails[0].text.match(/https:\S+/)![0]).hash.slice(1);
 }
 
 describe("asking for a new password", () => {
   it("sends a short email with a link to this site", async () => {
     await request(url).post("/api/forgot-password").set({ "X-Forwarded-For": newAddress(), Host: "evil.example" }).send({ email: ` ${ana.email.toUpperCase()} ` }).expect(200);
-    await vi.waitFor(() => expect(emails).toHaveLength(1));
+    await until(() => expect(emails).toHaveLength(1));
     const [email] = emails;
     expect(email).toMatchObject({ url: "https://api.resend.com/emails", to: ana.email, from: "myRoommate <hello@example.com>" });
     expect(email.headers.Authorization).toBe("Bearer test-key");
@@ -64,7 +64,8 @@ describe("asking for a new password", () => {
     expect(unknown.body).toEqual(known.body);
     const shape = ({ headers }: request.Response) => Object.keys(headers).filter((name) => !name.startsWith("ratelimit")).sort();
     expect(shape(unknown)).toEqual(shape(known));
-    await settle();
+    await until(() => expect(emails).toHaveLength(1));
+    await settle(); // and none for nobody
     expect(emails.map(({ to }) => to)).toEqual([ana.email]);
 
     // Nothing is looked up before the answer, so there is nothing to time.
@@ -79,9 +80,8 @@ describe("asking for a new password", () => {
     const token = await newToken();
     await choose(token).expect(200);
     await choose(token).expect(400);
-    await settle();
+    await until(() => expect(JSON.stringify(lines.flatMap((line) => line.mock.calls))).toMatch(/Resend answered 422/));
     const log = JSON.stringify(lines.flatMap((line) => line.mock.calls));
-    expect(log).toMatch(/Resend answered 422/);
     expect(log).toMatch(/POST \/api\/reset-password 200/);
     for (const secret of [token, ana.email, "new-password"]) expect(log).not.toContain(secret);
     for (const line of lines) line.mockRestore();
@@ -117,7 +117,8 @@ describe("the email after a password was changed", () => {
     const caller = newAddress();
     await choose(token, "new-password", caller).expect(200);
     await choose(token, "another-password", caller).expect(400);
-    await settle();
+    await until(() => expect(changed()).toHaveLength(1));
+    await settle(); // and not a second one
     expect(changed()).toHaveLength(1);
     const [{ to, text }] = changed();
     expect(to).toBe(ana.email);
@@ -204,7 +205,6 @@ describe("choosing a new password", () => {
     await Promise.all([addDevice(ana), addDevice(admin)]);
     const lines = cookies.map((Cookie) => connect(port, { Cookie }));
     expect(await Promise.all(lines.map(({ opened }) => opened))).toEqual([101, 101]);
-    await settle();
 
     await choose(await newToken()).expect(200);
     expect(await Promise.all(lines.map(({ closed }) => closed))).toEqual([4001, 4001]);

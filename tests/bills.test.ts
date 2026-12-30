@@ -6,7 +6,7 @@ import * as pushService from "../server/deliver";
 import { tick } from "../server/timer";
 import { dayOf } from "../shared/dates";
 import { expenses, reminders, usedDrafts } from "../shared/schema";
-import { addDevice, bill, connect, createHome, deleteBill, join, leave, newHousehold, settle, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, allSent, bill, connect, createHome, deleteBill, join, leave, newHousehold, signUp, startApp, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -48,13 +48,13 @@ describe("saving a bill", () => {
       .expect(200);
     const listener = connect(port, { Cookie: ben.cookie });
     await listener.opened;
-    await settle();
+    await listener.caughtUp();
     listener.received.length = 0;
 
     const draft = bill(ana.id, { [ana.id]: 30, [ben.id]: 30 });
     const first = await ana.agent.post("/api/expenses").send(draft).expect(200);
     const again = await ana.agent.post("/api/expenses").send(draft).expect(200);
-    await settle();
+    await Promise.all([allSent(), listener.caughtUp()]);
 
     expect(again.body.id).toBe(first.body.id);
     expect(await bills(ana)).toHaveLength(1);
@@ -210,7 +210,7 @@ describe("saving a draft again", () => {
       const refused = await stranger.admin.agent.post(`/api/${path}`).send({ id: draft.id, title: "Guess", startDate: path === "calendar" ? "2027-01-06" : undefined }).expect(409);
       expect(refused.text).not.toContain(draft.title);
     }
-    await settle();
+    await allSent();
     expect(send).toHaveBeenCalledTimes(2);
     expect((await db.select().from(reminders)).length).toBe(2);
     await ana.agent.post("/api/calendar").send({ ...event, attendees: [ben.id, ana.id] }).expect(200); // ticked in another order

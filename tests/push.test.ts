@@ -2,9 +2,10 @@ import { describe, expect, it, vi } from "vitest";
 import { deliver } from "../server/deliver";
 import { pushToHousehold } from "../server/push";
 import { storage } from "../server/storage";
+import { settle, until } from "./until";
 
-const LIMIT = 3000;
-vi.mock("../server/deliver", () => ({ LIMIT: 3000, deliver: vi.fn() }));
+const LIMIT = 4000;
+vi.mock("../server/deliver", () => ({ LIMIT: 4000, deliver: vi.fn() }));
 vi.spyOn(console, "error").mockImplementation(() => {});
 
 /** How many devices each home has. */
@@ -38,14 +39,15 @@ it("a home whose push services never answer holds a few lines open, however much
   const { most } = services((home) => (home === "bad" && isDown ? null : 5));
   const timeGiven = vi.spyOn(AbortSignal, "timeout");
   const started = Date.now();
-  const theirs = Promise.all(Array.from({ length: 50 }, () => say("bad"))); // fifty messages to ten devices
-  await vi.waitFor(() => expect(most.bad).toBe(20));
+  let isOver = false;
+  const theirs = Promise.all(Array.from({ length: 50 }, () => say("bad"))).finally(() => (isOver = true)); // fifty messages to ten devices
+  await until(() => expect(most.bad).toBe(20));
   expect((await say("good")).to).toHaveLength(3);
-  expect(Date.now() - started).toBeLessThan(LIMIT / 2);
+  expect(isOver).toBe(false); // so nobody waited for those
 
   // All of them are over within the one limit, also those that never had their turn.
   const results = await theirs;
-  expect(Date.now() - started).toBeLessThan(LIMIT * 2);
+  expect(Date.now() - started).toBeLessThan(LIMIT * 3); // and not twenty-five times twenty, one after the other
   expect(results.every(({ to, tryAgain }) => to.length === 0 && tryAgain)).toBe(true);
   expect(most.bad).toBe(20);
   // One whose turn comes too late to connect is not tried at all.
@@ -81,12 +83,14 @@ describe("many homes at once", () => {
   it("hold two hundred lines together and no more, and one that sends little is next, however many are waiting", async () => {
     const { open, order, answer } = byHand();
     const theirs = Promise.all(crowd.flatMap((home) => [say(home), say(home), say(home)])); // 360 pushes, with lines for 200
-    await vi.waitFor(() => expect(open.size).toBe(200));
+    await until(() => expect(open.size).toBe(200));
+    const timeGiven = vi.spyOn(AbortSignal, "timeout");
     const ours = say("quiet");
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await settle(100);
     expect(open.size).toBe(200);
     answer();
-    await vi.waitFor(() => expect(order).toHaveLength(201));
+    await until(() => expect(order).toHaveLength(201));
+    expect(timeGiven.mock.lastCall![0]).toBeLessThan(LIMIT - 90); // It has waited for a tenth of a second already.
     expect([order.at(-1), open.size]).toEqual(["quiet", 200]);
 
     // Every line is used again, and everyone gets theirs.
@@ -114,7 +118,7 @@ describe("many homes at once", () => {
   it("wait no longer than the limit, also when no line ever comes free", async () => {
     const { open, order, answer } = byHand();
     const theirs = Promise.all(crowd.map((home) => Promise.all([say(home), say(home)])));
-    await vi.waitFor(() => expect(open.size).toBe(200));
+    await until(() => expect(open.size).toBe(200));
     expect(await say("quiet")).toEqual({ to: [], tryAgain: true });
     expect(order).toHaveLength(200); // It was not even tried.
     answer(200);

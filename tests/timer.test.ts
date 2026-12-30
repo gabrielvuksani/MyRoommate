@@ -7,11 +7,7 @@ import { storage } from "../server/storage";
 import { startTimer, stopTimer } from "../server/timer";
 import { addDays, dayOf } from "../shared/dates";
 import { expenses, reminders } from "../shared/schema";
-import { addDevice, bill, newHousehold, settle, startApp, ZONE, type Person } from "./helpers";
-
-// Only the clock and the wait for the next minute are made up.
-const wait = setTimeout;
-const soon = (ms = 150) => new Promise((resolve) => wait(resolve, ms));
+import { addDevice, allSent, bill, newHousehold, settle, startApp, until, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let ana: Person, mallory: Person;
@@ -28,7 +24,7 @@ afterAll(() => {
 const remindOf = async ({ agent, id }: Person, title: string): Promise<string> => {
   const event = { id: crypto.randomUUID(), title, startDate: new Date(Date.now() + 3_600_000), reminder: "30min", attendees: [id] };
   await agent.post("/api/calendar").send(event).expect(200);
-  await settle(50); // the news about the new event itself
+  await allSent(); // the news about the new event itself
   return event.id;
 };
 
@@ -53,29 +49,28 @@ it("the timer goes on every minute for every home, even while one push service n
   await billIsDue("Rent");
   await due(hers, start);
   await due(dentist, new Date(start.getTime() + 60_000));
+  // Only the clock and the wait for the next minute are made up.
   vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: start });
   await startTimer(); // which does not wait for a push either
-  await soon();
-  expect(sent).toEqual(["Hers"]);
+  await until(() => expect(sent).toEqual(["Hers"]));
   expect([await bills("Rent") > 1, await bills("Water")]).toEqual([true, 1]);
 
   // The next minute comes by itself, although hers is still in hand.
   await billIsDue("Water");
   vi.advanceTimersByTime(60_000);
-  await soon();
-  expect(sent).toEqual(["Hers", "Dentist"]);
-  expect(await bills("Water")).toBeGreaterThan(1);
+  await until(() => expect(sent).toEqual(["Hers", "Dentist"]));
+  await until(async () => expect(await bills("Water")).toBeGreaterThan(1));
 
   // A stop waits for what is in hand, and plans nothing more.
   let hasStopped = false;
   const stopping = stopTimer().then(() => (hasStopped = true));
-  await soon();
+  await settle();
   expect(hasStopped).toBe(false);
   answerHers(201);
   await stopping;
   expect(await db.select().from(reminders)).toEqual([]);
   const look = vi.spyOn(storage, "dueBills");
   vi.advanceTimersByTime(10 * 60_000);
-  await soon();
+  await settle();
   expect(look).not.toHaveBeenCalled();
 });

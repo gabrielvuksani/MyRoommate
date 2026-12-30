@@ -7,7 +7,9 @@ import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { addDays, dayOf, momentAt, wallTime } from "../shared/dates";
 import { calendarEvents, chores, expenses, householdMembers, households, messages, pushSubscriptions, reminders, users } from "../shared/schema";
-import { addDevice, bill, connect, createHome, debtsOf, homeOf, join, look, moveIn, newAddress, settle, signUp, startApp, stuck, until, untilStuck, ZONE, type Person } from "./helpers";
+import { addDevice, bill, connect, countFromHere, createHome, debtsOf, homeOf, join, look, moveIn, newAddress, settle, signUp, startApp, stuck, until, untilStuck, ZONE, type Person } from "./helpers";
+
+const send = vi.spyOn(pushService, "deliver").mockResolvedValue(201);
 
 // Two things at the same moment need two database connections. See tests/setup.ts.
 describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
@@ -39,7 +41,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       await tx.select().from(households).where(eq(households.id, household.id)).for("update");
       await tx.insert(householdMembers).values({ householdId: household.id, userId: late.id });
       const request = ana.agent.post("/api/expenses").send(draft).then((res) => res.status);
-      await settle(300);
+      await untilStuck(1);
       return { request };
     });
     expect(await saving.request).toBe(409);
@@ -112,20 +114,17 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
   });
 
   it("many timers send each reminder once", async () => {
-    const send = vi.spyOn(pushService, "deliver").mockResolvedValue(201);
     await moveIn(ana, ben);
     await addDevice(ben);
     const soon = new Date(Date.now() + 30 * 60_000);
     for (let i = 0; i < 5; i++) {
       await ben.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: `Event ${i}`, startDate: soon, reminder: "15min", attendees: [ben.id], repeats: i % 2 ? "daily" : null }).expect(200);
     }
-    await settle(300);
-    send.mockClear();
+    await countFromHere(send);
     const inTime = new Date(soon.getTime() - 10 * 60_000);
     await Promise.all(Array.from({ length: 6 }, () => tick(() => inTime)));
     expect(send.mock.calls.map(([, body]) => JSON.parse(body).title).sort()).toEqual([0, 1, 2, 3, 4].map((i) => `Event ${i}`));
     expect(await db.select().from(reminders)).toHaveLength(2);
-    send.mockRestore();
   });
 
   it("the timer and someone moving out never bill the person who left", async () => {
@@ -193,11 +192,13 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     const stopAfter = (method: string) => {
       const work = inside[method];
       let goOn = () => {};
+      const spy = vi.spyOn(inside, method);
       const stopped = new Promise<void>((reached) => {
-        vi.spyOn(inside, method).mockImplementationOnce(async (...all: any[]) => {
+        spy.mockImplementationOnce(async (...all: any[]) => {
           const result = await work.apply(storage, all);
           reached();
           await new Promise<void>((resolve) => (goOn = resolve));
+          spy.mockRestore();
           return result;
         });
       });
@@ -222,7 +223,26 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     person.goOn();
     expect(await Promise.all([message, first, removed, second])).toEqual([200, 200, 200, 401]);
     expect(await db.select().from(pushSubscriptions).where(eq(pushSubscriptions.userId, gone.id))).toEqual([]);
-    vi.restoreAllMocks();
+  });
+
+  it("a device, a photo and a password can change while a message by the same person is still being saved", async () => {
+    const mia = await signUp(url, "Mia");
+    const { id: householdId } = await moveIn(ana, mia);
+    const device = { endpoint: `https://push.example/${mia.id}/1`, keys: { p256dh: "key", auth: "auth" }, kinds: ["message" as const] };
+    const changes = async () => {
+      await storage.savePushSubscription(mia.id, device);
+      await storage.setProfilePhoto(mia.id, "https://photos.example/1.jpg");
+      await storage.createPasswordReset(mia.email, "hash", new Date(Date.now() + 60_000));
+      expect(await storage.resetPassword("hash", "secret")).toMatchObject({ id: mia.id });
+    };
+    await db.transaction(async (tx) => {
+      await tx.insert(messages).values({ householdId, userId: mia.id, content: "Halfway" });
+      let isOver = false;
+      const work = changes().finally(() => (isOver = true));
+      work.catch(() => {});
+      for (; !isOver; await settle(10)) expect(await stuck()).toBe(0); // nothing waits for anything
+      await work;
+    });
   });
 
   it("an account can be deleted while bills, messages and the timer are busy with it", async () => {
@@ -296,7 +316,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       await tx.select().from(users).where(eq(users.id, gone.id)).for("key share");
       await tx.insert(pushSubscriptions).values({ userId: gone.id, endpoint: `https://push.example/${gone.id}`, p256dhKey: "k", authKey: "a", kinds: [] });
       const request = gone.agent.delete("/api/user").send({ password: "correct-horse", isLastOne: false, debts: [] }).then((res) => res.status);
-      await settle(400);
+      await untilStuck(1);
       return { request };
     });
     expect(await removing.request).toBe(200);
@@ -313,7 +333,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
         await tx.delete(householdMembers).where(eq(householdMembers.userId, ana.id));
         await tx.update(householdMembers).set({ role: "admin" }).where(eq(householdMembers.userId, ben.id));
         const request = ana.agent.delete(`/api/households/${path === "members" ? `members/${cleo.id}` : path}`).then((res) => res.status);
-        await settle(300);
+        await untilStuck(1);
         return { request };
       });
       expect(await waiting.request, path).toBe(409);
@@ -327,7 +347,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     const deleting = await db.transaction(async (tx) => {
       await tx.select().from(households).where(eq(households.id, household.id)).for("update");
       const request = ana.agent.delete("/api/households/current").then((res) => res.status);
-      await settle(300);
+      await untilStuck(1);
       await tx.delete(householdMembers).where(eq(householdMembers.userId, late.id));
       await tx.insert(householdMembers).values({ householdId: household.id, userId: late.id });
       return { request };
@@ -423,7 +443,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
         agent.patch(`/api/expense-splits/${splits[0].id}`).send({ settled: true }),
         agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "Party", startDate: new Date() }),
       ].map((request) => request.then((res) => res.status));
-      await settle(400);
+      await untilStuck(8);
       return { requests };
     });
     expect(await Promise.all(saving.requests)).toEqual(Array(8).fill(409));
@@ -438,7 +458,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
         agent.delete(`/api/calendar-events/${event.id}`),
         agent.patch("/api/households/current").send({ name: "Ben was here" }),
       ].map((request) => request.then((res) => res.status));
-      await settle(400);
+      await untilStuck(3);
       return { requests };
     });
     expect(await Promise.all(others.requests)).toEqual([409, 409, 409]);
@@ -451,30 +471,54 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
 
   it("the time zone waits for what is being saved, and what comes after it waits too", async () => {
     const household = await moveIn(ana, ben);
-    const seven = momentAt({ date: addDays(today, 3), time: "19:00" }, ZONE);
+    const seven = (zone: string) => momentAt({ date: addDays(today, 3), time: "19:00" }, zone);
+    const addEvent = (title: string, zone: string) =>
+      ben.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title, startDate: seven(zone), timeZone: zone, reminder: "1hour" }).then((res) => res.status);
     let changed = false;
-    const waiting = await db.transaction(async (tx) => {
-      // Someone is halfway through saving a chore by the old clock.
+    const change = (zone: string) => {
+      changed = false;
+      return changeZone(zone).then((status) => ((changed = true), status));
+    };
+    const allAtSeven = async (zone: string, titles: string[]) => {
+      const [[chore], events] = [(await ana.agent.get("/api/chores")).body, (await ana.agent.get("/api/calendar")).body];
+      expect(events.map(({ title }: any) => title).sort()).toEqual(titles);
+      for (const moment of [chore.dueDate, ...events.map(({ startDate }: any) => startDate)]) {
+        expect(wallTime(moment, zone)).toEqual({ date: addDays(today, 3), time: "19:00" });
+      }
+      const saved = await db.select().from(reminders);
+      expect(saved.map(({ sendAt }) => wallTime(sendAt, zone).time)).toEqual(Array(1 + titles.length).fill("18:00"));
+    };
+
+    // Someone is halfway through saving a chore by the old clock.
+    const before = await db.transaction(async (tx) => {
       await tx.select().from(households).where(eq(households.id, household.id)).for("key share");
-      await tx.insert(chores).values({ householdId: household.id, title: "Halfway", dueDate: seven, reminder: "1hour" });
-      const change = changeZone(VANCOUVER).then((status) => ((changed = true), status));
-      await settle(300);
-      // And someone else saves an event, typed while the screen still showed the old one.
-      const event = ben.agent.post("/api/calendar").send({ id: crypto.randomUUID(), title: "After", startDate: seven, timeZone: ZONE, reminder: "1hour" }).then((res) => res.status);
-      await settle(300);
+      await tx.insert(chores).values({ householdId: household.id, title: "Halfway", dueDate: seven(ZONE), reminder: "1hour" });
+      const request = change(VANCOUVER);
+      await untilStuck(1);
+      // The change has not begun, so someone else can still save by the old clock too.
+      expect(await addEvent("Before", ZONE)).toBe(200);
       expect(changed).toBe(false);
-      return { all: Promise.all([change, event]) };
+      return { request };
     });
-    expect(await waiting.all).toEqual([200, 200]);
-    const [[chore], [event]] = [(await ana.agent.get("/api/chores")).body, (await ana.agent.get("/api/calendar")).body];
-    for (const moment of [chore.dueDate, event.startDate]) expect(wallTime(moment, VANCOUVER)).toEqual({ date: addDays(today, 3), time: "19:00" });
-    const saved = await db.select().from(reminders);
-    expect(saved.map(({ sendAt }) => wallTime(sendAt, VANCOUVER).time)).toEqual(["18:00", "18:00"]);
+    expect(await before.request).toBe(200);
+    await allAtSeven(VANCOUVER, ["Before"]);
+
+    // The next change is halfway itself, held up by that chore. What is saved now was typed by the old clock.
+    const after = await db.transaction(async (tx) => {
+      await tx.select().from(chores).where(eq(chores.householdId, household.id)).for("update");
+      const request = change("Europe/London");
+      await untilStuck(1);
+      const event = addEvent("After", VANCOUVER);
+      await untilStuck(2);
+      expect(changed).toBe(false);
+      return { all: Promise.all([request, event]) };
+    });
+    expect(await after.all).toEqual([200, 200]);
+    await allAtSeven("Europe/London", ["After", "Before"]);
     await db.delete(reminders);
   });
 
   it("the timer, the time zone and people saving at once keep one of everything", async () => {
-    const send = vi.spyOn(pushService, "deliver").mockResolvedValue(201);
     // Six in the evening at home, two days from now, so every reminder is still ahead when it starts.
     const [day, zones] = [addDays(today, 2), [VANCOUVER, "Europe/London", ZONE]];
     for (let round = 0; round < 9; round++) {
@@ -485,8 +529,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
         title, startDate: momentAt({ date: day, time: "18:00" }, ZONE), endDate: momentAt({ date: day, time: "20:00" }, ZONE), timeZone: ZONE, reminder: "1hour", repeats: "daily",
       }).then((res) => res.status);
       for (const title of ["One", "Two", "Three"]) expect(await add(title)).toBe(200);
-      await settle(50);
-      send.mockClear();
+      await countFromHere(send);
       // The timer runs at the very minute the old clock says five.
       const five = momentAt({ date: day, time: "17:00" }, ZONE);
       const statuses = await Promise.all([changeZone(zones[round % 3]), tick(() => five), add("Four"), tick(), tick(() => five), changeZone(zones[(round + 1) % 3]), add("Five")]);
@@ -508,7 +551,6 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       expect(all).toEqual(dates);
       await Promise.all([db.delete(reminders), db.delete(pushSubscriptions)]);
     }
-    send.mockRestore();
   });
 
   it("a join waits for a bill that is being saved", async () => {
@@ -521,7 +563,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
         joined = true;
         return res.status;
       });
-      await settle(300);
+      await untilStuck(1);
       expect(joined).toBe(false);
       return { request };
     });

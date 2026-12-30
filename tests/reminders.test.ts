@@ -6,7 +6,7 @@ import { storage } from "../server/storage";
 import { tick } from "../server/timer";
 import { addDays, momentAt, wallTime } from "../shared/dates";
 import { pushSubscriptions, reminders } from "../shared/schema";
-import { addDevice, join, leave, moveIn, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, countFromHere, join, leave, moveIn, signUp, startApp, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -42,8 +42,7 @@ afterEach(async () => {
 
 const post = async (path: string, body: object) => {
   const saved = (await ana.agent.post(path).send({ id: crypto.randomUUID(), ...body }).expect(200)).body;
-  await new Promise((resolve) => setTimeout(resolve, 50)); // the news about the new thing itself
-  send.mockClear();
+  await countFromHere(send); // the news about the new thing itself
   return saved;
 };
 const addChore = (more: object = {}) => post("/api/chores", { title: "Bins", assignedTo: ben.id, dueDate: at("2027-01-05", "18:00"), reminder: "1hour", ...more });
@@ -151,7 +150,7 @@ describe("a reminder", () => {
     await ben.agent.patch(`/api/chores/${done.id}`).send({ status: "done" }).expect(200);
     await ben.agent.delete(`/api/chores/${gone.id}`).send({ repeats: false }).expect(200);
     await ben.agent.patch(`/api/chores/${moved.id}`).send({ dueDate: at("2027-01-08", "18:00") }).expect(200);
-    send.mockClear();
+    await countFromHere(send);
     await tick(() => at("2027-01-05", "17:00"));
     expect(reminded()).toEqual([]);
     await ben.agent.patch(`/api/chores/${done.id}`).send({ status: "todo" }).expect(200);
@@ -163,7 +162,7 @@ describe("a reminder", () => {
     await addChore();
     await addEvent({ attendees: [ana.id, ben.id] });
     await leave(ben);
-    send.mockClear();
+    await countFromHere(send);
     await expectAt("2027-01-05", "17:00", ["Ana", "Cleo"]); // the chore is for anyone now
     await expectAt("2027-01-05", "18:45", ["Ana"]);
   });
@@ -239,7 +238,7 @@ describe("a reminder that did not get through", () => {
     await addEvent({ attendees: [ana.id, ben.id] });
     await tick(() => at("2027-01-05", "18:45"));
     await leave(ben);
-    send.mockClear();
+    await countFromHere(send);
     expect(await during("18:46", "19:05")).toEqual([]);
   });
 
@@ -269,7 +268,7 @@ describe("a reminder that repeats", () => {
     expect(twelfth).not.toBe(thirteenth);
     for (const [, , topic] of first) expect(topic).toMatch(/^[\w-]{1,32}$/);
     down = false;
-    send.mockClear();
+    await countFromHere(send);
     await tick(() => at("2027-01-06", "20:01"));
     expect(told()).toEqual([["Ben", "Jan 13", thirteenth]]); // tried again, as the same one
   });
@@ -330,8 +329,7 @@ describe("a reminder that repeats", () => {
     await expectAt("2027-01-05", "17:00", ["Ben"]);
     itIsNow("2027-01-05", "17:30");
     await ben.agent.patch(`/api/chores/${id}`).send({ status: "done" }).expect(200);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    send.mockClear();
+    await countFromHere(send);
     await expectAt("2027-01-12", "17:00", ["Ben"]);
   });
 });

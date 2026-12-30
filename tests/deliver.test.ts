@@ -12,8 +12,8 @@ import path from "path";
 import webpush from "web-push";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { isPlainlyPrivate, isPublicAddress } from "../server/addresses";
-import { deliver } from "../server/deliver";
-import { newHousehold, startApp } from "./helpers";
+import { deliver, LIMIT } from "../server/deliver";
+import { newHousehold, startApp, until } from "./helpers";
 
 const internet = ["8.8.8.8", "172.32.0.1", "100.128.0.1", "2607:f8b0:4006:80a::200a", "2a00:1450:4001:80b::200a"];
 const reserved = [
@@ -62,8 +62,8 @@ async function nameServer(answers: (name: string, isIPv6: boolean) => string | n
     socket.send(Buffer.concat([head, answer]), from.port, from.address);
   });
   await new Promise<void>((resolve) => socket.bind(0, "127.0.0.1", resolve));
-  const resolver = () => {
-    const one = new Resolver({ timeout: 1_500, tries: 2 });
+  const resolver = (timeout = 1_500) => {
+    const one = new Resolver({ timeout, tries: 2 });
     one.setServers([`127.0.0.1:${socket.address().port}`]);
     return one;
   };
@@ -156,8 +156,8 @@ describe("handing a push to its push service", () => {
   it("is over once the answer starts, whatever comes after that", async () => {
     const [before, started] = [process.memoryUsage().rss, Date.now()];
     expect(await Promise.all(["/cut", "/drip", "/endless"].map((path) => sendHere(path)))).toEqual([201, 201, 201]);
-    expect(Date.now() - started).toBeLessThan(2000);
-    await vi.waitFor(() => expect([...open].filter((res) => !res.destroyed && !res.writableEnded)).toEqual([]), 2000); // hung up on
+    expect(Date.now() - started).toBeLessThan(LIMIT); // none of them ran into it
+    await until(() => expect([...open].filter((res) => !res.destroyed && !res.writableEnded)).toEqual([])); // hung up on
     expect(process.memoryUsage().rss - before).toBeLessThan(200 * 1024 * 1024);
   });
 
@@ -170,7 +170,7 @@ describe("handing a push to its push service", () => {
     const started = Date.now();
     const results = await Promise.allSettled(["/closed", "/upgrade", "/silent", "/slow-headers"].map((path) => sendHere(path)));
     expect(results.map(({ status }) => status)).toEqual(Array(4).fill("rejected"));
-    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(Date.now() - started).toBeLessThan(LIMIT * 2); // together, and not one after the other
   });
 
   it("never connects to this machine or its network, unless a test says so", async () => {
@@ -200,21 +200,24 @@ describe("handing a push to its push service", () => {
     const app = await startApp();
     const { admin } = await newHousehold(app.url, "Ana", "Ben"); // who live somewhere else
     const silent = await nameServer(() => undefined);
-    const resolvers = Array.from({ length: 10 }, silent.resolver);
+    const resolvers = Array.from({ length: 10 }, () => silent.resolver(60_000)); // so that only the time limit ends them
     const cancelled = resolvers.map((resolver) => vi.spyOn(resolver, "cancel"));
+    const timeIsUp = new AbortController();
+    const over: string[] = [];
     const stuck = resolvers.map((resolver, i) =>
-      deliver({ endpoint: `https://device-${i}.tarpit.example.com/x`, keys }, "{}", { TTL: 60 }, { resolver, limit: AbortSignal.timeout(2_500) }).then(() => "sent", (error) => error.name));
-    await vi.waitFor(() => expect(silent.asked.size).toBe(10)); // each one asks by itself, and none takes a thread
+      deliver({ endpoint: `https://device-${i}.tarpit.example.com/x`, keys }, "{}", { TTL: 60 }, { resolver, limit: timeIsUp.signal }).then(() => over.push("sent"), (error) => over.push(error.name)));
+    await until(() => expect(silent.asked.size).toBe(10)); // each one asks by itself, and none takes a thread
 
-    const started = Date.now();
     const usual = await Promise.all(Array.from({ length: 8 }, () => dns.promises.lookup("localhost")));
     expect(usual[0].address).toBeTruthy();
     for (const path of ["chores", "expenses", "households/current"]) await admin.agent.get(`/api/${path}`).expect(200);
     await admin.agent.post("/api/login").send({ email: admin.email, password: "correct-horse" }).expect(200); // passwords need those threads too
-    expect(Date.now() - started).toBeLessThan(1_500);
+    expect(over).toEqual([]); // All of that was done while every one of them was still waiting.
 
-    expect(await Promise.all(stuck)).toEqual(Array(10).fill("AbortError"));
-    await vi.waitFor(() => cancelled.forEach((cancel) => expect(cancel).toHaveBeenCalled()));
+    timeIsUp.abort();
+    await Promise.all(stuck);
+    expect(over).toEqual(Array(10).fill("AbortError"));
+    await until(() => cancelled.forEach((cancel) => expect(cancel).toHaveBeenCalled()));
     silent.close();
     app.server.close();
   });

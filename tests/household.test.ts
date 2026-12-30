@@ -3,7 +3,7 @@ import request from "supertest";
 import { db } from "../server/db";
 import { householdMembers } from "../shared/schema";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { bill, connect, createHome, join, leave, moveIn, newHousehold, removeMember, settle, signUp, startApp, type Person } from "./helpers";
+import { bill, connect, createHome, join, leave, moveIn, newHousehold, removeMember, signUp, startApp, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -68,7 +68,7 @@ describe("leaving a household", () => {
     const ben = connect(port, { Cookie: member.cookie });
     await ben.opened;
     await leave(admin);
-    await settle();
+    await ben.caughtUp();
     expect(ben.received).toContainEqual({ type: "changed", what: "members" });
     ben.socket.close();
   });
@@ -262,9 +262,9 @@ describe("signing out", () => {
     expect(await Promise.all([...tabs, otherDevice].map((c) => c.opened))).toEqual([101, 101, 101]);
 
     await member.agent.post("/api/logout").expect(200);
-    expect(await Promise.all(tabs.map((tab) => Promise.race([tab.closed, settle(1000)])))).toEqual([4001, 4001]);
+    expect(await Promise.all(tabs.map((tab) => tab.closed))).toEqual([4001, 4001]);
     await admin.agent.post("/api/messages").send({ content: "Still private" }).expect(200);
-    await settle();
+    await otherDevice.caughtUp();
     expect(JSON.stringify(tabs.map((tab) => tab.received))).not.toContain("Still private");
     expect(JSON.stringify(otherDevice.received)).toContain("Still private");
     otherDevice.socket.close();

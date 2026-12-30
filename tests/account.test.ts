@@ -7,7 +7,7 @@ import { db } from "../server/db";
 import { storage } from "../server/storage";
 import * as schema from "../shared/schema";
 import { addDays, dayOf } from "../shared/dates";
-import { addDevice, bill, connect, debtsOf, deleteAccount, join, leave, moveIn, newHousehold, removeMember, settle, signUp, startApp, ZONE, type Person } from "./helpers";
+import { addDevice, bill, connect, debtsOf, deleteAccount, join, leave, moveIn, newHousehold, removeMember, signUp, startApp, ZONE, type Person } from "./helpers";
 
 let server: Server;
 let url: string;
@@ -113,7 +113,7 @@ describe("deleting an account", () => {
     expect((await get(ben, "user")).email).toBe(ben.email);
     expect((await get(ben, "households/current")).members).toHaveLength(3);
     expect((await get(ana, "expenses")).map((one: any) => [one.date, !!one.nextOn]).sort()).toEqual([[addDays(today, -9), false], [addDays(today, -2), true]]);
-    await settle();
+    await line.caughtUp();
     expect(line.received).toContainEqual({ type: "changed", what: "bills" });
     line.socket.close();
 
@@ -149,10 +149,9 @@ describe("deleting an account", () => {
     await ana.agent.post("/api/expenses").send(bill(ana.id, { [ben.id]: 5 }, { repeats: "monthly" })).expect(200);
     const [mine, theirs] = [connect(port, { Cookie: ana.cookie }), connect(port, { Cookie: ben.cookie })];
     await Promise.all([mine.opened, theirs.opened]);
-    await settle();
     await deleteAccount(ana);
     expect(await mine.closed).toBe(4001);
-    await settle();
+    await theirs.caughtUp();
     expect(theirs.received).toContainEqual({ type: "changed", what: "members" });
     expect((await get(ben, "households/current")).members.find((member: any) => member.role === "admin").userId).toBe(ben.id);
     expect((await get(ben, "expenses"))[0].nextOn).toBeNull();

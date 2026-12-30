@@ -12,7 +12,8 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     globalSetup: ["tests/tables.ts"],
     setupFiles: ["tests/setup.ts"],
-    testTimeout: 20_000,
+    // Only there to end a test that hangs. A busy computer needs its time.
+    testTimeout: 60_000,
     hookTimeout: 60_000,
   },
 });
