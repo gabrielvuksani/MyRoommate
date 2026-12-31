@@ -1,19 +1,18 @@
 import { createClient } from "@supabase/supabase-js";
 import { MAX_PHOTO_BYTES } from "@shared/schema";
+import { config } from "./config";
 
-const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
 const BUCKET = "roommate-images";
 const LIMIT = 8_000; // like a push, so a server that is told to stop is done in time
 
 // Profile photos need Supabase. Everything else works without it.
 const supabase =
-  SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
-    ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-        auth: { autoRefreshToken: false, persistSession: false },
-        // It has no time limit of its own, and the timer waits for it.
-        global: { fetch: (address, init) => fetch(address, { ...init, signal: AbortSignal.timeout(LIMIT) }) },
-      })
-    : null;
+  config.photos &&
+  createClient(config.photos.url, config.photos.key, {
+    auth: { autoRefreshToken: false, persistSession: false },
+    // It has no time limit of its own, and the timer waits for it.
+    global: { fetch: (address, init) => fetch(address, { ...init, signal: AbortSignal.timeout(LIMIT) }) },
+  });
 
 export const storesPhotos = supabase !== null;
 

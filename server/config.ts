@@ -16,6 +16,13 @@ function vapid() {
   return { publicKey, privateKey, subject: VAPID_SUBJECT || "mailto:notifications@myroommate.app" };
 }
 
+function photos() {
+  const { SUPABASE_URL: url, SUPABASE_SERVICE_ROLE_KEY: key } = process.env;
+  if (!url && !key) return null;
+  if (!url || !key) throw new Error("Set both SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, or neither to turn profile photos off");
+  return { url, key };
+}
+
 function email() {
   const { RESEND_API_KEY: apiKey, EMAIL_FROM: from, APP_URL: appUrl } = process.env;
   if (!apiKey && !from && !appUrl) return null;
@@ -31,5 +38,6 @@ export const config = {
   port: Number(process.env.PORT) || 5000,
   sessionSecret: sessionSecret(),
   vapid: vapid(),
+  photos: photos(),
   email: email(),
 };

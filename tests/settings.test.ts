@@ -11,6 +11,22 @@ const load = async (settings: Partial<typeof email>) => {
   return (await import("../server/config")).config.email;
 };
 
+describe("the settings for profile photos", () => {
+  it("are both there, or neither", async () => {
+    const load = async (url: string, key: string) => {
+      vi.resetModules();
+      vi.stubEnv("SUPABASE_URL", url);
+      vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", key);
+      return (await import("../server/config")).config.photos;
+    };
+    expect(await load("", "")).toBeNull();
+    expect(await load("https://photos.example.com", "key")).toEqual({ url: "https://photos.example.com", key: "key" });
+    await expect(load("https://photos.example.com", "")).rejects.toThrow(/or neither/);
+    await expect(load("", "key")).rejects.toThrow(/or neither/);
+    vi.unstubAllEnvs();
+  });
+});
+
 describe("the settings for email", () => {
   it("are all there, or none of them", async () => {
     expect(await load({})).toBeNull();

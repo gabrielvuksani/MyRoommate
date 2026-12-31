@@ -37,7 +37,7 @@ Everything else in `.env.example` is optional while you develop:
 |---|---|
 | The push keys | No notifications and no reminders. The forms and Settings say so. |
 | `RESEND_API_KEY`, `EMAIL_FROM` and `APP_URL` | "Forgot your password?" is not shown. Set all three or none. |
-| Supabase | The app does not offer profile photos. Photos of a room are kept in the database. |
+| Supabase | The app does not offer profile photos. Photos of a room are kept in the database. Set both values or none. |
 
 ## Put it online
 
