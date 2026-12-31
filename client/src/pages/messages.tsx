@@ -3,9 +3,10 @@ import { useMutation } from "@tanstack/react-query";
 import { Calendar, Coffee, Home, MessageCircle, Send, ShoppingCart } from "lucide-react";
 import { MAX_MESSAGE } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
-import { useHousehold } from "@/hooks/use-household";
+import { useHousehold, useNames } from "@/hooks/use-household";
 import { useKeyboard } from "@/hooks/use-keyboard";
 import { useReadingPlace } from "@/hooks/use-reading-place";
+import { BusyButton, Fleeting, goTo } from "@/lib/focus";
 import { useLive } from "@/lib/live";
 import { addMessage, useMessages } from "@/lib/messages";
 import { apiRequest } from "@/lib/queryClient";
@@ -32,10 +33,13 @@ const smallButton = "min-h-11 px-4 rounded-xl text-sm font-semibold";
 export default function Messages() {
   const [text, setText] = useState("");
   // Messages that did not go out while something newer was already being typed.
-  const [unsent, setUnsent] = useState<string[]>([]);
+  const [unsent, setUnsent] = useState<{ id: string; content: string; why: string }[]>([]);
+  /** Why the message that is back in the box did not go out. */
+  const [boxProblem, setBoxProblem] = useState("");
   const [isTyping, setIsTyping] = useState(false);
   const user = useAuth().user!;
   const live = useLive();
+  const nameOf = useNames();
   const keyboard = useKeyboard();
 
   const box = useRef<HTMLTextAreaElement>(null);
@@ -70,30 +74,45 @@ export default function Messages() {
   };
   useEffect(() => () => clearTimeout(typingEnds.current), []);
 
+  // Once they have left the chat, the note at the top says it.
+  const meta = useRef({ inline: true, about: "Your last message in the chat was not sent." }).current;
+  useEffect(() => {
+    meta.inline = true;
+    return () => void (meta.inline = false);
+  }, [meta]);
   const sendMutation = useMutation({
     mutationFn: async (content: string) => (await apiRequest("POST", "/api/messages", { content })).json(),
     onSuccess: addMessage,
-    onError: (_error, content) => {
-      if (box.current?.value) setUnsent((current) => [...current, content]);
-      else setText(content);
+    onError: (error, content) => {
+      if (box.current?.value) return setUnsent((current) => [...current, { id: crypto.randomUUID(), content, why: error.message }]);
+      setText(content);
+      setBoxProblem(error.message);
     },
-    meta: { inline: true },
+    meta,
   });
 
   const tooLong = text.trim().length > MAX_MESSAGE;
   const canSend = text.trim() !== "" && !tooLong && !sendMutation.isPending;
+  // With a phone's own keyboard closed, it stays closed.
+  const goOnTyping = () => window.matchMedia("(pointer: coarse)").matches || box.current?.focus();
+  const toWrite = () => [box.current, list.current];
   const send = () => {
     if (!canSend) return;
     stopTyping();
     setText("");
+    setBoxProblem("");
     sendMutation.mutate(text.trim());
+    goOnTyping();
   };
-  const dropUnsent = (index: number) => setUnsent((current) => current.filter((_, i) => i !== index));
+  const dropUnsent = (id: string) => {
+    setUnsent((current) => current.filter((message) => message.id !== id));
+    goOnTyping();
+  };
 
   return (
     <div
-      className={`flex flex-col page-transition ${keyboard.isOpen || keyboard.height <= 500 ? "chat-low" : ""}`}
-      style={{ height: `calc(100dvh - ${keyboard.behind}px)` }}
+      className={`flex flex-col max-w-md mx-auto page-transition ${keyboard.isOpen || keyboard.height <= 500 ? "chat-low" : ""}`}
+      style={keyboard.top === null ? { height: "100dvh" } : { position: "fixed", insetInline: 0, top: keyboard.top, height: keyboard.height }}
     >
       <div ref={header} className={`chat-header fixed top-0 left-0 right-0 z-50 ${keyboard.isTight ? "sr-only" : ""}`}>
         <div className="page-header bg-transparent max-w-[430px] mx-auto">
@@ -120,7 +139,7 @@ export default function Messages() {
         <div ref={content}>
           {waiting ??
             (messages.length === 0 ? (
-              <Card className="glass-card">
+              <Fleeting as={Card} next={toWrite} className="glass-card mb-4">
                 <CardContent className="p-6 text-center">
                   <MessageCircle className="w-12 h-12 mx-auto mb-4" style={{ color: "var(--text-tertiary)" }} aria-hidden />
                   <h2 className="font-semibold mb-2" style={{ color: "var(--text-primary)" }}>Start the conversation</h2>
@@ -143,14 +162,17 @@ export default function Messages() {
                     ))}
                   </div>
                 </CardContent>
-              </Card>
+              </Fleeting>
             ) : (
               <>
                 {chat.hasNextPage && (
                   <div className="text-center mb-4">
                     <button
                       type="button"
-                      onClick={() => chat.fetchNextPage()}
+                      onClick={({ currentTarget }) => {
+                        void chat.fetchNextPage();
+                        if (currentTarget === document.activeElement) goTo(list.current); // It ends up far above what they are reading.
+                      }}
                       disabled={chat.isFetchingNextPage}
                       className={smallButton}
                       style={{ background: "var(--surface-secondary)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
@@ -165,13 +187,13 @@ export default function Messages() {
                 {messages.map((message) => (
                   <MessageBubble key={message.id} message={message} isOwn={message.userId === user.id} />
                 ))}
-                {live.typing.length > 0 && (
-                  <p role="status" className="text-sm italic" style={{ color: "var(--text-secondary)" }}>
-                    {live.typing.join(" and ")} {live.typing.length === 1 ? "is" : "are"} typing…
-                  </p>
-                )}
               </>
             ))}
+          {!waiting && live.typing.length > 0 && (
+            <p role="status" className="text-sm italic" style={{ color: "var(--text-secondary)" }}>
+              {live.typing.map(nameOf).join(" and ")} {live.typing.length === 1 ? "is" : "are"} typing…
+            </p>
+          )}
         </div>
       </div>
 
@@ -184,29 +206,39 @@ export default function Messages() {
         >
           <div className="min-h-0 overflow-y-auto px-4">
             <div className="max-w-[398px] mx-auto space-y-2">
-              {sendMutation.isError && unsent.length === 0 && (
-                <ErrorNote onDismiss={sendMutation.reset}>Your message was not sent. {sendMutation.error.message}</ErrorNote>
-              )}
-              {unsent.map((content, index) => (
-                <ErrorNote key={index}>
-                  <p>This was not sent:</p>
-                  <p className="font-medium line-clamp-2">{content}</p>
-                  <button
-                    type="button"
-                    disabled={sendMutation.isPending}
-                    className={`${smallButton} -ml-4`}
-                    style={{ color: "var(--primary)" }}
-                    onClick={() => {
-                      dropUnsent(index);
-                      sendMutation.mutate(content);
+              {boxProblem && (
+                <Fleeting next={toWrite}>
+                  <ErrorNote
+                    onDismiss={() => {
+                      setBoxProblem("");
+                      goOnTyping();
                     }}
                   >
-                    Send again
-                  </button>
-                  <button type="button" className={smallButton} style={{ color: "var(--negative)" }} onClick={() => dropUnsent(index)}>
-                    Discard
-                  </button>
-                </ErrorNote>
+                    Your message was not sent. {boxProblem}
+                  </ErrorNote>
+                </Fleeting>
+              )}
+              {unsent.map(({ id, content, why }) => (
+                <Fleeting key={id} next={toWrite}>
+                  <ErrorNote>
+                    <p>This was not sent. {why}</p>
+                    <p className="font-medium line-clamp-2">{content}</p>
+                    <BusyButton
+                      isBusy={sendMutation.isPending}
+                      className={`${smallButton} -ml-4 aria-disabled:opacity-60`}
+                      style={{ color: "var(--primary)" }}
+                      onClick={() => {
+                        dropUnsent(id);
+                        sendMutation.mutate(content);
+                      }}
+                    >
+                      Send again
+                    </BusyButton>
+                    <button type="button" className={smallButton} style={{ color: "var(--negative)" }} onClick={() => dropUnsent(id)}>
+                      Discard
+                    </button>
+                  </ErrorNote>
+                </Fleeting>
               ))}
             </div>
           </div>
@@ -253,16 +285,16 @@ export default function Messages() {
                     `${text.trim().length.toLocaleString("en-US")} of ${MAX_MESSAGE.toLocaleString("en-US")} characters${tooLong ? ". Shorten it to send." : ""}`}
                 </p>
               </div>
-              <button
+              <BusyButton
                 type="submit"
                 // Keeps the keyboard open for the next one, and the button under the finger.
                 onMouseDown={(event) => keyboard.isOpen && event.preventDefault()}
-                disabled={!canSend}
+                isBusy={!canSend}
                 aria-label="Send"
-                className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-white bg-gradient-to-r from-emerald-700 to-cyan-700 shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-white bg-gradient-to-r from-emerald-700 to-cyan-700 shadow-lg aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
               >
                 <Send size={18} aria-hidden />
-              </button>
+              </BusyButton>
             </form>
           </div>
         </div>

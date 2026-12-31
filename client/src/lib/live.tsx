@@ -8,7 +8,7 @@ import { askHome, queryClient } from "./queryClient";
 
 interface Live {
   status: "connecting" | "connected" | "offline";
-  /** Names of the people typing in the chat right now. */
+  /** Who is typing in the chat right now, by id. */
   typing: string[];
   sayTyping: (typing: boolean) => void;
 }
@@ -35,8 +35,8 @@ export function refresh(what: Changed) {
 
 interface Told {
   status: (status: Live["status"]) => void;
-  /** Someone types, or with null for the name, has stopped. */
-  typist: (id: string, name: string | null) => void;
+  /** Someone types, or has stopped. */
+  typist: (id: string, isTyping: boolean) => void;
 }
 
 /** Keeps a line open to the server for one home, and opens it again when it drops. The server knows who you are from your sign-in. */
@@ -66,9 +66,8 @@ export function openLine(home: string, told: Told) {
       case "new_message":
         return addMessage(message.message);
       case "user_typing":
-        return told.typist(message.userId, message.userName);
       case "user_stopped_typing":
-        return told.typist(message.userId, null);
+        return told.typist(message.userId, message.type === "user_typing");
     }
   };
 
@@ -104,30 +103,30 @@ export function LiveProvider({ children }: { children: ReactNode }) {
   const userId = useAuth().user?.id;
   const householdId = useHousehold().data?.id;
   const [status, setStatus] = useState<Live["status"]>("connecting");
-  const [typing, setTyping] = useState<Record<string, string>>({});
+  const [typing, setTyping] = useState<string[]>([]);
   const line = useRef<ReturnType<typeof openLine> | null>(null);
 
   useEffect(() => {
     if (!userId || !householdId) return;
 
     const typingEnds = new Map<string, ReturnType<typeof setTimeout>>();
-    const setTypist = (id: string, name: string | null) => {
+    const setTypist = (id: string, isTyping: boolean) => {
       clearTimeout(typingEnds.get(id));
-      setTyping(({ [id]: _, ...others }) => (name ? { ...others, [id]: name } : others));
-      if (name) typingEnds.set(id, setTimeout(() => setTypist(id, null), 3000));
+      setTyping((all) => [...all.filter((other) => other !== id), ...(isTyping ? [id] : [])]);
+      if (isTyping) typingEnds.set(id, setTimeout(() => setTypist(id, false), 3000));
     };
     line.current = openLine(householdId, { status: setStatus, typist: setTypist });
 
     return () => {
       line.current?.close();
       typingEnds.forEach(clearTimeout);
-      setTyping({});
+      setTyping([]);
     };
   }, [userId, householdId]);
 
   const sayTyping = (isTyping: boolean) => line.current?.say(isTyping ? "user_typing" : "user_stopped_typing");
 
-  return <LiveContext.Provider value={{ status, typing: Object.values(typing), sayTyping }}>{children}</LiveContext.Provider>;
+  return <LiveContext.Provider value={{ status, typing, sayTyping }}>{children}</LiveContext.Provider>;
 }
 
 export function useLive(): Live {

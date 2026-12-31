@@ -1,6 +1,6 @@
 import { focusManager, InfiniteQueryObserver, QueryObserver } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { behindKeyboard, coveredByKeyboard, heightLeft, isKeyboardOpen } from "../client/src/hooks/use-keyboard";
+import { coveredByKeyboard, heightLeft, isKeyboardOpen, topShown } from "../client/src/hooks/use-keyboard";
 import { fetchHome, movedHome } from "../client/src/lib/home";
 import { openLine } from "../client/src/lib/live";
 import { addMessage, allMessages, chatQuery } from "../client/src/lib/messages";
@@ -15,6 +15,7 @@ const asked: string[] = [];
 beforeEach(() => {
   answers = {};
   asked.length = 0;
+  vi.stubGlobal("location", { pathname: "/chores" });
   queryClient.clear();
   notice.clear();
   screen.home = "oak";
@@ -258,12 +259,12 @@ describe("the live line", () => {
     asked.length = 0;
 
     const [statuses, typists]: string[][] = [[], []];
-    const line = openLine("oak", { status: (status) => statuses.push(status), typist: (_id, name) => typists.push(name!) });
+    const line = openLine("oak", { status: (status) => statuses.push(status), typist: (id) => typists.push(id) });
     const talk = (socket: Socket, at: string) => {
       line.say("user_typing");
       socket.says({ type: "connection_confirmed", home: at });
       line.say("user_typing");
-      socket.says({ type: "user_typing", userId: "olga", userName: "Olga" });
+      socket.says({ type: "user_typing", userId: "olga" });
       socket.says({ type: "new_message", message: { id: "b", householdId: at, createdAt: "2027-01-01T00:00:00Z" } });
     };
     talk(Socket.all[0], "elm");
@@ -272,7 +273,7 @@ describe("the live line", () => {
 
     vi.advanceTimersByTime(500);
     talk(Socket.all[1], "oak"); // they have moved back
-    expect([Socket.all[1].readyState, Socket.all[1].sent, typists, statuses.at(-1)]).toEqual([1, ['{"type":"user_typing"}'], ["Olga"], "connected"]);
+    expect([Socket.all[1].readyState, Socket.all[1].sent, typists, statuses.at(-1)]).toEqual([1, ['{"type":"user_typing"}'], ["olga"], "connected"]);
     line.close();
     close();
     vi.useRealTimers();
@@ -402,13 +403,53 @@ describe("the keyboard of a phone", () => {
     expect([covered({}), covered({ page: 414 }), covered({ seen: 414, field: false })]).toEqual([0, 0, 0]);
   });
 
-  it("says how much height is left, and how much of the page is behind it", () => {
-    const left = (size: Parameters<typeof phone>[0]) => (phone(size), [heightLeft(), behindKeyboard()]);
-    expect(left({})).toEqual([750, 0]);
-    expect(left({ page: 414 })).toEqual([414, 0]); // the page got smaller, so its bottom is above the keyboard
-    expect(left({ seen: 414 })).toEqual([414, 336]);
-    expect(left({ seen: 414, from: 100 })).toEqual([414, 236]); // the browser moved the view down by itself
-    expect(left({ seen: 414, field: false })).toEqual([750, 0]);
-    expect(left({ seen: 207, scale: 2 })).toEqual([414, 0]);
+  it("says how much height is left, and where it begins", () => {
+    const left = (size: Parameters<typeof phone>[0]) => (phone(size), [heightLeft(), topShown()]);
+    expect(left({})).toEqual([750, null]);
+    expect(left({ page: 414 })).toEqual([414, 0]); // the page got smaller, so all of it shows
+    expect(left({ seen: 414 })).toEqual([414, 0]);
+    expect(left({ seen: 414, from: 100 })).toEqual([414, 100]); // the browser moved the view down by itself
+    expect(left({ seen: 414, from: 336 })).toEqual([414, 336]); // all the way
+    expect(left({ seen: 414, field: false })).toEqual([750, null]);
+    expect(left({ seen: 207, scale: 2 })).toEqual([414, null]);
+  });
+});
+
+describe("the note at the top", () => {
+  const goTo = (pathname: string) => (vi.stubGlobal("location", { pathname }), notice.pageChanged(), notice.get());
+
+  it("goes with the page it was for, and does not come back", () => {
+    notice.show("That did not work.");
+    expect(goTo("/chores")).toBe("That did not work.");
+    expect([goTo("/expenses"), goTo("/chores")]).toEqual([null, null]);
+  });
+
+  it("stays when it was said for the page they are just coming to", () => {
+    vi.stubGlobal("location", { pathname: "/onboarding" });
+    notice.show("The photo could not be saved.");
+    expect(goTo("/onboarding")).toBe("The photo could not be saved.");
+  });
+
+  const change = (answer: Promise<unknown>) => queryClient.getMutationCache().build(queryClient, { mutationFn: () => answer }).execute(undefined);
+
+  it("says that a change failed, also after the clock was turned back", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    notice.personChanged();
+    vi.setSystemTime(Date.now() - 3_600_000);
+    await expect(change(Promise.reject(new ApiError(500, "That did not work.")))).rejects.toThrow(ApiError);
+    vi.useRealTimers();
+    expect(notice.get()).toBe("That did not work.");
+  });
+
+  it("says nothing about a change of the person before, and stays when that one works", async () => {
+    let [work, fail] = [() => {}, () => {}];
+    const theirs = [change(new Promise<void>((done) => (work = done))), change(new Promise((_, no) => (fail = () => no(new ApiError(500, "That did not work.")))))];
+    await settle(5);
+    notice.personChanged();
+    notice.show("The photo could not be saved.");
+    work();
+    fail();
+    expect((await Promise.allSettled(theirs)).map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+    expect(notice.get()).toBe("The photo could not be saved.");
   });
 });

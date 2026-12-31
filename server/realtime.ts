@@ -10,7 +10,6 @@ interface Client {
   userId: string;
   sessionId: string;
   householdId: string;
-  name: string;
   alive: boolean;
 }
 
@@ -93,7 +92,6 @@ export function setupRealtime(server: Server, sessionMiddleware: RequestHandler)
             userId: user.id,
             sessionId: (req as any).sessionID,
             householdId: membership.household.id,
-            name: user.firstName || "Someone",
             alive: true,
           };
           clients.set(ws, client);
@@ -149,7 +147,7 @@ function onConnection(ws: WebSocket) {
     }
     if (type === "ping") return send(ws, { type: "pong" });
     if (type === "user_typing" || type === "user_stopped_typing") {
-      broadcast(client.householdId, { type, userId: client.userId, userName: client.name }, client.userId);
+      broadcast(client.householdId, { type, userId: client.userId }, client.userId);
     }
   });
 

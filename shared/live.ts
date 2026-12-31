@@ -9,4 +9,4 @@ export type LiveMessage =
   | { type: "pong" }
   | { type: "changed"; what: Changed }
   | { type: "new_message"; message: MessageDetails }
-  | { type: "user_typing" | "user_stopped_typing"; userId: string; userName: string };
+  | { type: "user_typing" | "user_stopped_typing"; userId: string };

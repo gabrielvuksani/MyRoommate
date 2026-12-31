@@ -122,12 +122,12 @@ describe("live updates", () => {
     for (const { socket } of [...lines, others, again]) socket.close();
   });
 
-  it("uses the real name for typing, not the one in the message", async () => {
+  it("says who is typing from their sign-in, not from the message", async () => {
     const ana = connect(port, { Cookie: ours.admin.cookie });
     const ben = connect(port, { Cookie: ours.member.cookie });
     await Promise.all([ana.opened, ben.opened]);
-    ana.socket.send(JSON.stringify({ type: "user_typing", userName: "Landlord", userId: "x" }));
-    await until(() => expect(ben.received.find((m) => m.type === "user_typing")).toMatchObject({ userName: "Ana", userId: ours.admin.id }));
+    ana.socket.send(JSON.stringify({ type: "user_typing", userId: "x" }));
+    await until(() => expect(ben.received.find((m) => m.type === "user_typing")).toEqual({ type: "user_typing", userId: ours.admin.id }));
     await ana.caughtUp();
     expect(ana.received.some((m) => m.type === "user_typing")).toBe(false);
     ana.socket.close();
