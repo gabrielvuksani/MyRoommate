@@ -71,7 +71,8 @@ export function useReadingPlace({ oldest, newest, isNewestMine }: { oldest?: str
     };
     const resized = new ResizeObserver(putBack);
     element.addEventListener("scroll", scrolled);
-    for (const part of [element, content.current!]) resized.observe(part);
+    // With what is around the text too. A lower page has less of that, and the text can keep its height in it.
+    for (const part of [element, content.current!]) resized.observe(part, { box: "border-box" });
     return () => {
       element.removeEventListener("scroll", scrolled);
       resized.disconnect();

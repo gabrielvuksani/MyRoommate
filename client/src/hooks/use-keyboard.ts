@@ -24,11 +24,14 @@ export const heightLeft = (): number => Math.round(isKeyboardOpen() ? shownHeigh
 /** How much of the page the keyboard covers, wherever the view is. Nothing where the page itself got smaller. */
 export const coveredByKeyboard = (): number => (isKeyboardOpen() ? Math.max(0, Math.round(window.innerHeight - shownHeight())) : 0);
 
-/** How much of the bottom of the page is behind the keyboard. Nothing where the page itself got smaller. */
-export function behindKeyboard(): number {
+/**
+ * Where on the screen the part begins that shows above the keyboard, for what has to be in it. An iPhone moves its view
+ * down over the page, up to all the way, so neither the top of the page nor how much the keyboard covers says that.
+ */
+export function topShown(): number | null {
   const seen = window.visualViewport;
-  if (!seen || seen.scale > 1.01 || !isKeyboardOpen()) return 0; // Zoomed in, the browser moves the view to the field.
-  return Math.max(0, Math.round(window.innerHeight - seen.offsetTop - seen.height));
+  if (!seen || seen.scale > 1.01 || !isKeyboardOpen()) return null; // Zoomed in, the browser moves the view to the field.
+  return Math.max(0, seen.offsetTop);
 }
 
 function subscribe(check: () => void) {
@@ -46,11 +49,11 @@ function subscribe(check: () => void) {
 export const useKeyboardOpen = () => useSyncExternalStore(subscribe, isKeyboardOpen);
 export const useKeyboardCover = () => useSyncExternalStore(subscribe, coveredByKeyboard);
 
-/** For what is at the bottom of a page, so it can sit right above the keyboard while that is open. */
+/** For what has to fit into what shows. That is from top on, and as high as height, while someone types. */
 export function useKeyboard() {
   const isOpen = useKeyboardOpen();
   const height = useSyncExternalStore(subscribe, heightLeft);
-  const behind = useSyncExternalStore(subscribe, behindKeyboard);
+  const top = useSyncExternalStore(subscribe, topShown);
   // So little that whatever someone is typing in needs all of it, as on a phone held sideways.
-  return { isOpen, height, behind, isTight: isOpen && height < 300 };
+  return { isOpen, height, top, isTight: isOpen && height < 300 };
 }

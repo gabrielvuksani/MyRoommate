@@ -35,11 +35,11 @@ DialogOverlay.displayName = DialogPrimitive.Overlay.displayName
 /** In the middle of what shows, and never higher than that: above a phone's keyboard while that is open. */
 function DialogContent({ className, children, hideClose, ...props }: React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content> & { hideClose?: boolean }) {
   const content = React.useRef<HTMLDivElement>(null)
-  const { isOpen, height, behind, isTight } = useKeyboard()
+  const { isOpen, height, top, isTight } = useKeyboard()
   // Where it goes, the field someone is typing in has to be seen again.
   React.useEffect(() => {
     if (isOpen && content.current?.contains(document.activeElement)) document.activeElement!.scrollIntoView({ block: "nearest" })
-  }, [isOpen, height, behind])
+  }, [isOpen, height, top])
 
   return (
     <DialogPortal>
@@ -54,7 +54,7 @@ function DialogContent({ className, children, hideClose, ...props }: React.Compo
         style={{
           background: 'var(--popover-surface)',
           border: '1px solid var(--border-strong)',
-          top: behind > 0 ? `calc(100% - ${behind + height / 2}px)` : undefined,
+          top: top === null ? undefined : top + height / 2,
           maxHeight: isOpen ? height - (isTight ? 0 : 32) : undefined
         }}
         {...props}
