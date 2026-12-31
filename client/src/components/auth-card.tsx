@@ -1,6 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Eye, EyeOff, Home, User } from "lucide-react";
 import { isKeyboardOpen } from "@/hooks/use-keyboard";
+import { BusyButton } from "@/lib/focus";
 import { SubmitError } from "@/components/error-note";
 import { Card, CardContent } from "@/components/ui/card";
 
@@ -52,20 +53,22 @@ interface AuthSubmitProps {
 
 /** The end of each of these forms: its button, and right above that why it did not work. */
 export function AuthSubmit({ label, mutation: { isPending, error }, disabled }: AuthSubmitProps) {
-  // On a phone the keyboard goes, or it would cover the answer.
+  const button = useRef<HTMLButtonElement>(null);
+  // On a phone that closes the keyboard, which would cover the answer.
   useEffect(() => {
-    if (isPending && isKeyboardOpen()) (document.activeElement as HTMLElement).blur();
+    if (isPending && isKeyboardOpen()) button.current!.focus({ preventScroll: true });
   }, [isPending]);
   return (
     <>
       <SubmitError error={error} className="!mt-6" />
-      <button
+      <BusyButton
+        ref={button}
         type="submit"
-        disabled={isPending || disabled}
-        className={`w-full ${error ? "!mt-4" : "!mt-8"} py-4 px-6 bg-gradient-to-r from-emerald-700 to-cyan-700 text-white rounded-2xl font-semibold text-lg hover:shadow-lg disabled:opacity-60 disabled:cursor-not-allowed`}
+        isBusy={isPending || !!disabled}
+        className={`w-full ${error ? "!mt-4" : "!mt-8"} py-4 px-6 bg-gradient-to-r from-emerald-700 to-cyan-700 text-white rounded-2xl font-semibold text-lg hover:shadow-lg aria-disabled:opacity-60 aria-disabled:cursor-not-allowed`}
       >
         {isPending ? "Please wait…" : label}
-      </button>
+      </BusyButton>
     </>
   );
 }

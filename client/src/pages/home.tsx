@@ -12,6 +12,7 @@ import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
 import { eventColor } from "@/lib/categories";
 import { doneBy } from "@/lib/chores";
 import { dueLabel, eventsDuring, eventTime, inSentence } from "@/lib/dates";
+import { BusyButton, Fleeting } from "@/lib/focus";
 import { listingPaths, type Listing } from "@/lib/listings";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
@@ -86,7 +87,7 @@ function Listings({ query, limit }: { query: "featured" | "mine"; limit: number 
   if (waiting) return waiting;
   if (listingsQuery.data!.length === 0) {
     return (
-      <Card className="glass-card">
+      <Fleeting as={Card} className="glass-card">
         <CardContent className="p-8 text-center">
           <Search size={24} className="mx-auto mb-4" style={secondaryText} aria-hidden />
           <h3 className="font-medium mb-2" style={primaryText}>No listings yet</h3>
@@ -96,7 +97,7 @@ function Listings({ query, limit }: { query: "featured" | "mine"; limit: number 
             Post Listing
           </Link>
         </CardContent>
-      </Card>
+      </Fleeting>
     );
   }
   return (
@@ -118,7 +119,7 @@ function NoHousehold({ wasRemoved }: { wasRemoved: boolean }) {
   return (
     <>
       {wasRemoved && (
-        <Card className="glass-card">
+        <Fleeting as={Card} className="glass-card">
           <CardContent className="p-6 flex items-start gap-3">
             <div className="w-10 h-10 shrink-0 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 flex items-center justify-center shadow-lg">
               <AlertCircle size={20} className="text-white" aria-hidden />
@@ -128,18 +129,17 @@ function NoHousehold({ wasRemoved }: { wasRemoved: boolean }) {
               <p className="text-sm" style={secondaryText}>
                 The admin removed you from your last household. You can join another one or look for a room below.
               </p>
-              <button
-                type="button"
+              <BusyButton
                 onClick={() => noticeMutation.mutate()}
-                disabled={noticeMutation.isPending}
+                isBusy={noticeMutation.isPending}
                 className="min-h-11 -ml-3 px-3 text-sm font-semibold"
                 style={{ color: "var(--primary)" }}
               >
                 Got it
-              </button>
+              </BusyButton>
             </div>
           </CardContent>
-        </Card>
+        </Fleeting>
       )}
 
       <section className="space-y-4">
@@ -278,7 +278,7 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
           <ViewAll href="/dashboard" what="numbers" />
         </div>
         {chores.length === 0 ? (
-          <Card className="glass-card">
+          <Fleeting as={Card} className="glass-card">
             <CardContent className="p-6 text-center">
               <h3 className="text-lg font-bold mb-2" style={primaryText}>No chores yet</h3>
               <p className="mb-6 text-sm" style={secondaryText}>Add chores and bills to see how things are going.</p>
@@ -291,7 +291,7 @@ function Overview({ household }: { household: Sent<HouseholdDetails> }) {
                 </Link>
               </div>
             </CardContent>
-          </Card>
+          </Fleeting>
         ) : (
           <ChoreNumbers chores={chores} members={household.members} />
         )}

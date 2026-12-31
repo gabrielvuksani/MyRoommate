@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useAuth } from "@/hooks/use-auth";
 import { availability } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
 import { dollars, type Listing } from "@/lib/listings";
 import { formatDisplayName } from "@/lib/nameUtils";
 import { QuickAvatar } from "./ProfileAvatar";
@@ -15,7 +16,7 @@ export default function RoommateListingCard({ listing, compact = false }: { list
   const { user } = useAuth();
   const amenities = listing.amenities ?? [];
   return (
-    <Card className="glass-card relative overflow-hidden focus-within:ring-2 focus-within:ring-[var(--primary)]">
+    <Fleeting as={Card} className="glass-card relative overflow-hidden focus-within:ring-2 focus-within:ring-[var(--primary)]">
       <CardContent className="p-0">
         <div className="relative h-48 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-blue-900/20 dark:to-indigo-900/20">
           {listing.images.length > 0 ? (
@@ -80,6 +81,6 @@ export default function RoommateListingCard({ listing, compact = false }: { list
           )}
         </div>
       </CardContent>
-    </Card>
+    </Fleeting>
   );
 }

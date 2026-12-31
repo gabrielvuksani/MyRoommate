@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/lib/ThemeProvider";
 import { AuthProvider, useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { useKeyboardOpen } from "@/hooks/use-keyboard";
+import { Fleeting, useStartAtHeading } from "@/lib/focus";
 import { LiveProvider } from "@/lib/live";
 import { queryClient } from "@/lib/queryClient";
 import { isPWA } from "@/lib/pwaUtils";
@@ -95,18 +96,20 @@ function Shell() {
   useLayoutEffect(() => {
     screen.home = home;
   }, [home]);
+  // Each page starts afresh for another person or home, so nothing typed or asked in one reaches the other.
+  const page = `${user?.id} ${home} ${location}`;
+  useStartAtHeading(waiting ? null : page);
 
   return (
     <div className={`max-w-md mx-auto min-h-screen relative ${isTyping ? "typing" : ""}`} style={{ background: "var(--background)" }}>
       {waiting ? (
-        <main className="min-h-screen flex flex-col justify-center p-6">
+        <Fleeting as="main" next={() => []} className="min-h-screen flex flex-col justify-center p-6">
           <h1 className="sr-only">myRoommate</h1>
           {waiting}
-        </main>
+        </Fleeting>
       ) : (
         <main>
-          {/* Each page starts afresh for another person or home, so nothing typed or asked in one reaches the other. */}
-          <ErrorBoundary key={`${user?.id} ${home} ${location}`}>
+          <ErrorBoundary key={page}>
             <Pages signedIn={!!user} hasHousehold={hasHousehold} />
             <Question />
           </ErrorBoundary>

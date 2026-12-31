@@ -6,6 +6,7 @@ import { useHomeTime, useNames } from "@/hooks/use-household";
 import { Card, CardContent } from "@/components/ui/card";
 import { eventColor, eventType } from "@/lib/categories";
 import { eventTime, repeatText } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
 import { Confirm } from "./confirm";
 import { QuickAvatar } from "./ProfileAvatar";
 
@@ -25,7 +26,8 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
   const guests = event.attendees ?? [];
 
   return (
-    <Card
+    <Fleeting
+      as={Card}
       className="glass-card relative overflow-hidden animate-fade-in"
       style={isExpanded ? { borderColor: "var(--primary)" } : undefined}
     >
@@ -129,7 +131,7 @@ export default function CalendarEventCard({ event, members, onDelete }: Calendar
           </div>
         )}
       </CardContent>
-    </Card>
+    </Fleeting>
   );
 }
 

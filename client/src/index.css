@@ -666,7 +666,8 @@ textarea.message-input::after {
   display: none !important;
 }
 
-label {
+/* One that is there to choose a file looks like the buttons beside it. */
+label:not(.file-pick) {
   color: var(--text-secondary) !important;
 }
 
@@ -676,14 +677,14 @@ label {
   outline-offset: 2px !important;
 }
 
+/* Except where it only marks the place: a heading, a row, or a dialog that shows something new. Nobody can press those. */
+:is(h1, h2, h3, li, [role="dialog"], [role="alertdialog"]):focus-visible {
+  outline: none !important;
+}
+
 /* Inside a card that clips what sticks out. */
 .focus-inset:focus-visible {
   outline-offset: -3px !important;
-}
-
-/* A dialog takes the focus itself when it asks something new. The ring is for what can be used inside it. */
-[role="alertdialog"]:focus-visible {
-  outline: none !important;
 }
 
 /* The box draws the ring for the field inside it. */

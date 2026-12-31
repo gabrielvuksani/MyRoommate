@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Home, Plus, Search, Users } from "lucide-react";
 import { Link } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
+import { Fleeting } from "@/lib/focus";
 import { listingPaths, type Listing } from "@/lib/listings";
 import { signInPath } from "@/lib/return-to";
 import BackButton from "@/components/back-button";
@@ -82,7 +83,7 @@ export default function Roommates() {
               {query.data!.map((listing) => <RoommateListingCard key={listing.id} listing={listing} />)}
             </div>
           ) : (
-            <Card className="glass-card">
+            <Fleeting as={Card} className="glass-card">
               <CardContent className="p-8 text-center">
                 <Users className="w-10 h-10 mx-auto mb-4" style={{ color: "var(--text-secondary)" }} aria-hidden />
                 <h2 className="text-lg font-semibold mb-2" style={{ color: "var(--text-primary)" }}>
@@ -99,7 +100,7 @@ export default function Roommates() {
                   Post Listing
                 </Link>
               </CardContent>
-            </Card>
+            </Fleeting>
           ))}
       </div>
     </div>

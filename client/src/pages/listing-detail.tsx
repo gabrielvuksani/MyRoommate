@@ -8,6 +8,7 @@ import {
 import { Link, useLocation, useParams } from "wouter";
 import { useAuth } from "@/hooks/use-auth";
 import { availability } from "@/lib/dates";
+import { BusyButton, Fleeting } from "@/lib/focus";
 import { dollars, listingPaths, refreshListings, type Listing } from "@/lib/listings";
 import { formatDisplayName } from "@/lib/nameUtils";
 import { apiRequest, nullOn } from "@/lib/queryClient";
@@ -98,7 +99,8 @@ function Details({ listing }: { listing: Listing }) {
   if (listing.distanceToCampus) place.push([ArrowRight, `${listing.distanceToCampus} to campus`]);
 
   return (
-    <>
+    // Goes when the room is taken.
+    <Fleeting next={() => []} className="space-y-6">
       <Photos listing={listing} />
 
       <Card className="glass-card">
@@ -162,10 +164,10 @@ function Details({ listing }: { listing: Listing }) {
           {user && user.id === listing.createdBy ? (
             <Confirm
               trigger={
-                <button type="button" disabled={removeMutation.isPending} className={`${bigButton} bg-red-700 disabled:opacity-60`}>
+                <BusyButton isBusy={removeMutation.isPending} className={`${bigButton} bg-red-700 aria-disabled:opacity-60`}>
                   <Trash2 className="w-5 h-5 mr-2" aria-hidden />
                   {removeMutation.isPending ? "Removing…" : "Remove listing"}
-                </button>
+                </BusyButton>
               }
               title={`Remove “${listing.title}”?`}
               description="The listing and its photos are deleted. People with the link can no longer open it."
@@ -185,7 +187,7 @@ function Details({ listing }: { listing: Listing }) {
           )}
         </CardContent>
       </Card>
-    </>
+    </Fleeting>
   );
 }
 

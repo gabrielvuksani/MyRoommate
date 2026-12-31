@@ -5,6 +5,7 @@ import { useLocation } from "wouter";
 import type { HouseholdDetails, MoveRequest, Sent } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
+import { BusyButton, Fleeting } from "@/lib/focus";
 import { movedHome } from "@/lib/home";
 import { refresh } from "@/lib/live";
 import { tellApart } from "@/lib/nameUtils";
@@ -27,7 +28,7 @@ import { Input } from "@/components/ui/input";
 const primaryText = { color: "var(--text-primary)" };
 const secondaryText = { color: "var(--text-secondary)" };
 const roundButton = "w-11 h-11 shrink-0 rounded-full flex items-center justify-center";
-const wideButton = "w-full min-h-12 px-4 text-white rounded-xl font-semibold flex items-center justify-center gap-2 disabled:opacity-60";
+const wideButton = "w-full min-h-12 px-4 text-white rounded-xl font-semibold flex items-center justify-center gap-2 aria-disabled:opacity-60";
 
 export default function Profile() {
   const { logoutMutation } = useAuth();
@@ -101,10 +102,10 @@ export default function Profile() {
         </Section>
 
         <Section>
-          <button type="button" onClick={() => logoutMutation.mutate()} disabled={logoutMutation.isPending} className={`${wideButton} bg-red-700`}>
+          <BusyButton onClick={() => logoutMutation.mutate()} isBusy={logoutMutation.isPending} className={`${wideButton} bg-red-700`}>
             <LogOut size={20} aria-hidden />
             {logoutMutation.isPending ? "Signing out…" : "Sign Out"}
-          </button>
+          </BusyButton>
           <DeleteAccount />
         </Section>
       </div>
@@ -209,9 +210,9 @@ function EditDialog({ label, title, fields, mutation }: EditDialogProps) {
             </Field>
           ))}
           <SubmitError error={mutation.error} />
-          <button type="submit" disabled={mutation.isPending || values.some((value) => !value.trim())} className={wideButton} style={{ background: "var(--primary-fill)" }}>
+          <BusyButton type="submit" isBusy={mutation.isPending || values.some((value) => !value.trim())} className={wideButton} style={{ background: "var(--primary-fill)" }}>
             {mutation.isPending ? "Saving…" : "Save Changes"}
-          </button>
+          </BusyButton>
         </form>
       </DialogContent>
     </Dialog>
@@ -255,7 +256,7 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
       setIsCopied(true);
       setTimeout(() => setIsCopied(false), 2000);
     } catch {
-      notice.show(`The code could not be copied. It is ${household.inviteCode}.`);
+      notice.show("The code could not be copied. Select it beside the button and copy it by hand.");
     }
   };
 
@@ -293,7 +294,7 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
         {members.map((member) => {
           const name = nameOf(member.userId);
           return (
-            <li key={member.id} className="flex items-center gap-3 py-3" style={row}>
+            <Fleeting as="li" key={member.id} className="flex items-center gap-3 py-3" style={row}>
               <QuickAvatar user={member.user} size="md" />
               <div className="flex-1 min-w-0">
                 <p className="font-medium break-words" style={primaryText}>
@@ -320,7 +321,7 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
                   onConfirm={() => removeMutation.mutate(member.userId)}
                 />
               )}
-            </li>
+            </Fleeting>
           );
         })}
       </ul>
@@ -328,10 +329,10 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
       <div className="space-y-3 pt-4">
         <Confirm
           trigger={
-            <button type="button" disabled={leaveMutation.isPending} className={`${wideButton} bg-orange-700`}>
+            <BusyButton isBusy={leaveMutation.isPending} className={`${wideButton} bg-orange-700`}>
               <UserMinus size={20} aria-hidden />
               {leaveMutation.isPending ? "Leaving…" : "Leave Household"}
-            </button>
+            </BusyButton>
           }
           title={`Leave “${household.name}”?`}
           description={
@@ -345,10 +346,10 @@ function HouseholdSettings({ household, userId }: { household: Sent<HouseholdDet
         {isAdmin && !isLastOne && (
           <Confirm
             trigger={
-              <button type="button" disabled={deleteMutation.isPending} className={`${wideButton} bg-red-700`}>
+              <BusyButton isBusy={deleteMutation.isPending} className={`${wideButton} bg-red-700`}>
                 <Trash2 size={20} aria-hidden />
                 {deleteMutation.isPending ? "Deleting…" : "Delete All Household Data"}
-              </button>
+              </BusyButton>
             }
             title={`Delete “${household.name}”?`}
             description="Its bills, chores, events and chat are deleted for everyone, and everyone has to find a new household. Room listings stay."

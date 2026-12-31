@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Trash2 } from "lucide-react";
 import { showMoney } from "@shared/money";
 import type { Debt } from "@shared/schema";
-import { deleteAccountKey, useAuth } from "@/hooks/use-auth";
+import { deleteAccountKey, useAuth, useDeleteAccount } from "@/hooks/use-auth";
 import { fetchHome, type HomeDetails } from "@/lib/home";
 import { tellApart } from "@/lib/nameUtils";
 import { ApiError, apiRequest, homeKey, queryClient } from "@/lib/queryClient";
@@ -20,7 +20,7 @@ const secondaryText = { color: "var(--text-secondary)" };
 const isBeingDeleted = () => queryClient.isMutating({ mutationKey: deleteAccountKey }) > 0;
 
 export function DeleteAccount() {
-  const { deleteMutation } = useAuth();
+  const deleteMutation = useDeleteAccount();
   const [isOpen, setIsOpen] = useState(false);
   return (
     <Dialog
@@ -49,7 +49,7 @@ export function DeleteAccount() {
           (event.currentTarget as HTMLElement).focus();
         }}
       >
-        <Question />
+        <Question deleteMutation={deleteMutation} />
       </DialogContent>
     </Dialog>
   );
@@ -69,8 +69,8 @@ async function lookUp(): Promise<Told> {
   return { home, debts };
 }
 
-function Question() {
-  const { user, deleteMutation } = useAuth();
+function Question({ deleteMutation }: { deleteMutation: ReturnType<typeof useDeleteAccount> }) {
+  const { user } = useAuth();
   // Looked up when it opens, and then it stays as it was read. Only the server saying that it has changed asks again.
   const toldQuery = useQuery({ queryKey: ["what-deleting-does"], queryFn: lookUp, gcTime: 0, staleTime: "static" });
   const [password, setPassword] = useState("");

@@ -1,5 +1,7 @@
-import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { AlertCircle, X } from "lucide-react";
+import { useLocation } from "wouter";
+import { Fleeting } from "@/lib/focus";
 import { notice } from "@/lib/notice";
 
 /** The one way the app says that something did not work. */
@@ -38,13 +40,18 @@ export function SubmitError({ error, className = "" }: { error: Error | null; cl
 /** Shows failed saves from anywhere in the app, once nobody is typing. See the mutation cache in lib/queryClient. */
 export function Notice() {
   const message = useSyncExternalStore(notice.subscribe, notice.get);
+  const [location] = useLocation();
+  useLayoutEffect(notice.pageChanged, [location]);
+  const before = useRef<Element | null>(null);
   if (!message) return null;
   return (
-    <div
+    <Fleeting
+      next={() => [before.current]}
+      onFocus={(event) => (before.current = event.relatedTarget)}
       className="notice pointer-events-auto fixed inset-x-4 z-[200] mx-auto max-w-[398px]"
       style={{ top: "calc(12px + env(safe-area-inset-top, 0px))" }}
     >
       <ErrorNote onDismiss={notice.clear}>{message}</ErrorNote>
-    </div>
+    </Fleeting>
   );
 }

@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { forgotPasswordSchema } from "@shared/rules";
+import { Fleeting } from "@/lib/focus";
 import { apiRequest } from "@/lib/queryClient";
 import { AuthCard, authLink, AuthSubmit } from "@/components/auth-card";
 import { Field, focusFirstProblem } from "@/components/field";
@@ -36,7 +37,7 @@ export default function ForgotPassword() {
           <p>It works once, for one hour. If nothing arrives, look in your spam folder.</p>
         </div>
       ) : (
-        <form onSubmit={handleSubmit} noValidate>
+        <Fleeting as="form" onSubmit={handleSubmit} noValidate>
           <Field label="Email Address *" error={problem}>
             {(field) => (
               <input
@@ -57,7 +58,7 @@ export default function ForgotPassword() {
             )}
           </Field>
           <AuthSubmit label="Send link" mutation={askMutation} />
-        </form>
+        </Fleeting>
       )}
       <div className="mt-6 text-center">
         <Link href="/auth" className={authLink} style={{ color: "var(--primary)" }}>Back to sign in</Link>

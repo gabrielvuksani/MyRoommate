@@ -8,6 +8,7 @@ import {
 import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
 import { useReminderProblem } from "@/hooks/use-reminder-problem";
 import { choreCategories, priorities } from "@/lib/categories";
+import { Fleeting } from "@/lib/focus";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import { homeClock } from "@/lib/time-zones";
@@ -208,7 +209,8 @@ export function AddChore() {
           {chore.subtasks.length > 0 && (
             <ul className="space-y-2">
               {chore.subtasks.map((task, index) => (
-                <li
+                <Fleeting
+                  as="li"
                   key={index}
                   className="flex items-center justify-between gap-3 pl-3 rounded-xl"
                   style={{ background: "var(--surface-secondary)", border: "1px solid var(--border)", color: "var(--text-primary)" }}
@@ -223,7 +225,7 @@ export function AddChore() {
                   >
                     Remove
                   </button>
-                </li>
+                </Fleeting>
               ))}
             </ul>
           )}

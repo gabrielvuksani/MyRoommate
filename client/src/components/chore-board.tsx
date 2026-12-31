@@ -8,6 +8,7 @@ import { useHomeTime, useNames } from "@/hooks/use-household";
 import { choreCategory } from "@/lib/categories";
 import { isLate, sortChores, type ChoreRow } from "@/lib/chores";
 import { dueLabel, repeatText, writeTime } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
 import { Confirm } from "./confirm";
 
 type Status = ChoreRow["status"];
@@ -37,7 +38,7 @@ export default function ChoreBoard({ chores, ...actions }: ChoreBoardProps) {
 
   if (chores.length === 0) {
     return (
-      <div className="text-center py-12">
+      <Fleeting className="text-center py-12">
         <CheckCircle2 size={28} className="mx-auto mb-4" style={{ color: "var(--text-secondary)" }} aria-hidden />
         <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-primary)" }}>No chores yet</h3>
         <p className="mb-6" style={{ color: "var(--text-secondary)" }}>Start tracking household tasks and responsibilities</p>
@@ -48,23 +49,26 @@ export default function ChoreBoard({ chores, ...actions }: ChoreBoardProps) {
         >
           Create a Task
         </Link>
-      </div>
+      </Fleeting>
     );
   }
+  const card = (chore: ChoreRow) => <ChoreCard key={chore.id} chore={chore} nameOf={nameOf} {...actions} />;
   return (
     <div className="space-y-3">
-      {[...open, ...done.slice(0, done.length - hidden)].map((chore) => (
-        <ChoreCard key={chore.id} chore={chore} nameOf={nameOf} {...actions} />
-      ))}
+      {/* Two lists, so a chore that is finished leaves one and the others stay as they are. In one list the browser would
+          take the focus away from cards that are only moved. */}
+      {open.map(card)}
+      {done.slice(0, done.length - hidden).map(card)}
       {hidden > 0 && (
-        <button
+        <Fleeting
+          as="button"
           type="button"
           onClick={() => setShowsAll(true)}
           className="w-full min-h-11 px-4 rounded-xl text-sm font-semibold"
           style={{ background: "var(--surface-secondary)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
         >
           Show {hidden} more finished
-        </button>
+        </Fleeting>
       )}
     </div>
   );
@@ -87,7 +91,7 @@ function ChoreCard({ chore, nameOf, onChangeStatus, onStopRepeating, onDelete }:
   const dueTime = chore.dueDate && !chore.allDay ? writeTime(chore.dueDate, zone) : null;
 
   return (
-    <div
+    <Fleeting
       className="overflow-hidden rounded-[20px]"
       style={{
         background: "var(--surface-secondary)",
@@ -238,7 +242,7 @@ function ChoreCard({ chore, nameOf, onChangeStatus, onStopRepeating, onDelete }:
           </div>
         </div>
       )}
-    </div>
+    </Fleeting>
   );
 }
 

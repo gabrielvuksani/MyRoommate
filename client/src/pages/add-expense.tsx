@@ -6,6 +6,7 @@ import { billRepeats, isDay, nextBillDate, repeatName, type Repeats } from "@sha
 import { formatCents, parseHundredths, sharesFor, showMoney, toCents, type SplitType } from "@shared/money";
 import { expenseCategories } from "@/lib/categories";
 import { writeDate } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
@@ -196,7 +197,7 @@ export default function AddExpense() {
                 </Select>
 
                 {!draft.title && titleIdeas[draft.category] && (
-                  <div className="space-y-3">
+                  <Fleeting className="space-y-3">
                     <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>Common {draft.category} expenses</p>
                     <div className="flex flex-wrap gap-2">
                       {titleIdeas[draft.category].map((title) => (
@@ -205,7 +206,7 @@ export default function AddExpense() {
                         </button>
                       ))}
                     </div>
-                  </div>
+                  </Fleeting>
                 )}
 
                 <Field label="Date" hideLabel error={problems.date}>
@@ -286,7 +287,7 @@ export default function AddExpense() {
                     const name = nameOf(member.userId);
                     const isPercent = draft.splitType === "percentage";
                     return (
-                      <li key={member.userId} className="text-sm" style={{ color: "var(--text-primary)" }}>
+                      <Fleeting as="li" key={member.userId} className="text-sm" style={{ color: "var(--text-primary)" }}>
                         {draft.splitType === "equal" ? (
                           <div className="flex justify-between gap-3 font-medium">
                             <span className="min-w-0 break-words">{name}</span>
@@ -326,7 +327,7 @@ export default function AddExpense() {
                             )}
                           </Field>
                         )}
-                      </li>
+                      </Fleeting>
                     );
                   })}
                 </ul>

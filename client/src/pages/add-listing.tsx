@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ComponentProps } from "react";
+import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Calendar, Camera, GraduationCap, Heart, Home, Mail, MapPin, Users, X } from "lucide-react";
 import { useLocation } from "wouter";
@@ -6,6 +6,7 @@ import { dayOf } from "@shared/dates";
 import { MAX_LISTING_PHOTOS, typedListingSchema } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
 import { deviceZone } from "@/lib/dates";
+import { goTo } from "@/lib/focus";
 import { listingPaths, refreshListings } from "@/lib/listings";
 import { apiRequest } from "@/lib/queryClient";
 import { shrinkPhoto } from "@/lib/shrink-photo";
@@ -42,7 +43,7 @@ export default function AddListing() {
   const user = useAuth().user!;
   const [headerScrolled, setHeaderScrolled] = useState(false);
   const [triedToSave, setTriedToSave] = useState(false);
-  const [photos, setPhotos] = useState<Blob[]>([]);
+  const [photos, setPhotos] = useState<{ blob: Blob; preview: string }[]>([]);
   const [photoProblem, setPhotoProblem] = useState("");
   const [isShrinking, setIsShrinking] = useState(false);
   const [form, setForm] = useState({
@@ -81,7 +82,7 @@ export default function AddListing() {
     mutationFn: () => {
       const body = new FormData();
       body.append("listing", JSON.stringify(request));
-      photos.forEach((photo) => body.append("photos", photo, "photo.jpg"));
+      photos.forEach(({ blob }) => body.append("photos", blob, "photo.jpg"));
       return apiRequest("POST", listingPaths.all, body);
     },
     onSuccess: () => void refreshListings(),
@@ -99,8 +100,8 @@ export default function AddListing() {
     // One at a time: a phone can run out of memory opening ten large photos at once.
     for (const file of files.slice(0, room)) {
       try {
-        const photo = await shrinkPhoto(file);
-        setPhotos((current) => [...current, photo]);
+        const blob = await shrinkPhoto(file);
+        setPhotos((current) => [...current, { blob, preview: URL.createObjectURL(blob) }]);
       } catch (error) {
         found.push((error as Error).message);
       }
@@ -108,8 +109,13 @@ export default function AddListing() {
     setIsShrinking(false);
     setPhotoProblem(found.join(" "));
   };
-  const previews = useMemo(() => photos.map((photo) => URL.createObjectURL(photo)), [photos]);
-  useEffect(() => () => previews.forEach((preview) => URL.revokeObjectURL(preview)), [previews]);
+  const removePhoto = (preview: string) => {
+    URL.revokeObjectURL(preview);
+    setPhotos((current) => current.filter((photo) => photo.preview !== preview));
+  };
+  const kept = useRef(photos);
+  kept.current = photos;
+  useEffect(() => () => kept.current.forEach(({ preview }) => URL.revokeObjectURL(preview)), []);
 
   const text = (field: FormField, label: string, more: ComponentProps<"input"> = {}) => (
     // A wrong amount shows straight away, the rest after the first try to save.
@@ -186,12 +192,13 @@ export default function AddListing() {
                     type="file"
                     accept="image/*"
                     multiple
-                    disabled={isShrinking}
+                    aria-disabled={isShrinking} // switched off, it would lose the focus
+                    onClick={(event) => isShrinking && event.preventDefault()}
                     className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                     onChange={(event) => {
                       const files = Array.from(event.target.files ?? []);
                       event.target.value = "";
-                      void addPhotos(files);
+                      if (!isShrinking) void addPhotos(files); // also those that are dropped on it
                     }}
                   />
                   <Camera className="w-6 h-6" aria-hidden />
@@ -199,15 +206,18 @@ export default function AddListing() {
                     {isShrinking ? "Getting photos ready…" : `Add photos (${photos.length} of ${MAX_LISTING_PHOTOS})`}
                   </span>
                 </div>
-                {previews.length > 0 && (
+                {photos.length > 0 && (
                   <ul className="mt-3 grid grid-cols-2 gap-3">
-                    {previews.map((preview, index) => (
+                    {photos.map(({ preview }, index) => (
                       <li key={preview} className="relative">
                         <img src={preview} alt={`Photo ${index + 1}`} className="w-full h-28 object-cover rounded-lg" />
                         <button
                           type="button"
                           aria-label={`Remove photo ${index + 1}`}
-                          onClick={() => setPhotos(photos.filter((_, i) => i !== index))}
+                          onClick={() => {
+                            removePhoto(preview);
+                            goTo(document.getElementById(props.id));
+                          }}
                           className="absolute top-0 right-0 w-11 h-11 flex items-center justify-center"
                         >
                           <span className="w-7 h-7 flex items-center justify-center rounded-full bg-red-700 text-white">

@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { expenseCategory } from "@/lib/categories";
 import { useHomeTime } from "@/hooks/use-household";
 import { pastLabel, repeatText, writeDate } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
 import { Confirm } from "./confirm";
 
 interface ExpenseCardProps {
@@ -34,7 +35,7 @@ export default function ExpenseCard({ expense, nameOf, onSettle, onStopRepeating
   const { owedToYouCents, youOweCents } = totalsFor([expense], user!.id);
 
   return (
-    <Card className="glass-card relative overflow-hidden">
+    <Fleeting as={Card} className="glass-card relative overflow-hidden">
       {percentSettled > 0 && !settled && (
         <div className="absolute top-0 left-0 w-full h-0.5 bg-gray-200 dark:bg-gray-700">
           <div className="h-full bg-green-500" style={{ width: `${percentSettled}%` }} />
@@ -227,6 +228,6 @@ export default function ExpenseCard({ expense, nameOf, onSettle, onStopRepeating
           </div>
         )}
       </CardContent>
-    </Card>
+    </Fleeting>
   );
 }

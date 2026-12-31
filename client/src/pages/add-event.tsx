@@ -10,6 +10,7 @@ import {
 import { useHomeTime, useHousehold, useNames } from "@/hooks/use-household";
 import { useReminderProblem } from "@/hooks/use-reminder-problem";
 import { eventColors, eventType, eventTypes } from "@/lib/categories";
+import { Fleeting } from "@/lib/focus";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import { homeClock } from "@/lib/time-zones";
@@ -229,7 +230,8 @@ export function AddEvent() {
               const isGoing = userId in event.guests;
               const hasLeft = !livesHere.has(userId);
               return (
-                <label
+                <Fleeting
+                  as="label"
                   key={userId}
                   className="flex items-center space-x-3 p-3 rounded-xl cursor-pointer"
                   style={{ background: "var(--surface-secondary)", border: `1px solid ${hasLeft ? "var(--negative)" : isGoing ? "var(--primary)" : "var(--border-strong)"}` }}
@@ -247,7 +249,7 @@ export function AddEvent() {
                     {name}
                     {hasLeft && " (moved out)"}
                   </span>
-                </label>
+                </Fleeting>
               );
             })}
             {someoneLeft && <FieldError id="guest-left">Untick whoever has moved out to save this</FieldError>}

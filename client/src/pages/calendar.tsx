@@ -6,6 +6,7 @@ import type { CalendarEventDetails, Sent } from "@shared/schema";
 import { addDays, daysBetween } from "@shared/dates";
 import { useHomeTime, useHousehold } from "@/hooks/use-household";
 import { eventsDuring, writeDay } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import CalendarEventCard from "@/components/calendar-event-card";
@@ -133,18 +134,19 @@ export default function Calendar() {
                     {selected === today ? "Today" : writeDay(selected, { weekday: "long", month: "short", day: "numeric" })}
                   </h2>
                   {selectedEvents.length > 0 && (
-                    <Link
+                    <Fleeting
+                      as={Link}
                       href={addPath}
                       className="shrink-0 min-h-11 px-4 flex items-center rounded-xl font-semibold text-white btn-animated"
                       style={{ background: "var(--primary-fill)" }}
                     >
                       Add Event
-                    </Link>
+                    </Fleeting>
                   )}
                 </div>
 
                 {selectedEvents.length === 0 ? (
-                  <div className="text-center py-8">
+                  <Fleeting className="text-center py-8">
                     <CalendarIcon size={28} className="mx-auto mb-4" style={{ color: "var(--text-secondary)" }} aria-hidden />
                     <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-primary)" }}>No events scheduled</h3>
                     <p className="mb-6" style={{ color: "var(--text-secondary)" }}>This day is completely free</p>
@@ -155,7 +157,7 @@ export default function Calendar() {
                     >
                       Create an Event
                     </Link>
-                  </div>
+                  </Fleeting>
                 ) : (
                   <div className="space-y-4">
                     {selectedEvents.map((event) => (

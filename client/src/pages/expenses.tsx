@@ -4,6 +4,7 @@ import { DollarSign, Plus } from "lucide-react";
 import { useLocation } from "wouter";
 import type { DeleteExpenseRequest, ExpenseDetails, Sent } from "@shared/schema";
 import { isSettled, totalsFor } from "@shared/money";
+import { Fleeting } from "@/lib/focus";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import { Amount } from "@/components/amount";
@@ -119,7 +120,7 @@ export default function Expenses() {
             />
 
             {lists[activeTab].length === 0 ? (
-              <Card className="glass-card">
+              <Fleeting as={Card} className="glass-card">
                 <CardContent className="p-8 text-center">
                   <DollarSign size={32} className="mx-auto mb-4" style={{ color: "var(--text-secondary)" }} aria-hidden />
                   <h2 className="text-lg font-semibold mb-2" style={{ color: "var(--text-primary)" }}>
@@ -142,7 +143,7 @@ export default function Expenses() {
                     </button>
                   )}
                 </CardContent>
-              </Card>
+              </Fleeting>
             ) : (
               <div className="space-y-4">
                 {lists[activeTab].map((expense) => (

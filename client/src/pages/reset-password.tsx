@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { newPassword } from "@shared/rules";
-import { useAuth } from "@/hooks/use-auth";
+import { usePasswordReset } from "@/hooks/use-auth";
 import { AuthCard, authLink, AuthSubmit, PasswordInput, passwordStyle } from "@/components/auth-card";
 import { Field, focusFirstProblem } from "@/components/field";
 
@@ -9,7 +9,7 @@ import { Field, focusFirstProblem } from "@/components/field";
 const readToken = () => window.location.hash.slice(1);
 
 export default function ResetPassword() {
-  const { resetMutation } = useAuth();
+  const resetMutation = usePasswordReset();
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState("");
   const [hasToken, setHasToken] = useState(() => readToken() !== "");

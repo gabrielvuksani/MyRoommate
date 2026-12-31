@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { CloudOff } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
+import { Fleeting } from "@/lib/focus";
 
 export function Loading() {
   return (
@@ -14,7 +15,7 @@ export function Loading() {
 
 export function LoadFailed({ what, error, onRetry }: { what: string; error: Error | null; onRetry: () => void }) {
   return (
-    <Card className="glass-card" role="alert">
+    <Fleeting as={Card} className="glass-card" role="alert">
       <CardContent className="p-8 text-center">
         <CloudOff size={32} className="mx-auto mb-4" style={{ color: "var(--text-secondary)" }} aria-hidden />
         <h2 className="text-lg font-semibold mb-2" style={{ color: "var(--text-primary)" }}>
@@ -31,7 +32,7 @@ export function LoadFailed({ what, error, onRetry }: { what: string; error: Erro
           Try again
         </button>
       </CardContent>
-    </Card>
+    </Fleeting>
   );
 }
 

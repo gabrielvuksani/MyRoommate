@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Edit3 } from "lucide-react";
 import { deviceZone } from "@/lib/dates";
+import { BusyButton } from "@/lib/focus";
 import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
 import { findZones, timeIn, zoneChoice, zoneChoices } from "@/lib/time-zones";
@@ -50,27 +51,25 @@ export function TimeZoneDialog({ zone, className }: { zone: string; className: s
           </DialogHeader>
           <SubmitError error={changeMutation.error} className="mt-4" />
           <div className="mt-6 flex gap-3">
-            <button
-              type="button"
+            <BusyButton
               onClick={() => {
                 setChosen(null);
                 changeMutation.reset();
               }}
-              disabled={changeMutation.isPending}
-              className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold disabled:opacity-60"
+              isBusy={changeMutation.isPending}
+              className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold aria-disabled:opacity-60"
               style={{ background: "var(--surface-secondary)", ...primaryText, border: "1px solid var(--border-strong)" }}
             >
               Back
-            </button>
-            <button
-              type="button"
+            </BusyButton>
+            <BusyButton
               onClick={() => changeMutation.mutate(chosen)}
-              disabled={changeMutation.isPending}
-              className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold text-white disabled:opacity-60"
+              isBusy={changeMutation.isPending}
+              className="flex-1 min-h-12 rounded-xl px-4 py-2 font-semibold text-white aria-disabled:opacity-60"
               style={{ background: "var(--primary-fill)" }}
             >
               {changeMutation.isPending ? "Changing…" : "Change"}
-            </button>
+            </BusyButton>
           </div>
         </DialogContent>
       ) : (

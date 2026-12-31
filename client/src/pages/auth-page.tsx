@@ -2,7 +2,7 @@ import { useEffect, useState, type ComponentProps, type FormEvent } from "react"
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { loginSchema, registerSchema } from "@shared/rules";
-import { useAuth } from "@/hooks/use-auth";
+import { useLogin, useRegister } from "@/hooks/use-auth";
 import { shrinkAvatar } from "@/lib/avatars";
 import { AuthCard, authLink, AuthSubmit, PasswordInput, passwordStyle } from "@/components/auth-card";
 import { Field, focusFirstProblem } from "@/components/field";
@@ -20,7 +20,7 @@ const labels: Partial<Record<FormField, string>> = {
 };
 
 export default function AuthPage() {
-  const { loginMutation, registerMutation } = useAuth();
+  const [loginMutation, registerMutation] = [useLogin(), useRegister()];
   const [isLogin, setIsLogin] = useState(true);
   const [form, setForm] = useState(emptyForm);
   const [photo, setPhoto] = useState<Blob | null>(null);

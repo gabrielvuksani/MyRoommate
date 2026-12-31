@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Camera, Palette, Upload, X } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { BusyButton, Fleeting } from "@/lib/focus";
 import { getProfileInitials } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
 import { avatarColor, shrinkAvatar, uploadAvatar, useCanUploadAvatar } from "@/lib/avatars";
@@ -69,34 +70,31 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
 
   const isOpen = menu !== "closed";
   const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!isOpen) return;
-    // The question about removing the photo is not in the menu, and belongs to it.
+    // While it asks about removing the photo, every press belongs to that question.
     const handlePress = ({ target }: PointerEvent) => {
-      if (!box.current!.contains(target as Node) && !(target as Element).closest("[role=alertdialog]")) setMenu("closed");
+      if (!box.current!.contains(target as Node) && !document.querySelector("[role=alertdialog]")) setMenu("closed");
+    };
+    // Wherever the focus is: Safari gives none to a button that is clicked. That question takes the key for itself.
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented) setMenu("closed");
     };
     document.addEventListener("pointerdown", handlePress);
-    return () => document.removeEventListener("pointerdown", handlePress);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("pointerdown", handlePress);
+      document.removeEventListener("keydown", handleKey);
+    };
   }, [isOpen]);
 
   return (
-    <div
-      ref={box}
-      className="relative inline-block"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape" || !isOpen) return;
-        setMenu("closed");
-        button.current!.focus();
-      }}
-    >
+    <div ref={box} className="relative inline-block">
       <QuickAvatar user={user} size="xl" className="rounded-3xl" />
-      <button
-        ref={button}
-        type="button"
+      <BusyButton
         aria-label={hasPhotoOptions ? "Change photo or color" : "Change color"}
         aria-expanded={isOpen}
-        disabled={change.isPending}
+        isBusy={change.isPending}
         onClick={() => setMenu(isOpen ? "closed" : hasPhotoOptions ? "options" : "colors")}
         className="absolute -bottom-3 -right-3 w-11 h-11 flex items-center justify-center rounded-full"
       >
@@ -107,10 +105,10 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
             <ButtonIcon size={14} aria-hidden />
           )}
         </span>
-      </button>
+      </BusyButton>
 
       {isOpen && (
-        <div
+        <Fleeting
           className="absolute top-full left-0 mt-3 rounded-2xl shadow-lg p-3 z-50 min-w-56 space-y-2"
           style={{ background: "var(--popover-surface)", border: "1px solid var(--border-strong)" }}
         >
@@ -152,9 +150,9 @@ export function ProfileAvatar({ user }: { user: AvatarUser }) {
               </button>
             </>
           ) : (
-            <ProfileColorPicker selectedColor={user.profileColor} onColorChange={(color) => change.mutate({ color })} />
+            <ProfileColorPicker autoFocus={hasPhotoOptions} selectedColor={user.profileColor} onColorChange={(color) => change.mutate({ color })} />
           )}
-        </div>
+        </Fleeting>
       )}
     </div>
   );

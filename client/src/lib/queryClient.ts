@@ -66,22 +66,29 @@ export const askHome = (): Promise<void> =>
   (asking ??= queryClient.refetchQueries({ queryKey: homeKey }).finally(() => (asking = undefined)));
 
 /** Something on the screen is not true any more, so all of it is looked up again. */
-async function catchUp(reason: string) {
+async function catchUp(reason: string, isTheirs: () => boolean) {
   const before = screen.home;
   await queryClient.invalidateQueries();
   // They live somewhere else now. The pages started afresh, so whoever asked is not there to say why.
   const home = queryClient.getQueryData<{ id: string } | null>(homeKey);
-  if ((home?.id ?? null) !== before) notice.show(reason);
+  if ((home?.id ?? null) !== before && isTheirs()) notice.show(reason);
 }
 
+/** Who was there when each change began. */
+const begunBy = new WeakMap<object, number>();
+const isTheirs = (mutation: object) => begunBy.get(mutation) === notice.person();
+
 export const queryClient = new QueryClient({
-  // A save that fails always says so. Forms that show the message themselves set meta.inline.
+  // A save that fails always says so, to whoever began it. Forms that show the message themselves set meta.inline.
   mutationCache: new MutationCache({
+    onMutate: (_variables, mutation) => void begunBy.set(mutation, notice.person()),
     onError: (error, _variables, _result, mutation) => {
-      if (!mutation.meta?.inline) notice.show(error.message);
-      if (error instanceof ApiError && error.status === 409) void catchUp(error.message);
+      const { meta } = mutation;
+      if (!isTheirs(mutation)) return;
+      if (!meta?.inline) notice.show(meta?.about ? `${meta.about} ${error.message}` : error.message);
+      if (error instanceof ApiError && error.status === 409) void catchUp(error.message, () => isTheirs(mutation));
     },
-    onSuccess: () => notice.clear(),
+    onSuccess: (_data, _variables, _result, mutation) => void (isTheirs(mutation) && notice.clear()),
   }),
   defaultOptions: {
     queries: {

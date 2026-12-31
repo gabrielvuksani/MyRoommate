@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import type { PushKind } from "@shared/rules";
+import { BusyButton, Fleeting } from "@/lib/focus";
 import { canNotify, chooseKinds, savedChoice, sendTest, turnOff, turnOn, type NotificationChoice } from "@/lib/notifications";
 import { waitingFor } from "@/components/load-state";
 import { Switch } from "@/components/ui/switch";
@@ -30,11 +31,12 @@ export function NotificationSettings({ userId }: { userId: string }) {
   }, []);
 
   const changeMutation = useMutation({
-    mutationFn: (change: () => Promise<NotificationChoice>) => change(),
+    mutationFn: (next: () => Promise<NotificationChoice>) => next(),
     onSuccess: setChoice,
     onSettled: checkPermission,
   });
   const testMutation = useMutation({ mutationFn: sendTest });
+  const change = (next: () => Promise<NotificationChoice>) => changeMutation.isPending || changeMutation.mutate(next);
 
   if (!canNotify()) {
     return <p style={secondaryText}>This browser cannot get notifications. On an iPhone or iPad, add the app to your Home Screen and open it from there.</p>;
@@ -48,7 +50,8 @@ export function NotificationSettings({ userId }: { userId: string }) {
 
   const isOn = choice.on && permission === "granted";
   return (
-    <div className="space-y-2">
+    // Goes when the browser is told to block them.
+    <Fleeting className="space-y-2">
       <label className="min-h-11 flex items-center justify-between gap-4 cursor-pointer">
         <span>
           <span className="block font-medium" style={primaryText}>Notifications on this device</span>
@@ -56,13 +59,13 @@ export function NotificationSettings({ userId }: { userId: string }) {
         </span>
         <Switch
           checked={isOn}
-          disabled={changeMutation.isPending}
-          onCheckedChange={(on) => changeMutation.mutate(() => (on ? turnOn(userId) : turnOff(userId)))}
+          aria-disabled={changeMutation.isPending}
+          onCheckedChange={(on) => change(() => (on ? turnOn(userId) : turnOff(userId)))}
         />
       </label>
 
       {isOn && (
-        <>
+        <Fleeting className="space-y-2">
           <div className="pt-2 border-t" style={{ borderColor: "var(--border-strong)" }}>
             {kinds.map(({ kind, name, text }) => (
               <label key={kind} className="min-h-14 flex items-center justify-between gap-4 cursor-pointer">
@@ -72,9 +75,9 @@ export function NotificationSettings({ userId }: { userId: string }) {
                 </span>
                 <Switch
                   checked={choice.kinds.includes(kind)}
-                  disabled={changeMutation.isPending}
+                  aria-disabled={changeMutation.isPending}
                   onCheckedChange={(wanted) =>
-                    changeMutation.mutate(() =>
+                    change(() =>
                       chooseKinds(userId, wanted ? [...choice.kinds, kind] : choice.kinds.filter((other) => other !== kind)),
                     )
                   }
@@ -82,22 +85,21 @@ export function NotificationSettings({ userId }: { userId: string }) {
               </label>
             ))}
           </div>
-          <button
-            type="button"
+          <BusyButton
             onClick={() => testMutation.mutate()}
-            disabled={testMutation.isPending}
-            className="w-full min-h-12 bg-purple-600 text-white rounded-xl font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+            isBusy={testMutation.isPending}
+            className="w-full min-h-12 bg-purple-600 text-white rounded-xl font-semibold flex items-center justify-center gap-2 aria-disabled:opacity-60"
           >
             <Bell size={20} aria-hidden />
             {testMutation.isPending ? "Sending…" : "Test Notifications"}
-          </button>
+          </BusyButton>
           {testMutation.isSuccess && (
             <p role="status" className="text-sm" style={secondaryText}>
               The test is on its way. If nothing shows up, check that your device allows notifications from this browser.
             </p>
           )}
-        </>
+        </Fleeting>
       )}
-    </div>
+    </Fleeting>
   );
 }

@@ -6,6 +6,7 @@ import type { MoveRequest } from "@shared/schema";
 import { useAuth } from "@/hooks/use-auth";
 import { useHousehold } from "@/hooks/use-household";
 import { deviceZone } from "@/lib/dates";
+import { BusyButton, useStartAtHeading } from "@/lib/focus";
 import { movedHome } from "@/lib/home";
 import { formatShortName } from "@/lib/nameUtils";
 import { apiRequest } from "@/lib/queryClient";
@@ -32,7 +33,7 @@ const paths = [
 ] as const;
 
 const mainButton =
-  "flex-1 h-12 px-4 flex items-center justify-center text-white font-semibold rounded-2xl shadow-lg disabled:opacity-50 disabled:cursor-not-allowed";
+  "flex-1 h-12 px-4 flex items-center justify-center text-white font-semibold rounded-2xl shadow-lg disabled:opacity-50 disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:cursor-not-allowed";
 const green = "bg-gradient-to-r from-emerald-700 to-cyan-700 shadow-emerald-500/25";
 
 export default function Onboarding() {
@@ -48,6 +49,7 @@ export default function Onboarding() {
   useEffect(() => {
     window.scrollTo(0, 0);
   }, [step]);
+  useStartAtHeading(step);
 
   const moveMutation = useMutation({
     mutationFn: (told: MoveRequest) =>
@@ -66,9 +68,9 @@ export default function Onboarding() {
   };
 
   const finish = (go?: () => void) => (
-    <button type="button" onClick={go} disabled={moveMutation.isPending} className={`${mainButton} ${green}`}>
+    <BusyButton onClick={go} isBusy={moveMutation.isPending} className={`${mainButton} ${green}`}>
       {moveMutation.isPending ? "Setting up…" : path === "create" ? "Create Household" : "Join Household"}
-    </button>
+    </BusyButton>
   );
   const back = (
     <button
@@ -178,9 +180,8 @@ export default function Onboarding() {
                           autoComplete="off"
                           autoCapitalize="characters"
                           spellCheck={false}
-                          maxLength={8}
                           value={inviteCode}
-                          onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                          onChange={(e) => setInviteCode(e.target.value.replace(/\s/g, "").slice(0, 8).toUpperCase())} // also one that was copied with a space
                           className="h-14 rounded-xl text-center tracking-wider font-mono text-lg"
                         />
                       )}
