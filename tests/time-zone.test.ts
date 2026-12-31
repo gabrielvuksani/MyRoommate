@@ -9,7 +9,7 @@ import { momentAt, occurrences, wallTime } from "../shared/dates";
 import { pushSubscriptions, reminders } from "../shared/schema";
 import { addDevice, allSent, bill, connect, countFromHere, moveIn, newAddress, signUp, startApp, ZONE, type Person } from "./helpers";
 
-const [VANCOUVER, LONDON, AUCKLAND] = ["America/Vancouver", "Europe/London", "Pacific/Auckland"];
+const [LOS_ANGELES, LONDON, AUCKLAND] = ["America/Los_Angeles", "Europe/London", "Pacific/Auckland"];
 
 let server: Server;
 let url: string;
@@ -110,12 +110,12 @@ describe("changing the time zone at home", () => {
     });
     const before = await clocks();
     expect(before.events).toContainEqual(["2027-03-20", "2027-03-20 19:00", "2027-03-20 21:30"]);
-    for (const zone of [LONDON, AUCKLAND, VANCOUVER]) {
+    for (const zone of [LONDON, AUCKLAND, LOS_ANGELES]) {
       await change(zone).expect(200);
       expect(await clocks(), zone).toEqual(before);
     }
     const summer = (await get("calendar")).find((event: any) => event.title === "2027-07-01");
-    expect(summer.startDate).toBe("2027-07-02T02:00:00.000Z"); // 7 PM in Vancouver
+    expect(summer.startDate).toBe("2027-07-02T02:00:00.000Z"); // 7 PM in Los Angeles
   });
 
   it("leaves alone when things happened, so a finished chore can still be reopened", async () => {
@@ -154,7 +154,7 @@ describe("changing the time zone at home", () => {
   });
 
   it("keeps the time someone typed just before it changed", async () => {
-    await change(VANCOUVER).expect(200);
+    await change(LOS_ANGELES).expect(200);
     // Their screen still showed Toronto when they saved these.
     const event = await addEvent({ endDate: at("2027-01-06", "21:00"), timeZone: ZONE });
     expect([await shows(event.startDate), await shows(event.endDate)]).toEqual(["2027-01-06 19:00", "2027-01-06 21:00"]);
@@ -194,18 +194,18 @@ describe("what repeats, after the time zone changed", () => {
     const draft = bill(ana.id, { [ben.id]: 5 }, { date: "2027-01-05", repeats: "weekly" });
     await ana.agent.post("/api/expenses").send(draft).expect(200);
     const dates = async () => (await get("expenses")).map((one: any) => one.date).sort();
-    // It is 9:30 in Toronto, and 6:30 in Vancouver.
+    // It is 9:30 in Toronto, and 6:30 in Los Angeles.
     const now = at("2027-01-12", "09:30");
-    await change(VANCOUVER).expect(200);
+    await change(LOS_ANGELES).expect(200);
     await tick(() => now);
     expect(await dates()).toEqual(["2027-01-05"]);
     await change(ZONE).expect(200);
     await tick(() => now);
     expect(await dates()).toEqual(["2027-01-05", "2027-01-12"]);
     // Now it is that morning all over again, further west.
-    await change(VANCOUVER).expect(200);
+    await change(LOS_ANGELES).expect(200);
     await tick(() => now);
-    await tick(() => at("2027-01-12", "09:00", VANCOUVER));
+    await tick(() => at("2027-01-12", "09:00", LOS_ANGELES));
     expect(await dates()).toEqual(["2027-01-05", "2027-01-12"]);
     // And the next one is already due in Auckland.
     await change(AUCKLAND).expect(200);
@@ -218,11 +218,11 @@ describe("reminders, after the time zone changed", () => {
   it("come at the new moment", async () => {
     await addChore({ reminder: "1hour" });
     await addEvent({ reminder: "15min" });
-    await change(VANCOUVER).expect(200);
+    await change(LOS_ANGELES).expect(200);
     await tick(() => at("2027-01-06", "18:59")); // when Toronto would have had both
     expect(sent()).toEqual([]);
-    await expectAt(at("2027-01-06", "17:00", VANCOUVER), ["Bins"]);
-    await expectAt(at("2027-01-06", "18:45", VANCOUVER), ["Dinner"]);
+    await expectAt(at("2027-01-06", "17:00", LOS_ANGELES), ["Bins"]);
+    await expectAt(at("2027-01-06", "18:45", LOS_ANGELES), ["Dinner"]);
   });
 
   it("are dropped when that moment has passed there, even if it has not started yet", async () => {
@@ -246,17 +246,17 @@ describe("reminders, after the time zone changed", () => {
   it("count from 9 in the morning there when there is only a day", async () => {
     await addChore({ dueDate: at("2027-01-07", "23:59"), allDay: true, reminder: "1hour" });
     await addEvent({ startDate: at("2027-01-07", "00:00"), endDate: at("2027-01-07", "23:59"), allDay: true, reminder: "15min" });
-    await change(VANCOUVER).expect(200);
-    await expectAt(at("2027-01-07", "08:00", VANCOUVER), ["Bins"]);
-    await expectAt(at("2027-01-07", "08:45", VANCOUVER), ["Dinner"]);
+    await change(LOS_ANGELES).expect(200);
+    await expectAt(at("2027-01-07", "08:00", LOS_ANGELES), ["Bins"]);
+    await expectAt(at("2027-01-07", "08:45", LOS_ANGELES), ["Dinner"]);
   });
 
   it("do not come back for a chore that is done", async () => {
     const { id } = await addChore({ reminder: "1hour" });
     await ben.agent.patch(`/api/chores/${id}`).send({ status: "done" }).expect(200);
     await allSent();
-    await change(VANCOUVER).expect(200);
-    await ben.agent.patch(`/api/chores/${id}`).send({ dueDate: at("2027-01-08", "18:00", VANCOUVER) }).expect(200);
+    await change(LOS_ANGELES).expect(200);
+    await ben.agent.patch(`/api/chores/${id}`).send({ dueDate: at("2027-01-08", "18:00", LOS_ANGELES) }).expect(200);
     expect(await db.select().from(reminders)).toEqual([]);
   });
 
@@ -265,9 +265,9 @@ describe("reminders, after the time zone changed", () => {
     itIsNow(at("2027-01-05", "12:30"));
     const [{ id }] = await storage.dueReminders(new Date());
     const inHand = await storage.takeReminder(id, new Date());
-    await change(VANCOUVER).expect(200);
+    await change(LOS_ANGELES).expect(200);
     await storage.finishReminder(inHand!, { to: [], tryAgain: false }, new Date());
-    await expectAt(at("2027-01-05", "12:30", VANCOUVER), ["Dinner"]);
-    await expectAt(at("2027-01-06", "12:30", VANCOUVER), ["Dinner"]);
+    await expectAt(at("2027-01-05", "12:30", LOS_ANGELES), ["Dinner"]);
+    await expectAt(at("2027-01-06", "12:30", LOS_ANGELES), ["Dinner"]);
   });
 });

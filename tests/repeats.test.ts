@@ -257,9 +257,9 @@ describe("a bill that is due when people move", () => {
   it("goes by the old clock when the time zone changes", async () => {
     itIsNow("2027-01-24");
     await addBill({ [ben.id]: 5 }, due);
-    // Half past nine in Toronto, and half past six in Vancouver.
+    // Half past nine in Toronto, and half past six in Los Angeles.
     itIsNow("2027-01-31", "09:30");
-    await ana.agent.patch("/api/households/current/time-zone").send({ timeZone: "America/Vancouver" }).expect(200);
+    await ana.agent.patch("/api/households/current/time-zone").send({ timeZone: "America/Los_Angeles" }).expect(200);
     expect(await dates()).toEqual(["2027-01-24", "2027-01-31"]);
     await tick();
     expect(await dates()).toHaveLength(2);
@@ -274,7 +274,7 @@ describe("a bill that is due when people move", () => {
       [ben, "post", "households/leave", { isLastOne: false }],
       [ben, "delete", "user", { isLastOne: false, password: "correct-horse", debts: await debtsOf(ben) }],
       [ana, "delete", `households/members/${ben.id}`, {}],
-      [ana, "patch", "households/current/time-zone", { timeZone: "America/Vancouver" }],
+      [ana, "patch", "households/current/time-zone", { timeZone: "America/Los_Angeles" }],
     ];
     for (const [person, method, path, body] of changes) {
       const spy = vi.spyOn(storage, "dueBills").mockRejectedValueOnce(new Error("no database"));

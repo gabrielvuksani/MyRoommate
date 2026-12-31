@@ -466,7 +466,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     expect((await ana.agent.get("/api/households/current")).body.name).toBe("Maple Street");
   });
 
-  const VANCOUVER = "America/Vancouver";
+  const LOS_ANGELES = "America/Los_Angeles";
   const changeZone = (timeZone: string) => ana.agent.patch("/api/households/current/time-zone").set("X-Forwarded-For", newAddress()).send({ timeZone }).then((res) => res.status);
 
   it("the time zone waits for what is being saved, and what comes after it waits too", async () => {
@@ -493,7 +493,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
     const before = await db.transaction(async (tx) => {
       await tx.select().from(households).where(eq(households.id, household.id)).for("key share");
       await tx.insert(chores).values({ householdId: household.id, title: "Halfway", dueDate: seven(ZONE), reminder: "1hour" });
-      const request = change(VANCOUVER);
+      const request = change(LOS_ANGELES);
       await untilStuck(1);
       // The change has not begun, so someone else can still save by the old clock too.
       expect(await addEvent("Before", ZONE)).toBe(200);
@@ -501,14 +501,14 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
       return { request };
     });
     expect(await before.request).toBe(200);
-    await allAtSeven(VANCOUVER, ["Before"]);
+    await allAtSeven(LOS_ANGELES, ["Before"]);
 
     // The next change is halfway itself, held up by that chore. What is saved now was typed by the old clock.
     const after = await db.transaction(async (tx) => {
       await tx.select().from(chores).where(eq(chores.householdId, household.id)).for("update");
       const request = change("Europe/London");
       await untilStuck(1);
-      const event = addEvent("After", VANCOUVER);
+      const event = addEvent("After", LOS_ANGELES);
       await untilStuck(2);
       expect(changed).toBe(false);
       return { all: Promise.all([request, event]) };
@@ -520,7 +520,7 @@ describe.skipIf(!process.env.TEST_DATABASE_URL)("at the same moment", () => {
 
   it("the timer, the time zone and people saving at once keep one of everything", async () => {
     // Six in the evening at home, two days from now, so every reminder is still ahead when it starts.
-    const [day, zones] = [addDays(today, 2), [VANCOUVER, "Europe/London", ZONE]];
+    const [day, zones] = [addDays(today, 2), [LOS_ANGELES, "Europe/London", ZONE]];
     for (let round = 0; round < 9; round++) {
       await moveIn(ana, ben);
       await addDevice(ben);

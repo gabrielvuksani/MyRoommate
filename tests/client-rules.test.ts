@@ -59,7 +59,7 @@ describe("whose clock a time is on", () => {
   it("is only said when a clock here shows something else", () => {
     const [winter, summer] = [new Date("2027-01-05T00:00:00Z"), new Date("2027-07-05T00:00:00Z")];
     const note = (device: string, moment = winter, home = "America/Toronto") => ((process.env.TZ = device), homeClock(home, moment));
-    expect([note("America/Vancouver"), note("Europe/London"), note("Asia/Kolkata")]).toEqual(Array(3).fill("Toronto time"));
+    expect([note("America/Los_Angeles"), note("Europe/London"), note("Asia/Kolkata")]).toEqual(Array(3).fill("Toronto time"));
     expect([note("America/Toronto"), note("America/New_York")]).toEqual([null, null]);
     // Phoenix has the time of Denver in winter only.
     expect([note("America/Phoenix", winter, "America/Denver"), note("America/Phoenix", summer, "America/Denver")]).toEqual([null, "Denver time"]);

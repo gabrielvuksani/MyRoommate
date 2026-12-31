@@ -225,8 +225,8 @@ describe("saving a draft again", () => {
     await ana.agent.post("/api/calendar").send({ ...event, attendees: [ben.id, ana.id] }).expect(200); // ticked in another order
 
     // The clock at home changed in between, and the form with it. It still says 7 PM.
-    await ana.agent.patch("/api/households/current/time-zone").send({ timeZone: "America/Vancouver" }).expect(200);
-    await ana.agent.post("/api/calendar").send({ ...event, startDate: "2027-01-06T03:00:00Z", timeZone: "America/Vancouver" }).expect(200);
+    await ana.agent.patch("/api/households/current/time-zone").send({ timeZone: "America/Los_Angeles" }).expect(200);
+    await ana.agent.post("/api/calendar").send({ ...event, startDate: "2027-01-06T03:00:00Z", timeZone: "America/Los_Angeles" }).expect(200);
     // Once it is done, it is still the same draft.
     await ben.agent.patch(`/api/chores/${id}`).send({ status: "done" }).expect(200);
     await ana.agent.post("/api/chores").send(chore).expect(200);
