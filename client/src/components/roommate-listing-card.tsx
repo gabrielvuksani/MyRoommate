@@ -1,160 +1,86 @@
-import { Card, CardContent } from "@/components/ui/card";
+import { Calendar, Home, MapPin, Star } from "lucide-react";
+import { Link } from "wouter";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { MapPin, Calendar, Home, User, DollarSign, Star } from "lucide-react";
-import { formatDisplayName, getProfileInitials } from "@/lib/nameUtils";
-import { QuickAvatar } from "@/components/ProfileAvatar";
-import { format } from "date-fns";
-import { useLocation } from "wouter";
-import { memo } from "react";
+import { Card, CardContent } from "@/components/ui/card";
+import { useAuth } from "@/hooks/use-auth";
+import { availability } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
+import { dollars, type Listing } from "@/lib/listings";
+import { formatDisplayName } from "@/lib/nameUtils";
+import { QuickAvatar } from "./ProfileAvatar";
 
-interface RoommateListingCardProps {
-  listing: any;
-  onContact?: (listing: any) => void;
-  compact?: boolean;
-}
+const plain = (value: string) => value.replace(/_/g, " ");
 
-function RoommateListingCard({ listing, onContact, compact = false }: RoommateListingCardProps) {
-  const [, navigate] = useLocation();
-  
-  const formatRent = (rent: string) => {
-    return `$${parseFloat(rent).toLocaleString()}`;
-  };
-
+/** The whole card opens the listing. Compact leaves out the description and amenities. */
+export default function RoommateListingCard({ listing, compact = false }: { listing: Listing; compact?: boolean }) {
+  const { user } = useAuth();
+  const amenities = listing.amenities ?? [];
   return (
-    <Card 
-      className={`glass-card overflow-hidden transition-all duration-200 hover:shadow-lg cursor-pointer ${compact ? 'h-auto' : 'h-full'}`} 
-      onClick={() => navigate(`/listings/${listing.id}`)}
-      style={{
-      background: 'var(--surface)',
-      border: '1px solid var(--border)'
-    }}>
+    <Fleeting as={Card} className="glass-card relative overflow-hidden focus-within:ring-2 focus-within:ring-[var(--primary)]">
       <CardContent className="p-0">
-        {/* Featured Badge */}
-        {listing.featured && (
-          <div className="absolute top-3 right-3 z-10">
-            <Badge className="bg-gradient-to-r from-yellow-400 to-amber-500 text-white border-0 shadow-lg">
-              <Star className="w-3 h-3 mr-1" />
-              Featured
-            </Badge>
-          </div>
-        )}
-
-        {/* Image Placeholder */}
         <div className="relative h-48 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-blue-900/20 dark:to-indigo-900/20">
-          {listing.images && listing.images.length > 0 ? (
-            <img 
-              src={listing.images[0]} 
-              alt={listing.title}
-              className="w-full h-full object-cover"
-            />
+          {listing.images.length > 0 ? (
+            <img src={listing.images[0]} alt="" loading="lazy" className="w-full h-full object-cover" />
           ) : (
             <div className="flex items-center justify-center h-full">
-              <Home className="w-12 h-12 text-blue-400" />
+              <Home className="w-12 h-12 text-blue-400" aria-hidden />
             </div>
           )}
-          
-          {/* Rent Badge */}
-          <div className="absolute bottom-3 left-3">
-            <Badge className="border-0 shadow-lg backdrop-blur-sm" style={{
-              background: 'var(--surface)',
-              color: 'var(--text-primary)'
-            }}>
-              <DollarSign className="w-3 h-3 mr-1" />
-              {formatRent(listing.rent)}/mo
+          {listing.featured && (
+            <Badge className="absolute top-3 right-3 bg-gradient-to-r from-yellow-400 to-amber-500 text-amber-950 border-0 shadow-lg">
+              <Star className="w-3 h-3 mr-1" aria-hidden />
+              Featured
             </Badge>
-          </div>
+          )}
+          <Badge className="absolute bottom-3 left-3 border-0 shadow-lg" style={{ background: "var(--popover-surface)", color: "var(--text-primary)" }}>
+            {dollars(listing.rent)}/mo
+          </Badge>
         </div>
 
         <div className="p-4 space-y-3">
-          {/* Title and Location */}
-          <div className="space-y-2">
-            <h3 className="font-semibold text-lg line-clamp-1" style={{ color: 'var(--text-primary)' }}>
-              {listing.title}
-            </h3>
-            <div className="flex items-center text-sm" style={{ color: 'var(--text-secondary)' }}>
-              <MapPin className="w-4 h-4 mr-1 flex-shrink-0" />
-              <span className="line-clamp-1">{listing.location}, {listing.city}</span>
-            </div>
-          </div>
-
-          {/* Type Badges */}
+          <h2 className="font-semibold text-lg line-clamp-2 break-words" style={{ color: "var(--text-primary)" }}>
+            <Link href={`/listings/${listing.id}`} className="after:absolute after:inset-0">{listing.title}</Link>
+          </h2>
+          <p className="flex items-center text-sm" style={{ color: "var(--text-secondary)" }}>
+            <MapPin className="w-4 h-4 mr-1 flex-shrink-0" aria-hidden />
+            <span className="line-clamp-1">{listing.location}, {listing.city}</span>
+          </p>
           <div className="flex gap-2 flex-wrap">
-            <Badge className="text-xs bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-0">
-              {listing.roomType}
-            </Badge>
-            <Badge className="text-xs bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-0">
-              {listing.housingType}
-            </Badge>
+            <Badge className="text-xs capitalize bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-300 border-0">{plain(listing.roomType)}</Badge>
+            <Badge className="text-xs capitalize bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border-0">{plain(listing.housingType)}</Badge>
           </div>
-
-          {/* Description */}
           {!compact && listing.description && (
-            <p className="text-sm line-clamp-2" style={{ color: 'var(--text-secondary)' }}>
-              {listing.description}
-            </p>
+            <p className="text-sm line-clamp-2 break-words" style={{ color: "var(--text-secondary)" }}>{listing.description}</p>
           )}
-
-          {/* Available Date */}
-          <div className="flex items-center text-sm" style={{ color: 'var(--text-secondary)' }}>
-            <Calendar className="w-4 h-4 mr-1 flex-shrink-0" />
-            <span>Available {format(new Date(listing.availableFrom), 'MMM d, yyyy')}</span>
-          </div>
-
-          {/* Creator Info and Contact */}
-          <div className="flex items-center justify-between pt-2" style={{ borderTop: '1px solid var(--border)' }}>
-            <div className="flex items-center space-x-2">
-              <QuickAvatar 
-                user={listing.creator} 
-                size="sm" 
-                gradientType="blue"
-              />
-              <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                {formatDisplayName(listing.creator?.firstName, listing.creator?.lastName, "Host")}
+          <p className="flex items-center text-sm" style={{ color: "var(--text-secondary)" }}>
+            <Calendar className="w-4 h-4 mr-1 flex-shrink-0" aria-hidden />
+            {availability(listing)}
+          </p>
+          <div className="flex items-center justify-between gap-3 pt-2 min-h-[52px]" style={{ borderTop: "1px solid var(--border-strong)" }}>
+            <div className="flex items-center space-x-2 min-w-0">
+              <QuickAvatar user={listing.creator} size="sm" />
+              <span className="text-sm truncate" style={{ color: "var(--text-secondary)" }}>
+                {formatDisplayName(listing.creator?.firstName ?? null, listing.creator?.lastName ?? null, "Host")}
               </span>
             </div>
-            
-            {onContact && (
-              <Button 
-                size="sm" 
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onContact(listing);
-                }}
-                className="text-xs px-4 py-1.5 h-auto bg-gradient-to-r from-blue-500 to-cyan-500 hover:from-blue-600 hover:to-cyan-600 text-white border-0 shadow-sm btn-animated rounded-xl"
+            {listing.contactInfo && user?.id !== listing.createdBy && (
+              <a
+                href={`mailto:${listing.contactInfo}`}
+                aria-label={`Contact about ${listing.title}`}
+                className="relative z-10 min-h-11 px-4 flex items-center rounded-xl text-xs font-medium text-white bg-gradient-to-r from-blue-600 to-cyan-700"
               >
                 Contact
-              </Button>
+              </a>
             )}
           </div>
-
-          {/* Amenities */}
-          {!compact && listing.amenities && listing.amenities.length > 0 && (
-            <div className="pt-2">
-              <div className="flex flex-wrap gap-1">
-                {listing.amenities.slice(0, 3).map((amenity: string, index: number) => (
-                  <Badge key={index} variant="outline" className="text-xs" style={{
-                    color: 'var(--text-secondary)',
-                    borderColor: 'var(--border)'
-                  }}>
-                    {amenity}
-                  </Badge>
-                ))}
-                {listing.amenities.length > 3 && (
-                  <Badge variant="outline" className="text-xs" style={{
-                    color: 'var(--text-secondary)',
-                    borderColor: 'var(--border)'
-                  }}>
-                    +{listing.amenities.length - 3} more
-                  </Badge>
-                )}
-              </div>
-            </div>
+          {!compact && amenities.length > 0 && (
+            <p className="text-xs" style={{ color: "var(--text-secondary)" }}>
+              {amenities.slice(0, 3).join(", ")}
+              {amenities.length > 3 && ` and ${amenities.length - 3} more`}
+            </p>
           )}
         </div>
       </CardContent>
-    </Card>
+    </Fleeting>
   );
 }
-
-export default memo(RoommateListingCard);

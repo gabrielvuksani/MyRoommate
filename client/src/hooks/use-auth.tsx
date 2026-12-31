@@ -1,138 +1,124 @@
-import { createContext, ReactNode, useContext } from "react";
-import {
-  useQuery,
-  useMutation,
-  UseMutationResult,
-} from "@tanstack/react-query";
-import { User, LoginData, RegisterData } from "@shared/schema";
-import { getQueryFn, apiRequest, queryClient } from "../lib/queryClient";
-import { AuthTransition } from "../lib/authTransition";
-import { PersistentLoading } from "../lib/persistentLoading";
+import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { notifyManager, useMutation, useQuery, type UseMutationResult, type UseQueryResult } from "@tanstack/react-query";
+import { navigate } from "wouter/use-browser-location";
+import type { DeleteAccountRequest, LoginData, RegisterData, Sent, SessionUser } from "@shared/schema";
+import { uploadAvatar } from "@/lib/avatars";
+import { apiRequest, nullOn, queryClient } from "@/lib/queryClient";
+import { deviceEndpoint, resumeNotifications } from "@/lib/notifications";
+import { notice } from "@/lib/notice";
+import { returnTo } from "@/lib/return-to";
 
-type AuthContextType = {
-  user: User | null;
-  isLoading: boolean;
-  error: Error | null;
-  loginMutation: UseMutationResult<User, Error, LoginData>;
+type Me = Sent<SessionUser>;
+
+interface AuthContextType {
+  user: Me | null;
+  userQuery: UseQueryResult<Me | null>;
   logoutMutation: UseMutationResult<void, Error, void>;
-  registerMutation: UseMutationResult<User, Error, RegisterData>;
-};
+}
 
-export const AuthContext = createContext<AuthContextType | null>(null);
+const AuthContext = createContext<AuthContextType | null>(null);
+
+const queryKey = ["/api/user"];
+export const deleteAccountKey = ["delete-account"];
+
+/** Drops everything loaded for the person before, and what was said to them, however the change came about. */
+function forgetPrevious(next: Me | null) {
+  if (queryClient.getQueryData<Me | null>(queryKey)?.id === next?.id) return;
+  notice.personChanged();
+  queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKey[0] });
+}
+
+/** Shows the page at path to someone else, with a note if there is something to say. */
+function changeUser(user: Me | null, path: string, note?: string) {
+  forgetPrevious(user);
+  // All at once. A page that has heard of only one of the two would send them somewhere else first.
+  notifyManager.batch(() => {
+    queryClient.setQueryData(queryKey, user);
+    notifyManager.schedule(() => {
+      navigate(path, { replace: true });
+      if (note) notice.show(note);
+    });
+  });
+}
+
+/** Everything here but signing out belongs to the page that asks, so what went wrong there goes with it. */
+export const useLogin = () =>
+  useMutation({
+    mutationFn: async (details: LoginData): Promise<Me> => (await apiRequest("POST", "/api/login", details)).json(),
+    onSuccess: (user) => changeUser(user, returnTo("/")),
+    meta: { inline: true },
+  });
+
+export const useRegister = () =>
+  useMutation({
+    mutationFn: async ({ photo, ...details }: RegisterData & { photo: Blob | null }) => {
+      const user: Me = await (await apiRequest("POST", "/api/register", details)).json();
+      if (!photo) return { user, photoFailed: false };
+      try {
+        return { user: (await (await uploadAvatar(photo)).json()) as Me, photoFailed: false };
+      } catch {
+        // The account exists by now, so carry on without the photo.
+        return { user, photoFailed: true };
+      }
+    },
+    onSuccess: ({ user, photoFailed }) =>
+      changeUser(
+        user,
+        returnTo("/onboarding"),
+        photoFailed ? "Your account is ready, but the photo could not be saved. You can add one in Settings." : undefined,
+      ),
+    meta: { inline: true },
+  });
+
+export const usePasswordReset = () =>
+  useMutation({
+    mutationFn: async (details: { token: string; password: string }): Promise<Me> =>
+      (await apiRequest("POST", "/api/reset-password", { ...details, endpoint: await deviceEndpoint() })).json(),
+    onSuccess: (user) => {
+      changeUser(user, "/");
+      // The server forgot every device, this one too. Nothing else asks again when it was the same person all along.
+      resumeNotifications(user.id).catch(console.error);
+    },
+    meta: { inline: true },
+  });
+
+export const useDeleteAccount = () =>
+  useMutation({
+    mutationKey: deleteAccountKey,
+    mutationFn: (details: DeleteAccountRequest) => apiRequest("DELETE", "/api/user", details),
+    onSuccess: () => changeUser(null, "/"),
+    meta: { inline: true },
+  });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const {
-    data: user,
-    error,
-    isLoading,
-  } = useQuery<User | undefined, Error>({
-    queryKey: ["/api/user"],
-    queryFn: getQueryFn({ on401: "returnNull" }),
-  });
-
-  const loginMutation = useMutation({
-    mutationFn: async (credentials: LoginData) => {
-      const res = await apiRequest("POST", "/api/login", credentials);
-      if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.message || "Login failed");
-      }
-      return await res.json();
-    },
-    onSuccess: async (user: User) => {
-      // Show persistent loading overlay
-      PersistentLoading.show("Setting up your account...");
-      // Mark authentication transition in progress
-      AuthTransition.setInProgress();
-      // Set user data immediately for instant UI update
-      queryClient.setQueryData(["/api/user"], user);
-      
-      // Automatically set up push notifications after successful login
-      try {
-        const { notificationService } = await import('@/lib/notifications');
-        await notificationService.init();
-        if (notificationService.getPermissionStatus() === 'granted') {
-          await notificationService.subscribeToPush();
-        }
-      } catch (error) {
-        // Silent fail for notification setup
-      }
-      
-      // Redirect using window.location (consistent with logout, works for PWA and browser)
-      window.location.href = "/";
-    },
-    onError: (error: Error) => {
-      console.error("Login failed:", error.message);
+  const userQuery = useQuery<Me | null>({
+    queryKey,
+    queryFn: async (context) => {
+      const user = await nullOn(401)(context);
+      forgetPrevious(user);
+      return user;
     },
   });
 
-  const registerMutation = useMutation({
-    mutationFn: async (credentials: RegisterData) => {
-      const res = await apiRequest("POST", "/api/register", credentials);
-      if (!res.ok) {
-        const errorData = await res.json();
-        throw new Error(errorData.message || "Registration failed");
-      }
-      return await res.json();
-    },
-    onSuccess: (user: User) => {
-      // Show persistent loading overlay
-      PersistentLoading.show("Setting up your account...");
-      // Mark authentication transition in progress
-      AuthTransition.setInProgress();
-      // Set flag for new user signup
-      sessionStorage.setItem('is_new_signup', 'true');
-      // Set user data immediately for instant UI update
-      queryClient.setQueryData(["/api/user"], user);
-      // Redirect using window.location (consistent with logout, works for PWA and browser)
-      window.location.href = "/";
-    },
-    onError: (error: Error) => {
-      console.error("Registration failed:", error.message);
-    },
-  });
+  const userId = userQuery.data?.id;
+  useEffect(() => {
+    if (userId) resumeNotifications(userId).catch(console.error);
+  }, [userId]);
 
   const logoutMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/logout");
-      if (!res.ok) {
-        throw new Error("Logout failed");
-      }
+      // The server stops sending to this device, so the next person here does not see your notifications.
+      await apiRequest("POST", "/api/logout", { endpoint: await deviceEndpoint() });
     },
-    onSuccess: () => {
-      // Show persistent loading overlay
-      PersistentLoading.show("Signing out...");
-      queryClient.setQueryData(["/api/user"], null);
-      // Clear all cached data on logout
-      queryClient.clear();
-      // Redirect to landing page after logout
-      window.location.href = "/";
-    },
-    onError: (error: Error) => {
-      console.error("Logout failed:", error.message);
-    },
+    onSuccess: () => changeUser(null, "/"),
   });
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user: user ?? null,
-        isLoading,
-        error,
-        loginMutation,
-        logoutMutation,
-        registerMutation,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
-  );
+  const value = { user: userQuery.data ?? null, userQuery, logoutMutation };
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
+  if (!context) throw new Error("useAuth must be used within an AuthProvider");
   return context;
 }

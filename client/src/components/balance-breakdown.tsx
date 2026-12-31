@@ -1,86 +1,37 @@
-import { useMemo } from 'react';
-import { Card, CardContent } from '@/components/ui/card';
-import { ArrowRight, CheckCircle } from 'lucide-react';
-import { QuickAvatar } from './ProfileAvatar';
+import { CheckCircle, Scale } from "lucide-react";
+import type { ExpenseDetails, HouseholdDetails, Sent, SharedUser } from "@shared/schema";
+import { debtsFor, showMoney } from "@shared/money";
+import { Card, CardContent } from "@/components/ui/card";
+import { QuickAvatar } from "./ProfileAvatar";
 
 interface BalanceBreakdownProps {
-  expenses: any[];
+  expenses: Sent<ExpenseDetails>[];
   currentUserId: string;
-  householdMembers: any[];
+  members: Sent<HouseholdDetails>["members"];
+  /** What to call each person on the bills. */
+  nameOf: (id: string) => string;
 }
 
-export default function BalanceBreakdown({ expenses, currentUserId, householdMembers }: BalanceBreakdownProps) {
-  const balanceDetails = useMemo(() => {
-    // Calculate individual balances between the current user and each household member
-    const memberBalances: Record<string, { owesMe: number; iOweThey: number; member: any }> = {};
+export default function BalanceBreakdown({ expenses, currentUserId, members, nameOf }: BalanceBreakdownProps) {
+  // They come from the bills, so people who have moved out are still here.
+  const people = new Map<string, SharedUser>();
+  for (const expense of expenses) {
+    people.set(expense.paidBy, expense.paidByUser);
+    for (const split of expense.splits) people.set(split.userId, split.user);
+  }
+  const livesHere = new Set(members.map((member) => member.userId));
+  const debts = debtsFor(expenses, currentUserId)
+    .map((debt) => ({ ...debt, net: debt.owesYou - debt.youOwe }))
+    .sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
 
-    // Initialize member balances for all household members except current user
-    householdMembers.forEach(member => {
-      if (member.userId !== currentUserId) {
-        memberBalances[member.userId] = {
-          owesMe: 0,
-          iOweThey: 0,
-          member: member
-        };
-      }
-    });
-
-    // Process all expenses
-    expenses.forEach(expense => {
-      if (!expense.splits || !Array.isArray(expense.splits)) return;
-
-      // For each expense, process all splits
-      expense.splits.forEach((split: any) => {
-        // Skip if split is already settled
-        if (split.settled) return;
-
-        const splitAmount = parseFloat(split.amount) || 0;
-        if (splitAmount <= 0) return; // Skip invalid amounts
-
-        // Case 1: Current user paid for this expense
-        if (expense.paidBy === currentUserId) {
-          // Other users owe the current user their split amounts
-          if (split.userId !== currentUserId && memberBalances[split.userId]) {
-            memberBalances[split.userId].owesMe += splitAmount;
-          }
-        }
-        // Case 2: Someone else paid, and current user has a split
-        else if (split.userId === currentUserId && expense.paidBy && memberBalances[expense.paidBy]) {
-          // Current user owes the payer
-          memberBalances[expense.paidBy].iOweThey += splitAmount;
-        }
-      });
-    });
-
-    // Calculate net balances and create final array
-    const netBalances = Object.entries(memberBalances)
-      .map(([userId, balance]) => {
-        const netAmount = balance.owesMe - balance.iOweThey;
-        return {
-          userId,
-          member: balance.member,
-          netAmount: Math.round(netAmount * 100) / 100, // Round to 2 decimal places
-          owesMe: Math.round(balance.owesMe * 100) / 100,
-          iOweThey: Math.round(balance.iOweThey * 100) / 100,
-          hasBalance: Math.abs(netAmount) >= 0.01 // Only show if balance is at least 1 cent
-        };
-      })
-      .filter(b => b.hasBalance) // Only show non-zero balances
-      .sort((a, b) => Math.abs(b.netAmount) - Math.abs(a.netAmount)); // Sort by absolute amount
-
-    return netBalances;
-  }, [expenses, currentUserId, householdMembers]);
-
-  if (balanceDetails.length === 0) {
+  if (debts.length === 0) {
     return (
       <Card className="glass-card">
-        <CardContent className="p-6">
-          <div className="flex items-center justify-center space-x-3 text-center">
-            <CheckCircle size={24} className="text-green-500" />
-            <p className="text-sm font-medium" style={{ color: 'var(--text-secondary)' }}>
-              All expenses are settled!
-            </p>
-          </div>
+        <CardContent className="p-6 flex items-center justify-center gap-3">
+          <CheckCircle size={24} style={{ color: "var(--positive)" }} aria-hidden />
+          <p className="text-sm font-medium" style={{ color: "var(--text-secondary)" }}>
+            {expenses.length === 0 ? "Nothing is owed" : "You have nothing left to pay back or collect"}
+          </p>
         </CardContent>
       </Card>
     );
@@ -89,78 +40,50 @@ export default function BalanceBreakdown({ expenses, currentUserId, householdMem
   return (
     <Card className="glass-card">
       <CardContent className="p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
-            Simplified Balances
-          </h3>
-          <span className="text-xs px-2 py-1 rounded-lg" style={{ 
-            background: 'var(--surface-secondary)',
-            color: 'var(--text-secondary)' 
-          }}>
-            {balanceDetails.length} {balanceDetails.length === 1 ? 'balance' : 'balances'}
-          </span>
-        </div>
-
-        <div className="space-y-3">
-          {balanceDetails.map(({ userId, member, netAmount, owesMe, iOweThey }) => {
-            const displayName = member.user?.firstName || member.user?.email?.split('@')[0] || 'Unknown';
-            const isOwedToMe = netAmount > 0;
-
+        <h2 className="text-sm font-semibold mb-4" style={{ color: "var(--text-primary)" }}>
+          Who owes whom
+        </h2>
+        <ul className="space-y-3">
+          {debts.map(({ userId, owesYou, youOwe, net }) => {
+            const person = people.get(userId);
+            const color = net > 0 ? "var(--positive)" : net < 0 ? "var(--negative)" : "var(--text-secondary)";
             return (
-              <div 
+              <li
                 key={userId}
-                className="flex items-center justify-between p-3 rounded-xl transition-all hover:scale-[1.02]"
-                style={{ 
-                  background: 'var(--surface-secondary)',
-                  border: '1px solid var(--border-color)'
-                }}
+                className="flex items-start gap-3 p-3 rounded-xl"
+                style={{ background: "var(--surface-secondary)", border: "1px solid var(--border)" }}
               >
-                <div className="flex items-center space-x-3">
-                  <QuickAvatar
-                    user={member.user}
-                    size="sm"
-                    gradientType="blue"
-                  />
-                  <div>
-                    <p className="font-medium text-sm" style={{ color: 'var(--text-primary)' }}>
-                      {displayName}
-                    </p>
-                    <p className="text-xs font-medium" style={{ 
-                      color: isOwedToMe ? '#10b981' : '#ef4444' 
-                    }}>
-                      {isOwedToMe ? 'owes you' : 'you owe'}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center space-x-3">
-                  <div className="text-right">
-                    <p 
-                      className="font-bold text-lg"
-                      style={{ color: isOwedToMe ? '#10b981' : '#ef4444' }}
-                    >
-                      ${Math.abs(netAmount).toFixed(2)}
-                    </p>
-                    {(owesMe > 0 && iOweThey > 0) && (
-                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                        simplified from ${owesMe.toFixed(2)} ↔ ${iOweThey.toFixed(2)}
-                      </p>
+                <QuickAvatar user={person} size="sm" />
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-sm break-words" style={{ color: "var(--text-primary)" }}>
+                    {nameOf(userId)}
+                    {!livesHere.has(userId) && !person?.hasLeftApp && ( // "Former member" says it already
+                      <span className="font-normal" style={{ color: "var(--text-secondary)" }}> (moved out)</span>
                     )}
-                  </div>
+                  </p>
+                  <p className="text-xs font-medium" style={{ color }}>
+                    {net > 0 ? "owes you" : net < 0 ? "you owe" : "cancels out"}
+                  </p>
+                  {owesYou > 0 && youOwe > 0 && (
+                    <p className="text-xs mt-1" style={{ color: "var(--text-secondary)" }}>
+                      {net === 0
+                        ? `You each owe ${showMoney(youOwe)}`
+                        : `${showMoney(owesYou)} to you, ${showMoney(youOwe)} from you`}
+                    </p>
+                  )}
                 </div>
-              </div>
+                {net === 0 ? (
+                  <Scale size={20} className="shrink-0" style={{ color }} aria-hidden />
+                ) : (
+                  <p className="shrink-0 font-bold text-lg leading-tight" style={{ color }}>{showMoney(Math.abs(net))}</p>
+                )}
+              </li>
             );
           })}
-        </div>
-
-        <div className="pt-4 space-y-1">
-          <p className="text-xs text-center" style={{ color: 'var(--text-secondary)' }}>
-            These are net balances after simplifying mutual debts
-          </p>
-          <p className="text-xs text-center" style={{ color: 'var(--text-secondary)' }}>
-            Click any expense card below to see full details and splits
-          </p>
-        </div>
+        </ul>
+        <p className="pt-4 text-xs text-center" style={{ color: "var(--text-secondary)" }}>
+          Open a bill below to see each share
+        </p>
       </CardContent>
     </Card>
   );

@@ -1,694 +1,304 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState, useRef, useEffect, useMemo, useCallback } from "react";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Card, CardContent } from "@/components/ui/card";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Calendar, Coffee, Home, MessageCircle, Send, ShoppingCart } from "lucide-react";
+import { MAX_MESSAGE } from "@shared/rules";
 import { useAuth } from "@/hooks/use-auth";
-import { useWebSocket } from "@/hooks/useWebSocket";
+import { useHousehold, useNames } from "@/hooks/use-household";
+import { useKeyboard } from "@/hooks/use-keyboard";
+import { useReadingPlace } from "@/hooks/use-reading-place";
+import { BusyButton, Fleeting, goTo } from "@/lib/focus";
+import { useLive } from "@/lib/live";
+import { addMessage, useMessages } from "@/lib/messages";
+import { apiRequest } from "@/lib/queryClient";
+import { ErrorNote } from "@/components/error-note";
+import { waitingFor } from "@/components/load-state";
 import MessageBubble from "@/components/message-bubble";
-import { formatDisplayName, getProfileInitials } from "@/lib/nameUtils";
-import { QuickAvatar } from "@/components/ProfileAvatar";
-import { notificationService } from "@/lib/notifications";
-import { MessageCircle, Coffee, Home, ShoppingCart, Calendar } from "lucide-react";
-import { useKeyboardHeight } from "@/hooks/useKeyboardHeight";
+import { Card, CardContent } from "@/components/ui/card";
 
-interface WebSocketMessage {
-  type: string;
-  message?: {
-    id?: string;
-    userId?: string;
-    content?: string;
-    user?: {
-      firstName?: string;
-      lastName?: string;
-    };
-  };
-  userId?: string;
-  userName?: string;
-  user?: {
-    firstName?: string;
-    lastName?: string;
-  };
-  content?: string;
-  householdId?: string;
-  error?: string;
-  chore?: any;
-  expense?: any;
-  event?: any;
-  timestamp?: number;
-}
+const starters = [
+  { icon: Coffee, text: "Who wants to grab coffee?", color: "text-amber-600" },
+  { icon: Home, text: "House meeting tonight?", color: "text-blue-600" },
+  { icon: ShoppingCart, text: "Need anything from the store?", color: "text-green-600" },
+  { icon: Calendar, text: "Plans for the weekend?", color: "text-purple-600" },
+];
+
+const statusLooks = {
+  connected: { text: "Connected", dot: "bg-green-500" },
+  connecting: { text: "Connecting…", dot: "bg-yellow-500 animate-pulse" },
+  offline: { text: "Offline", dot: "bg-red-500" },
+};
+
+const smallButton = "min-h-11 px-4 rounded-xl text-sm font-semibold";
 
 export default function Messages() {
-  const [newMessage, setNewMessage] = useState("");
-  const [headerScrolled, setHeaderScrolled] = useState(false);
-  const [typingUsers, setTypingUsers] = useState<string[]>([]);
+  const [text, setText] = useState("");
+  // Messages that did not go out while something newer was already being typed.
+  const [unsent, setUnsent] = useState<{ id: string; content: string; why: string }[]>([]);
+  /** Why the message that is back in the box did not go out. */
+  const [boxProblem, setBoxProblem] = useState("");
   const [isTyping, setIsTyping] = useState(false);
-  // Connection status
-  const [connectionStatus, setConnectionStatus] = useState<'connecting' | 'connected' | 'disconnected'>('disconnected');
+  const user = useAuth().user!;
+  const live = useLive();
+  const nameOf = useNames();
+  const keyboard = useKeyboard();
 
-  const messagesContainerRef = useRef<HTMLDivElement>(null);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const typingTimeoutRef = useRef<NodeJS.Timeout>();
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const previousMessageIds = useRef<Set<string>>(new Set());
-  const { user } = useAuth() as { user: any };
-  const queryClient = useQueryClient();
-  const { keyboardHeight, isKeyboardVisible } = useKeyboardHeight();
+  const box = useRef<HTMLTextAreaElement>(null);
+  const typingEnds = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  const { data: household } = useQuery({
-    queryKey: ["/api/households/current"],
-    retry: 3,
-    retryDelay: 1000,
-  }) as { data: any };
+  const { chat, messages } = useMessages(useHousehold().data!.id);
+  const waiting = waitingFor("your chat", chat);
 
-  const { data: serverMessages = [], isLoading, error } = useQuery({
-    queryKey: ["/api/messages"],
-    enabled: !!household && !!user,
-    // No polling - WebSocket handles real-time updates
-    refetchInterval: false,
-    refetchIntervalInBackground: false,
-    refetchOnWindowFocus: true, // Refresh when tab becomes active
-    staleTime: 5 * 60 * 1000, // 5 minutes
-    retry: 3,
-    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
+  const newest = messages.at(-1);
+  const { header, list, content } = useReadingPlace({ oldest: messages[0]?.id, newest: newest?.id, isNewestMine: newest?.userId === user.id });
+
+  // As high as what is in it, up to a part of what can be seen.
+  useLayoutEffect(() => {
+    if (!box.current || !list.current) return;
+    const { scrollTop } = list.current; // Measuring makes the box small for a moment, and the list would move along.
+    box.current.style.height = "auto";
+    box.current.style.height = `${Math.min(box.current.scrollHeight, 120, keyboard.height * 0.3)}px`;
+    list.current.scrollTop = scrollTop;
+  }, [text, keyboard.height]);
+
+  const stopTyping = () => {
+    clearTimeout(typingEnds.current);
+    setIsTyping(false);
+    live.sayTyping(false);
+  };
+  const type = (value: string) => {
+    setText(value);
+    if (!isTyping) live.sayTyping(true);
+    setIsTyping(true);
+    clearTimeout(typingEnds.current);
+    typingEnds.current = setTimeout(stopTyping, 2000);
+  };
+  useEffect(() => () => clearTimeout(typingEnds.current), []);
+
+  // Once they have left the chat, the note at the top says it.
+  const meta = useRef({ inline: true, about: "Your last message in the chat was not sent." }).current;
+  useEffect(() => {
+    meta.inline = true;
+    return () => void (meta.inline = false);
+  }, [meta]);
+  const sendMutation = useMutation({
+    mutationFn: async (content: string) => (await apiRequest("POST", "/api/messages", { content })).json(),
+    onSuccess: addMessage,
+    onError: (error, content) => {
+      if (box.current?.value) return setUnsent((current) => [...current, { id: crypto.randomUUID(), content, why: error.message }]);
+      setText(content);
+      setBoxProblem(error.message);
+    },
+    meta,
   });
 
-  // Use server messages directly for reliable message display
-  const messages = useMemo(() => {
-    const sortedMessages = Array.isArray(serverMessages) ? serverMessages.sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()) : [];
-    
-    // No need for client-side notifications - handled by server push notifications
-    
-    return sortedMessages;
-  }, [serverMessages]);
-
-  const { sendMessage } = useWebSocket({
-    onConnect: () => {
-      console.log('WebSocket connected successfully');
-      setConnectionStatus('connected');
-      // Sync messages on reconnect
-      queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
-    },
-    onDisconnect: () => {
-      console.log('WebSocket disconnected');
-      setConnectionStatus('disconnected');
-    },
-    onMessage: (data: WebSocketMessage) => {
-      if (data.type === 'connection_confirmed') {
-        setConnectionStatus('connected');
-        console.log('WebSocket connection confirmed:', data);
-        queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
-        return;
-      }
-      if (data.type === 'message_error') {
-        console.error('Message error:', data.error);
-        queryClient.invalidateQueries({ queryKey: ["/api/messages"] });
-        return;
-      }
-      if (data.type === "new_message" && data.message) {
-        console.log('Real-time message received:', data.message.id || 'unknown');
-        
-        queryClient.setQueryData(["/api/messages"], (old: any) => {
-          const currentMessages = old || [];
-          
-          const messageExists = data.message?.id ? currentMessages.some((msg: any) => msg.id === data.message!.id) : false;
-          if (messageExists) {
-            console.log('Message already exists in cache, skipping duplicate');
-            return currentMessages;
-          }
-          
-          const updatedMessages = [...currentMessages, data.message];
-          console.log('Cache updated with new message:', updatedMessages.length, 'total messages');
-          return updatedMessages;
-        });
-        
-        // Push notifications are handled server-side for messages
-        
-        queryClient.invalidateQueries({ 
-          queryKey: ["/api/messages"], 
-          refetchType: 'active' 
-        });
-        
-        requestAnimationFrame(() => {
-          setTimeout(() => {
-            scrollToBottom();
-          }, 25);
-        });
-      } else if (data.type === "pong") {
-        console.log('WebSocket pong received - connection healthy');
-      } else if (data.type === "new_chore" && data.chore) {
-        console.log('Real-time chore received:', data.chore.id || 'unknown');
-        
-        queryClient.invalidateQueries({ queryKey: ["/api/chores"] });
-        
-        // Push notifications are handled server-side for chore assignments
-      } else if (data.type === "new_expense" && data.expense) {
-        console.log('Real-time expense received:', data.expense.id || 'unknown');
-        
-        queryClient.invalidateQueries({ queryKey: ["/api/expenses"] });
-        queryClient.invalidateQueries({ queryKey: ["/api/balance"] });
-        
-        // Push notifications are handled server-side for expenses
-      } else if (data.type === "new_calendar_event" && data.event) {
-        console.log('Real-time calendar event received:', data.event.id || 'unknown');
-        
-        queryClient.invalidateQueries({ queryKey: ["/api/calendar"] });
-        
-        // Push notifications are handled server-side for calendar events
-      } else if (data.type === "user_typing") {
-        if (data.userId !== user?.id && data.userName) {
-          setTypingUsers(prev => {
-            if (!prev.includes(data.userName!)) {
-              return [...prev, data.userName!];
-            }
-            return prev;
-          });
-          setTimeout(() => {
-            setTypingUsers(prev => prev.filter(name => name !== data.userName!));
-          }, 3000);
-          
-          requestAnimationFrame(() => {
-            setTimeout(() => scrollToBottom(), 50);
-          });
-        }
-      } else if (data.type === "user_stopped_typing") {
-        if (data.userId !== user?.id && data.userName) {
-          setTypingUsers(prev => prev.filter(name => name !== data.userName!));
-        }
-      }
-    },
-    userId: user?.id,
-    householdId: household?.id,
-  });
-  
-  // Update connection status to 'connecting' when we have user and household
-  useEffect(() => {
-    if (user?.id && household?.id) {
-      setConnectionStatus('connecting');
-    }
-  }, [user?.id, household?.id]);
-
-  // Premium scroll system - ensures latest message is always fully visible
-  const scrollToBottom = (options: { force?: boolean; smooth?: boolean; keyboardAware?: boolean } = {}) => {
-    const container = messagesContainerRef.current;
-    if (!container) return;
-
-    const { force = false, smooth = true, keyboardAware = false } = options;
-    
-    // Enhanced scroll calculation for keyboard states
-    const scrollToPosition = () => {
-      // Allow DOM to update container padding for keyboard state
-      requestAnimationFrame(() => {
-        const scrollHeight = container.scrollHeight;
-        const containerHeight = container.clientHeight;
-        const currentScrollTop = container.scrollTop;
-        
-        // Special handling for short conversations when keyboard is visible
-        if (keyboardAware && isKeyboardVisible) {
-          // For keyboard states, ensure we scroll to show the absolute bottom
-          // Even if there's not much content, this ensures input stays visible
-          const maxPossibleScroll = scrollHeight - containerHeight;
-          const targetScroll = Math.max(maxPossibleScroll, 0);
-          
-          console.log('Keyboard scroll (short conversation):', {
-            scrollHeight,
-            containerHeight,
-            maxPossibleScroll,
-            targetScroll,
-            currentScrollTop,
-            messageCount: messages?.length || 0
-          });
-          
-          container.scrollTo({
-            top: targetScroll,
-            behavior: "auto" // Always instant for keyboard
-          });
-        } else {
-          // Normal scroll behavior for non-keyboard scenarios
-          const keyboardBuffer = 0;
-          const optimalScrollTop = Math.max(0, scrollHeight - containerHeight + keyboardBuffer);
-          
-          container.scrollTo({
-            top: optimalScrollTop,
-            behavior: force ? "auto" : (smooth ? "smooth" : "auto")
-          });
-        }
-      });
-    };
-
-    // Premium timing for different scenarios
-    const getDelay = () => {
-      if (keyboardAware && isKeyboardVisible) return 200; // Allow keyboard animation to complete
-      if (force) return 0;
-      return 50;
-    };
-
-    setTimeout(scrollToPosition, getDelay());
+  const tooLong = text.trim().length > MAX_MESSAGE;
+  const canSend = text.trim() !== "" && !tooLong && !sendMutation.isPending;
+  // With a phone's own keyboard closed, it stays closed.
+  const goOnTyping = () => window.matchMedia("(pointer: coarse)").matches || box.current?.focus();
+  const toWrite = () => [box.current, list.current];
+  const send = () => {
+    if (!canSend) return;
+    stopTyping();
+    setText("");
+    setBoxProblem("");
+    sendMutation.mutate(text.trim());
+    goOnTyping();
   };
-
-  // Unified smart scroll for all message scenarios - always show latest message fully
-  const handleLatestMessageScroll = (messageCount: number) => {
-    if (messageCount === 0) {
-      // No messages - scroll to top smoothly for clean state
-      const container = messagesContainerRef.current;
-      if (container) {
-        container.scrollTo({ top: 0, behavior: "smooth" });
-      }
-      return;
-    }
-    
-    // For any number of messages, ensure latest is fully visible with premium timing
-    const forceInstant = messageCount === 1; // Instant for single message
-    scrollToBottom({ 
-      force: forceInstant, 
-      smooth: !forceInstant,
-      keyboardAware: isKeyboardVisible
-    });
+  const dropUnsent = (id: string) => {
+    setUnsent((current) => current.filter((message) => message.id !== id));
+    goOnTyping();
   };
-
-  // Premium auto-resize textarea with enhanced mobile optimization
-  useEffect(() => {
-    const textarea = textareaRef.current;
-    if (textarea) {
-      textarea.style.height = 'auto';
-      const baseHeight = 36;
-      const maxHeight = isKeyboardVisible ? 100 : 120;
-      const scrollHeight = textarea.scrollHeight;
-      
-      // Smooth height calculation with easing
-      const newHeight = Math.min(Math.max(scrollHeight, baseHeight), maxHeight);
-      textarea.style.height = `${newHeight}px`;
-      
-      // Enhanced transition timing for premium feel
-      textarea.style.transition = 'height 0.25s ease-out, transform 0.4s ease-out';
-    }
-  }, [newMessage, isKeyboardVisible]);
-
-  // Handle header scroll effect
-  useEffect(() => {
-    const handleScroll = () => {
-      setHeaderScrolled(window.scrollY > 0);
-    };
-
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  // Master scroll handler - intelligently handles all scroll scenarios
-  const masterScrollHandler = useCallback(() => {
-    if (!messages || messages.length === 0) return;
-    
-    const container = messagesContainerRef.current;
-    if (!container) return;
-    
-    // Always scroll to show the latest message fully, regardless of scenario
-    requestAnimationFrame(() => {
-      // Calculate scroll to show the bottom completely
-      const scrollHeight = container.scrollHeight;
-      const containerHeight = container.clientHeight;
-      const targetScrollTop = Math.max(0, scrollHeight - containerHeight);
-      
-      // Choose scroll behavior based on context
-      const shouldBeInstant = isKeyboardVisible || 
-                             (messages.length === 1) || 
-                             Math.abs(container.scrollTop - targetScrollTop) > containerHeight;
-      
-      container.scrollTo({
-        top: targetScrollTop,
-        behavior: shouldBeInstant ? "auto" : "smooth"
-      });
-      
-      console.log('Master scroll:', {
-        messageCount: messages.length,
-        isKeyboardVisible,
-        targetScrollTop,
-        behavior: shouldBeInstant ? "instant" : "smooth"
-      });
-    });
-  }, [messages, isKeyboardVisible]);
-
-  // Single effect to handle all scroll scenarios
-  useEffect(() => {
-    if (!isLoading && messages) {
-      // Initial delay for DOM updates, then ensure latest message is visible
-      const delay = isKeyboardVisible ? 250 : 100;
-      setTimeout(masterScrollHandler, delay);
-    }
-  }, [isLoading, messages?.length, isKeyboardVisible, masterScrollHandler]);
-
-  // Update connection status when user/household data becomes available
-  useEffect(() => {
-    if (user && household && connectionStatus === 'disconnected') {
-      setConnectionStatus('connecting');
-    }
-  }, [user, household, connectionStatus]);
-
-  const handleTyping = (value: string) => {
-    setNewMessage(value);
-    
-    if (!household || !user) return;
-    
-    const userName = formatDisplayName(user?.firstName, user?.lastName, user?.email);
-    
-    if (!isTyping) {
-      setIsTyping(true);
-      sendMessage?.({
-        type: "user_typing",
-        householdId: household?.id,
-        userId: user?.id,
-        userName,
-      });
-    }
-
-    // Clear existing timeout
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
-
-    // Set new timeout to stop typing indicator
-    typingTimeoutRef.current = setTimeout(() => {
-      if (isTyping) {
-        setIsTyping(false);
-        sendMessage?.({
-          type: "user_stopped_typing",
-          householdId: household?.id,
-          userId: user?.id,
-          userName,
-        });
-      }
-    }, 2000);
-  };
-
-  const sendMessageMutation = useMutation({
-    mutationFn: async (content: string) => {
-      const response = await fetch("/api/messages", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          content,
-          householdId: household?.id,
-          userId: user?.id,
-        }),
-      });
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Failed to send message: ${response.status} ${errorText}`);
-      }
-      return response.json();
-    },
-    onSuccess: (newMessage: any) => {
-      console.log('Message sent successfully:', newMessage.id);
-      
-      // Update cache immediately for instant UI feedback
-      queryClient.setQueryData(["/api/messages"], (old: any) => {
-        const currentMessages = old || [];
-        // Check if message already exists to prevent duplicates
-        const messageExists = currentMessages.some((msg: any) => msg.id === newMessage.id);
-        if (!messageExists) {
-          return [...currentMessages, newMessage];
-        }
-        return currentMessages;
-      });
-      
-      // Invalidate to ensure sync with server
-      queryClient.invalidateQueries({ 
-        queryKey: ["/api/messages"],
-        refetchType: 'none' // Don't refetch immediately, rely on WebSocket for real-time updates
-      });
-      
-      // Note: Server will broadcast via WebSocket to all clients including sender
-      // No need to manually send via WebSocket here
-      
-      // Auto-scroll to new message
-      setTimeout(() => {
-        scrollToBottom();
-      }, 100);
-    },
-    onError: (error) => {
-      console.error("Failed to send message:", error);
-    },
-  });
-
-  const handleSendMessage = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newMessage.trim() || !household || !user || sendMessageMutation.isPending) return;
-
-    const messageContent = newMessage.trim();
-    
-    // Clear typing timeout and state
-    if (typingTimeoutRef.current) {
-      clearTimeout(typingTimeoutRef.current);
-    }
-    if (isTyping) {
-      setIsTyping(false);
-      sendMessage?.({
-        type: "user_stopped_typing",
-        householdId: household?.id,
-        userId: user?.id,
-        userName: formatDisplayName(user?.firstName, user?.lastName, user?.email),
-      });
-    }
-
-    // Clear input immediately for better UX
-    setNewMessage("");
-
-    // For production reliability, always use API as primary method
-    // WebSocket will broadcast for real-time updates
-    sendMessageMutation.mutate(messageContent);
-  };
-
-  const conversationStarters = [
-    { icon: Coffee, text: "Who wants to grab coffee?", color: "text-amber-600" },
-    { icon: Home, text: "House meeting tonight?", color: "text-blue-600" },
-    { icon: ShoppingCart, text: "Need anything from the store?", color: "text-green-600" },
-    { icon: Calendar, text: "Plans for the weekend?", color: "text-purple-600" }
-  ];
-
-  const handleStarterClick = (text: string) => {
-    setNewMessage(text);
-  };
-
-  if (!user) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-ios-gray">
-        <div className="w-8 h-8 border-2 border-ios-blue border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
 
   return (
-    <div className="h-screen flex flex-col page-transition">
-      {/* Fixed Header with safe area support */}
-      <div 
-        className="fixed top-0 left-0 right-0 z-50"
-        style={{
-          backgroundColor: 'var(--header-bg)',
-          backdropFilter: 'blur(20px) saturate(1.8)',
-          WebkitBackdropFilter: 'blur(20px) saturate(1.8)',
-          paddingTop: 'env(safe-area-inset-top, 0px)',
-        }}
-      >
-        <div className="max-w-3xl mx-auto">
-          <div className="page-header bg-transparent">
-            <div className="flex items-center justify-between">
-              <div>
-                <h1 className="page-title" style={{ color: 'var(--text-primary)' }}>Messages</h1>
-                <p className="page-subtitle" style={{ color: 'var(--text-secondary)' }}>Chat with your household</p>
-              </div>
-              <div className="flex items-center space-x-2">
-                <div className={`w-2 h-2 rounded-full transition-all duration-300 ${
-                  connectionStatus === 'connected' ? 'bg-green-500 shadow-green-500/50 shadow-lg' : 
-                  connectionStatus === 'connecting' ? 'bg-yellow-500 animate-pulse shadow-yellow-500/50 shadow-lg' : 
-                  'bg-red-500 shadow-red-500/50 shadow-lg'
-                }`}></div>
-                <span className="text-xs font-medium transition-colors duration-300" style={{ color: 'var(--text-secondary)' }}>
-                  {connectionStatus === 'connected' ? 'Real-time' : 
-                   connectionStatus === 'connecting' ? 'Connecting...' : 
-                   'Syncing messages'}
-                </span>
-              </div>
+    <div
+      className={`flex flex-col max-w-md mx-auto page-transition ${keyboard.isOpen || keyboard.height <= 500 ? "chat-low" : ""}`}
+      style={keyboard.top === null ? { height: "100dvh" } : { position: "fixed", insetInline: 0, top: keyboard.top, height: keyboard.height }}
+    >
+      <div ref={header} className={`chat-header fixed top-0 left-0 right-0 z-50 ${keyboard.isTight ? "sr-only" : ""}`}>
+        <div className="page-header bg-transparent max-w-[430px] mx-auto">
+          <div className="flex items-center justify-between">
+            <div>
+              <h1 className="page-title">Messages</h1>
+              <p className="page-subtitle">Chat with your household</p>
+            </div>
+            <div role="status" className="flex items-center space-x-2">
+              <div aria-hidden className={`w-2 h-2 rounded-full ${statusLooks[live.status].dot}`} />
+              <span className="text-xs font-medium" style={{ color: "var(--text-secondary)" }}>{statusLooks[live.status].text}</span>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Scrollable Messages Container - Premium spacing */}
-      <div 
-        ref={messagesContainerRef}
-        className={`flex-1 overflow-y-auto transition-all duration-500 ease-out messages-content ${
-          isKeyboardVisible 
-            ? 'pb-40 min-h-[calc(100vh-6rem)]' // pb-40 = 160px, min-h for short conversations
-            : 'pb-52' // pb-52 = 208px, normal space above tab bar
-        }`}
-        style={{ 
-          transform: `translateY(${isKeyboardVisible ? '-5px' : '0px'})`,
-          filter: `brightness(${isKeyboardVisible ? '1.02' : '1'})`
-        }}
+      <div
+        ref={list}
+        tabIndex={0}
+        aria-label="Messages"
+        role="region"
+        className="focus-inset flex-1 min-h-0 overflow-y-auto [overflow-anchor:none] messages-content px-6 pb-4 low:pb-1"
       >
-        <div className="max-w-3xl mx-auto px-6">
-          <div className="space-y-4 min-h-full">
-            {isLoading ? (
-              <div className="flex justify-center py-8">
-                <div className="w-6 h-6 border-2 border-ios-blue border-t-transparent rounded-full animate-spin"></div>
-              </div>
-            ) : messages && messages.length === 0 ? (
-              <Card className="glass-card">
-                <CardContent className="p-6">
-                  <div className="text-center space-y-4">
-                    <MessageCircle className="w-12 h-12 text-gray-400 mx-auto" />
-                    <div>
-                      <h3 className="font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>Start the conversation</h3>
-                      <p className="text-sm mb-6" style={{ color: 'var(--text-secondary)' }}>Be the first to send a message to your household</p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      {conversationStarters.map((starter, index) => (
-                        <Button
-                          key={index}
-                          variant="outline"
-                          className="h-auto p-3 text-left justify-start glass-card hover:bg-white/50 transition-all duration-200"
-                          onClick={() => handleStarterClick(starter.text)}
-                        >
-                          <starter.icon className={`w-4 h-4 mr-2 ${starter.color}`} />
-                          <span className="text-sm">{starter.text}</span>
-                        </Button>
-                      ))}
-                    </div>
+        <div ref={content}>
+          {waiting ??
+            (messages.length === 0 ? (
+              <Fleeting as={Card} next={toWrite} className="glass-card mb-4">
+                <CardContent className="p-6 text-center">
+                  <MessageCircle className="w-12 h-12 mx-auto mb-4" style={{ color: "var(--text-tertiary)" }} aria-hidden />
+                  <h2 className="font-semibold mb-2" style={{ color: "var(--text-primary)" }}>Start the conversation</h2>
+                  <p className="text-sm mb-6" style={{ color: "var(--text-secondary)" }}>Be the first to send a message to your household</p>
+                  <div className="grid grid-cols-2 gap-3">
+                    {starters.map((starter) => (
+                      <button
+                        key={starter.text}
+                        type="button"
+                        onClick={() => {
+                          setText(starter.text);
+                          box.current?.focus();
+                        }}
+                        className="min-h-11 p-3 rounded-xl flex items-center text-left text-sm"
+                        style={{ background: "var(--surface-secondary)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
+                      >
+                        <starter.icon className={`w-4 h-4 mr-2 shrink-0 ${starter.color}`} aria-hidden />
+                        {starter.text}
+                      </button>
+                    ))}
                   </div>
                 </CardContent>
-              </Card>
+              </Fleeting>
             ) : (
-              <div className="space-y-4">
-                {messages && messages.map((message: any) => (
-                  <MessageBubble 
-                    key={message.id} 
-                    message={message} 
-                    currentUserId={user?.id} 
-                  />
-                ))}
-                
-                {/* Typing indicators */}
-                {typingUsers.length > 0 && (
-                  <div className="flex items-center space-x-3">
-                    <div className="flex-shrink-0">
-                      <div className="w-8 h-8 bg-gradient-to-br from-blue-400 to-blue-600 rounded-full flex items-center justify-center ring-2 ring-white shadow-lg">
-                        <span className="text-white text-xs font-semibold">
-                          {typingUsers.length > 1 ? `${typingUsers.length}` : typingUsers[0]?.[0]?.toUpperCase()}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex-1">
-                      <div className="glass-message-bubble received max-w-xs px-4 py-3 rounded-3xl shadow-lg">
-                        <div className="flex items-center space-x-1">
-                          <div className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce"></div>
-                          <div className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0.1s' }}></div>
-                          <div className="w-2 h-2 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: '0.2s' }}></div>
-                        </div>
-                      </div>
-                    </div>
+              <>
+                {chat.hasNextPage && (
+                  <div className="text-center mb-4">
+                    <button
+                      type="button"
+                      onClick={({ currentTarget }) => {
+                        void chat.fetchNextPage();
+                        if (currentTarget === document.activeElement) goTo(list.current); // It ends up far above what they are reading.
+                      }}
+                      disabled={chat.isFetchingNextPage}
+                      className={smallButton}
+                      style={{ background: "var(--surface-secondary)", border: "1px solid var(--border-strong)", color: "var(--text-primary)" }}
+                    >
+                      {chat.isFetchingNextPage ? "Loading…" : "Show earlier messages"}
+                    </button>
+                    {chat.isFetchNextPageError && (
+                      <p role="alert" className="mt-2 text-sm" style={{ color: "var(--negative)" }}>{chat.error?.message}</p>
+                    )}
                   </div>
                 )}
-                
-                <div ref={messagesEndRef} />
-              </div>
-            )}
-          </div>
+                {messages.map((message) => (
+                  <MessageBubble key={message.id} message={message} isOwn={message.userId === user.id} />
+                ))}
+              </>
+            ))}
+          {!waiting && live.typing.length > 0 && (
+            <p role="status" className="text-sm italic" style={{ color: "var(--text-secondary)" }}>
+              {live.typing.map(nameOf).join(" and ")} {live.typing.length === 1 ? "is" : "are"} typing…
+            </p>
+          )}
         </div>
       </div>
-      {/* Premium Message Input - Advanced keyboard adaptation */}
-      <div 
-        className="fixed left-0 right-0 z-40 px-4 transition-all duration-500 ease-out"
-        style={{ 
-          bottom: isKeyboardVisible ? '20px' : '108px',
-          transform: `translateY(${isKeyboardVisible ? '-2px' : '0px'}) scale(${isKeyboardVisible ? '1.015' : '1'})`,
-          transformOrigin: 'bottom center'
-        }}
-      >
-        <div 
-          className="max-w-3xl mx-auto transition-all duration-500 ease-out"
-          style={{
-            filter: `brightness(${isKeyboardVisible ? '1.04' : '1'}) saturate(${isKeyboardVisible ? '1.1' : '1'})`
-          }}
+
+      {!waiting && (
+        // It takes the room it needs, and the list has the rest. What did not go out scrolls when it is a lot.
+        <div
+          className={`max-h-[60%] flex flex-col ${
+            keyboard.isOpen ? "pb-5 low:pb-2" : "pb-[calc(108px+env(safe-area-inset-bottom,0px))] low:pb-[calc(var(--bar-gap)+62px)]"
+          }`}
         >
-          <div 
-            className="glass-card rounded-3xl shadow-lg border-0 transition-all duration-500 ease-out" 
-            style={{ 
-              padding: isKeyboardVisible ? '14px 16px' : '12px',
-              background: 'var(--surface)',
-              backdropFilter: isKeyboardVisible 
-                ? 'blur(30px) saturate(2.2) brightness(1.05)' 
-                : 'blur(25px) saturate(1.9)',
-              border: '1px solid var(--border)',
-              boxShadow: isKeyboardVisible 
-                ? 'var(--shadow-lg)' 
-                : 'var(--shadow-md)'
-            }}
-          >
-            <form onSubmit={handleSendMessage} className="flex items-end gap-3">
-              <div className="flex-1 relative">
+          <div className="min-h-0 overflow-y-auto px-4">
+            <div className="max-w-[398px] mx-auto space-y-2">
+              {boxProblem && (
+                <Fleeting next={toWrite}>
+                  <ErrorNote
+                    onDismiss={() => {
+                      setBoxProblem("");
+                      goOnTyping();
+                    }}
+                  >
+                    Your message was not sent. {boxProblem}
+                  </ErrorNote>
+                </Fleeting>
+              )}
+              {unsent.map(({ id, content, why }) => (
+                <Fleeting key={id} next={toWrite}>
+                  <ErrorNote>
+                    <p>This was not sent. {why}</p>
+                    <p className="font-medium line-clamp-2">{content}</p>
+                    <BusyButton
+                      isBusy={sendMutation.isPending}
+                      className={`${smallButton} -ml-4 aria-disabled:opacity-60`}
+                      style={{ color: "var(--primary)" }}
+                      onClick={() => {
+                        dropUnsent(id);
+                        sendMutation.mutate(content);
+                      }}
+                    >
+                      Send again
+                    </BusyButton>
+                    <button type="button" className={smallButton} style={{ color: "var(--negative)" }} onClick={() => dropUnsent(id)}>
+                      Discard
+                    </button>
+                  </ErrorNote>
+                </Fleeting>
+              ))}
+            </div>
+          </div>
+          <div className="shrink-0 w-full px-4 pt-2 low:pt-1">
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                send();
+              }}
+              className="message-box max-w-[398px] mx-auto flex items-end gap-3 rounded-3xl p-3 low:p-1"
+              style={{
+                background: "var(--surface-overlay)",
+                border: "1px solid var(--border-strong)",
+                boxShadow: "var(--shadow-md)",
+                backdropFilter: "blur(25px) saturate(1.9)",
+                WebkitBackdropFilter: "blur(25px) saturate(1.9)",
+              }}
+            >
+              <div className="flex-1 min-w-0">
                 <textarea
-                  ref={textareaRef}
-                  placeholder="Type a message..."
-                  value={newMessage}
-                  onChange={(e) => handleTyping(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                      e.preventDefault();
-                      if (newMessage.trim()) {
-                        handleSendMessage(e as any);
-                      }
-                    }
-                  }}
-                  onFocus={() => {
-                    // Enhanced focus scroll with keyboard awareness
-                    scrollToBottom({ force: true, smooth: false, keyboardAware: true });
-                  }}
+                  ref={box}
                   rows={1}
-                  className="message-input w-full text-base resize-none border-0 outline-0 transition-all duration-400 ease-out"
-                  style={{ 
-                    background: 'transparent',
-                    backgroundColor: 'transparent',
-                    color: 'var(--text-primary)',
-                    border: 'none',
-                    outline: 'none',
-                    boxShadow: 'none',
-                    padding: isKeyboardVisible ? '10px 14px' : '8px 12px',
-                    minHeight: '40px',
-                    maxHeight: isKeyboardVisible ? '100px' : '120px',
-                    lineHeight: '22px',
-                    overflowY: 'auto',
-                    fontSize: '16px',
-                    transform: `scale(${isKeyboardVisible ? '1.005' : '1'})`,
-                    letterSpacing: isKeyboardVisible ? '0.01em' : '0em'
+                  aria-label="Message"
+                  placeholder="Type a message…"
+                  aria-invalid={tooLong}
+                  aria-describedby="message-length"
+                  value={text}
+                  onChange={(event) => type(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    send();
                   }}
+                  className="message-input block w-full resize-none px-3 py-2 text-base leading-[22px] overflow-y-auto"
+                  style={{ color: "var(--text-primary)" }}
                 />
-              </div>
-              <Button
-                type="submit"
-                disabled={!newMessage.trim()}
-                className="rounded-full w-11 h-11 p-0 bg-gradient-to-r from-emerald-500 to-cyan-500 hover:from-emerald-600 hover:to-cyan-600 disabled:opacity-50 disabled:cursor-not-allowed shadow-lg flex-shrink-0 transition-all duration-400 ease-out"
-                style={{
-                  transform: `scale(${isKeyboardVisible ? '1.08' : '1'}) translateY(${isKeyboardVisible ? '-1px' : '0px'})`,
-                  boxShadow: isKeyboardVisible 
-                    ? '0 8px 25px rgba(16, 185, 129, 0.35), 0 0 0 1px rgba(255, 255, 255, 0.15) inset, 0 1px 0 rgba(255, 255, 255, 0.2) inset' 
-                    : '0 4px 15px rgba(16, 185, 129, 0.25), 0 0 0 1px rgba(255, 255, 255, 0.1) inset'
-                }}
-              >
-                <svg 
-                  className="w-5 h-5 text-white transition-transform duration-300" 
-                  fill="none" 
-                  stroke="currentColor" 
-                  viewBox="0 0 24 24"
-                  style={{
-                    transform: `scale(${isKeyboardVisible ? '1.05' : '1'})`
-                  }}
+                <p
+                  id="message-length"
+                  role="status"
+                  className={text.length > MAX_MESSAGE - 500 ? "px-3 text-xs" : "sr-only"}
+                  style={{ color: tooLong ? "var(--negative)" : "var(--text-secondary)" }}
                 >
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-                </svg>
-              </Button>
+                  {text.length > MAX_MESSAGE - 500 &&
+                    `${text.trim().length.toLocaleString("en-US")} of ${MAX_MESSAGE.toLocaleString("en-US")} characters${tooLong ? ". Shorten it to send." : ""}`}
+                </p>
+              </div>
+              <BusyButton
+                type="submit"
+                // Keeps the keyboard open for the next one, and the button under the finger.
+                onMouseDown={(event) => keyboard.isOpen && event.preventDefault()}
+                isBusy={!canSend}
+                aria-label="Send"
+                className="w-11 h-11 shrink-0 rounded-full flex items-center justify-center text-white bg-gradient-to-r from-emerald-700 to-cyan-700 shadow-lg aria-disabled:opacity-50 aria-disabled:cursor-not-allowed"
+              >
+                <Send size={18} aria-hidden />
+              </BusyButton>
             </form>
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

@@ -1,265 +1,175 @@
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { Card, CardContent } from "@/components/ui/card";
-import { useState, useEffect } from "react";
-import { useLocation } from "wouter";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus } from "lucide-react";
+import { Link } from "wouter";
+import type { CalendarEventDetails, Sent } from "@shared/schema";
+import { addDays, daysBetween } from "@shared/dates";
+import { useHomeTime, useHousehold } from "@/hooks/use-household";
+import { eventsDuring, writeDay } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
+import { refresh } from "@/lib/live";
 import { apiRequest } from "@/lib/queryClient";
-import { notificationService } from "@/lib/notifications";
 import CalendarEventCard from "@/components/calendar-event-card";
+import { waitingFor } from "@/components/load-state";
+import { Card, CardContent } from "@/components/ui/card";
 
-import { ChevronLeft, ChevronRight, Plus, Calendar as CalendarIcon } from "lucide-react";
+const monthButton = "w-11 h-11 rounded-full flex items-center justify-center btn-animated";
 
 export default function Calendar() {
-  const [selectedDate, setSelectedDate] = useState<Date | null>(new Date());
-  const [currentDate, setCurrentDate] = useState(new Date());
+  const { zone, today } = useHomeTime();
+  const [selected, setSelected] = useState(today);
+  const month = `${selected.slice(0, 7)}-01`; // always the first of a month
   const [headerScrolled, setHeaderScrolled] = useState(false);
-  const [, navigate] = useLocation();
-  
-  const queryClient = useQueryClient();
 
   useEffect(() => {
-    // Scroll to top when page loads
     window.scrollTo(0, 0);
-    
-    const handleScroll = () => {
-      setHeaderScrolled(window.scrollY > 20);
-    };
-
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
+    const handleScroll = () => setHeaderScrolled(window.scrollY > 20);
+    window.addEventListener("scroll", handleScroll);
+    return () => window.removeEventListener("scroll", handleScroll);
   }, []);
 
-  const { data: events = [], isLoading } = useQuery({
-    queryKey: ["/api/calendar"],
+  const eventsQuery = useQuery<Sent<CalendarEventDetails>[]>({ queryKey: ["/api/calendar"] });
+  const members = useHousehold().data?.members ?? [];
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => apiRequest("DELETE", `/api/calendar-events/${id}`),
+    onSuccess: () => refresh("events"),
   });
 
-  const deleteEventMutation = useMutation({
-    mutationFn: async (id: string) => {
-      await apiRequest("DELETE", `/api/calendar-events/${id}`);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/calendar"] });
-    },
-    onError: (error) => {
-      console.error('Error deleting event:', error);
-    },
-  });
+  const eventsOn = (day: string) => eventsDuring(eventsQuery.data ?? [], day, 1, zone);
+  const nextMonth = `${addDays(month, 31).slice(0, 7)}-01`;
+  const lastMonth = `${addDays(month, -1).slice(0, 7)}-01`;
+  /** A day in that month comes along, so what is below and the add button are never about another one. */
+  const showMonth = (first: string) => setSelected(first.slice(0, 7) === today.slice(0, 7) ? today : first);
+  const days = Array.from({ length: daysBetween(month, nextMonth) }, (_, index) => addDays(month, index));
+  const longDay = (day: string) => writeDay(day, { weekday: "long", month: "long", day: "numeric" });
 
-  const handleDeleteEvent = (id: string) => {
-    deleteEventMutation.mutate(id);
-  };
-
-  // Calendar logic
-  const currentMonth = currentDate.getMonth();
-  const currentYear = currentDate.getFullYear();
-  const today = new Date();
-  
-  const firstDayOfMonth = new Date(currentYear, currentMonth, 1);
-  const lastDayOfMonth = new Date(currentYear, currentMonth + 1, 0);
-  const daysInMonth = lastDayOfMonth.getDate();
-  const startingDayOfWeek = firstDayOfMonth.getDay();
-
-  const calendarDays = [];
-  // Add empty cells for days before the month starts
-  for (let i = 0; i < startingDayOfWeek; i++) {
-    calendarDays.push(null);
-  }
-  // Add all days of the month
-  for (let day = 1; day <= daysInMonth; day++) {
-    calendarDays.push(day);
-  }
-
-  const monthNames = ["January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December"];
-
-  const navigateMonth = (direction: 'prev' | 'next') => {
-    const newDate = new Date(currentDate);
-    if (direction === 'prev') {
-      newDate.setMonth(currentMonth - 1);
-    } else {
-      newDate.setMonth(currentMonth + 1);
-    }
-    setCurrentDate(newDate);
-  };
-
-  const handleDayClick = (day: number) => {
-    const clickedDate = new Date(currentYear, currentMonth, day);
-    setSelectedDate(clickedDate);
-  };
-
-  const getDayEvents = (day: number) => {
-    return (events as any).filter((event: any) => {
-      const eventDate = new Date(event.startDate);
-      return eventDate.getDate() === day && 
-             eventDate.getMonth() === currentMonth && 
-             eventDate.getFullYear() === currentYear;
-    });
-  };
-
-  if (isLoading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
-      </div>
-    );
-  }
+  const selectedEvents = eventsOn(selected);
+  const addPath = `/add-event?date=${selected}`;
 
   return (
     <div className="page-container page-transition">
-      {/* visionOS Header */}
-      <div className={`floating-header ${headerScrolled ? 'scrolled' : ''}`}>
+      <div className={`floating-header ${headerScrolled ? "scrolled" : ""}`}>
         <div className="page-header">
           <div className="flex items-center justify-between">
             <div>
               <h1 className="page-title">Calendar</h1>
               <p className="page-subtitle">Your household schedule</p>
             </div>
-            
-            <button 
-              onClick={() => navigate('/add-event')}
-              className="w-12 h-12 bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-lg btn-animated transition-all hover:scale-[1.05]">
-              <Plus size={24} className="text-white" />
-            </button>
-
+            <Link
+              href={addPath}
+              aria-label="Add event"
+              className="w-12 h-12 bg-gradient-to-br from-blue-500 to-blue-600 rounded-2xl flex items-center justify-center shadow-lg btn-animated"
+            >
+              <Plus size={24} className="text-white" aria-hidden />
+            </Link>
           </div>
         </div>
       </div>
-      {/* Calendar Section */}
-      <div className="content-with-header-compact px-6 mb-6">
-        <div className="smart-card p-6 animate-fade-in pl-[3px] pr-[3px]">
-          {/* Month Navigation */}
-          <div className="flex items-center justify-between mt-[16px] mb-[16px] ml-[4px] mr-[4px]">
-            <button
-              onClick={() => navigateMonth('prev')}
-              className="w-10 h-10 rounded-full flex items-center justify-center btn-animated"
-              style={{ backgroundColor: 'var(--bg-secondary)' }}
-            >
-              <ChevronLeft size={20} style={{ color: 'var(--text-secondary)' }} />
-            </button>
-            
-            <h2 className="text-2xl font-bold" style={{ color: 'var(--text-primary)' }}>
-              {monthNames[currentMonth]} {currentYear}
-            </h2>
-            
-            <button
-              onClick={() => navigateMonth('next')}
-              className="w-10 h-10 rounded-full flex items-center justify-center btn-animated"
-              style={{ backgroundColor: 'var(--bg-secondary)' }}
-            >
-              <ChevronRight size={20} style={{ color: 'var(--text-secondary)' }} />
-            </button>
-          </div>
 
-          {/* Calendar Grid */}
-          <div className="space-y-4">
-            {/* Day Headers */}
-            <div className="grid grid-cols-7 gap-2 ml-[6px] mr-[6px]">
-              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(day => (
-                <div key={day} className="text-center text-sm font-bold py-3" style={{ color: 'var(--text-secondary)' }}>
-                  {day}
-                </div>
-              ))}
-            </div>
-            
-            {/* Calendar Days */}
-            <div className="grid grid-cols-7 gap-2 pl-[6px] pr-[6px] pt-[12px] pb-[12px]">
-              {calendarDays.map((day, index) => {
-                if (!day) {
-                  return <div key={`empty-${index}`} className="h-12"></div>;
-                }
-                
-                const isToday = day === today.getDate() && 
-                               currentMonth === today.getMonth() && 
-                               currentYear === today.getFullYear();
-                const isSelected = selectedDate && 
-                                 day === selectedDate.getDate() && 
-                                 currentMonth === selectedDate.getMonth() && 
-                                 currentYear === selectedDate.getFullYear();
-                const dayEvents = getDayEvents(day);
-                const hasEvents = dayEvents.length > 0;
-
-                return (
-                  <button
-                    key={`day-${day}`}
-                    onClick={() => handleDayClick(day)}
-                    className={`h-12 rounded-xl text-center font-medium transition-all duration-200 relative btn-animated ${
-                      isSelected 
-                        ? 'bg-primary text-white shadow-lg' 
-                        : isToday
-                        ? 'text-primary font-semibold border border-primary'
-                        : ''
-                    }`}
-                    style={{
-                      backgroundColor: isSelected ? '#3B82F6' : 
-                                     isToday ? 'rgba(59, 130, 246, 0.1)' :
-                                     hasEvents ? 'var(--surface-secondary)' : 'transparent',
-                      color: isSelected ? '#ffffff' :
-                             isToday ? '#3B82F6' :
-                             hasEvents ? 'var(--text-primary)' : 'var(--text-secondary)',
-                      borderColor: isToday ? '#3B82F6' : 'transparent',
-                      fontWeight: isSelected ? '600' : isToday ? '600' : '500'
-                    }}
-                  >
-                    <span className="text-sm">{day}</span>
-                    {hasEvents && !isSelected && (
-                      <div className="absolute top-1 right-1 w-2 h-2 bg-primary rounded-full"></div>
-                    )}
+      <div className="content-with-header px-6 space-y-6">
+        {waitingFor("your calendar", eventsQuery) ?? (
+          <>
+            <Card className="glass-card">
+              <CardContent className="py-6 px-2">
+                <div className="flex items-center justify-between mb-4 px-1">
+                  <button type="button" onClick={() => showMonth(lastMonth)} aria-label="Previous month" className={monthButton}>
+                    <ChevronLeft size={20} style={{ color: "var(--text-secondary)" }} aria-hidden />
                   </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
-      </div>
-      {/* Selected Day Events */}
-      {selectedDate && (
-        <div className="px-6 pb-8 calendar-events-enter" key={selectedDate.toDateString()}>
-          <div className="smart-card p-6 calendar-card-enter">
-            <div className="flex items-center justify-between pl-[16px] pr-[16px] mt-[16px] mb-[16px]">
-              <h3 className="text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-                {selectedDate.toDateString() === new Date().toDateString() ? 'Today' : 
-                 selectedDate.toLocaleDateString('en-US', { 
-                   weekday: 'long',
-                   month: 'short', 
-                   day: 'numeric'
-                 })}
-              </h3>
-              <button
-                onClick={() => navigate('/add-event')}
-                className="bg-primary text-white px-4 py-2 rounded-xl font-semibold btn-animated"
-              >
-                Add Event
-              </button>
-            </div>
-            
-            {getDayEvents(selectedDate.getDate()).length === 0 ? (
-              <div className="text-center py-12">
-                <div className="w-16 h-16 flex items-center justify-center mx-auto mb-4">
-                  <CalendarIcon size={28} style={{ color: 'var(--text-secondary)' }} />
+                  <h2 aria-live="polite" className="text-2xl font-bold" style={{ color: "var(--text-primary)" }}>
+                    {writeDay(month, { month: "long", year: "numeric" })}
+                  </h2>
+                  <button type="button" onClick={() => showMonth(nextMonth)} aria-label="Next month" className={monthButton}>
+                    <ChevronRight size={20} style={{ color: "var(--text-secondary)" }} aria-hidden />
+                  </button>
                 </div>
-                <h4 className="text-lg font-semibold mb-2" style={{ color: 'var(--text-primary)' }}>No events scheduled</h4>
-                <p className="mb-6" style={{ color: 'var(--text-secondary)' }}>This day is completely free</p>
-                <button 
-                  onClick={() => navigate('/add-event')}
-                  className="bg-primary text-white px-6 py-3 rounded-xl font-semibold btn-animated"
-                >
-                  Create an Event
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {getDayEvents(selectedDate.getDate()).map((event: any, index: number) => (
-                  <CalendarEventCard 
-                    key={event.id} 
-                    event={event} 
-                    onDelete={handleDeleteEvent} 
-                    index={index} 
-                  />
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+
+                <div aria-hidden className="grid grid-cols-7 gap-1">
+                  {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((name) => (
+                    <div key={name} className="text-center text-sm font-bold py-3" style={{ color: "var(--text-secondary)" }}>{name}</div>
+                  ))}
+                </div>
+                <div className="grid grid-cols-7 gap-1 pt-3">
+                  {days.map((day) => {
+                    const count = eventsOn(day).length;
+                    const chosen = day === selected;
+                    const isToday = day === today;
+                    return (
+                      <button
+                        key={day}
+                        type="button"
+                        onClick={() => setSelected(day)}
+                        aria-label={`${longDay(day)}${count ? `, ${count} ${count === 1 ? "event" : "events"}` : ""}`}
+                        aria-pressed={chosen}
+                        aria-current={isToday ? "date" : undefined}
+                        className="h-12 rounded-xl text-sm relative"
+                        style={{
+                          gridColumnStart: day === month ? new Date(day).getUTCDay() + 1 : undefined,
+                          background: chosen
+                            ? "var(--primary-fill)"
+                            : isToday
+                              ? "rgba(59, 130, 246, 0.1)"
+                              : count
+                                ? "var(--surface-secondary)"
+                                : "transparent",
+                          color: chosen ? "#ffffff" : isToday ? "var(--primary)" : count ? "var(--text-primary)" : "var(--text-secondary)",
+                          border: `1px solid ${isToday ? "var(--primary)" : "transparent"}`,
+                          fontWeight: chosen || isToday ? 600 : 500,
+                        }}
+                      >
+                        {Number(day.slice(8))}
+                        {count > 0 && !chosen && (
+                          <span className="absolute top-1 right-1 w-2 h-2 rounded-full" style={{ background: "var(--primary)" }} />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="glass-card">
+              <CardContent className="p-6">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <h2 className="text-xl font-bold" style={{ color: "var(--text-primary)" }}>
+                    {selected === today ? "Today" : writeDay(selected, { weekday: "long", month: "short", day: "numeric" })}
+                  </h2>
+                  {selectedEvents.length > 0 && (
+                    <Fleeting
+                      as={Link}
+                      href={addPath}
+                      className="shrink-0 min-h-11 px-4 flex items-center rounded-xl font-semibold text-white btn-animated"
+                      style={{ background: "var(--primary-fill)" }}
+                    >
+                      Add Event
+                    </Fleeting>
+                  )}
+                </div>
+
+                {selectedEvents.length === 0 ? (
+                  <Fleeting className="text-center py-8">
+                    <CalendarIcon size={28} className="mx-auto mb-4" style={{ color: "var(--text-secondary)" }} aria-hidden />
+                    <h3 className="text-lg font-semibold mb-2" style={{ color: "var(--text-primary)" }}>No events scheduled</h3>
+                    <p className="mb-6" style={{ color: "var(--text-secondary)" }}>This day is completely free</p>
+                    <Link
+                      href={addPath}
+                      className="inline-block px-6 py-3 rounded-xl font-semibold text-white btn-animated"
+                      style={{ background: "var(--primary-fill)" }}
+                    >
+                      Create an Event
+                    </Link>
+                  </Fleeting>
+                ) : (
+                  <div className="space-y-4">
+                    {selectedEvents.map((event) => (
+                      <CalendarEventCard key={event.id + event.startDate} event={event} members={members} onDelete={deleteMutation.mutate} />
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </>
+        )}
+      </div>
     </div>
   );
 }

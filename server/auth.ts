@@ -1,37 +1,35 @@
+import { createHash, randomBytes, scrypt, timingSafeEqual } from "crypto";
+import { promisify } from "util";
+import type { Express, Request, RequestHandler } from "express";
+import session from "express-session";
+import { nanoid } from "nanoid";
 import passport from "passport";
 import { Strategy as LocalStrategy } from "passport-local";
-import { Express } from "express";
-import session from "express-session";
-import { scrypt, randomBytes, timingSafeEqual } from "crypto";
-import { promisify } from "util";
+import { z } from "zod";
+import {
+  deleteAccountSchema, deletePhotoSchema, forgotPasswordSchema, loginSchema, registerSchema, resetPasswordSchema, updateUserSchema,
+  type Account, type SessionUser,
+} from "@shared/schema";
+import { config } from "./config";
+import { sendEmail } from "./email";
+import { HttpError } from "./errors";
+import { found, homeOnScreen, isAuthenticated, route } from "./http";
+import { aDay, limitTo } from "./limits";
+import { billAdded, movedOut } from "./news";
+import { announce, disconnectSession, disconnectUser } from "./realtime";
 import { storage } from "./storage";
-import { User, loginSchema, registerSchema } from "@shared/schema";
-import connectPg from "connect-pg-simple";
-import { nanoid } from "nanoid";
-import multer from "multer";
-import path from "path";
-import { promises as fs } from "fs";
-import { uploadImage, deleteImage } from "./supabase";
+import { photoAddress, storesPhotos, uploadPhoto } from "./supabase";
+import { photosIn, takePhotos } from "./uploads";
 
 declare global {
   namespace Express {
-    interface User {
-      id: string;
-      email: string;
-      firstName?: string;
-      lastName?: string;
-      profileImageUrl?: string;
-      verified?: boolean;
-      phoneNumber?: string;
-      dateOfBirth?: Date;
-      idVerified?: boolean;
-      createdAt?: Date;
-      updatedAt?: Date;
-    }
+    interface User extends SessionUser {}
   }
 }
 
 const scryptAsync = promisify(scrypt);
+const HOUR = 60 * 60 * 1000;
+const WEEK = 7 * 24 * HOUR;
 
 async function hashPassword(password: string) {
   const salt = randomBytes(16).toString("hex");
@@ -41,380 +39,248 @@ async function hashPassword(password: string) {
 
 async function comparePasswords(supplied: string, stored: string) {
   const [hashed, salt] = stored.split(".");
-  const hashedBuf = Buffer.from(hashed, "hex");
   const suppliedBuf = (await scryptAsync(supplied, salt, 64)) as Buffer;
-  return timingSafeEqual(hashedBuf, suppliedBuf);
+  return timingSafeEqual(Buffer.from(hashed, "hex"), suppliedBuf);
 }
 
-// Configure multer for in-memory storage (for Supabase upload)
-const upload = multer({
-  storage: multer.memoryStorage(),
-  limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB limit
-  },
-  fileFilter: (req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) {
-      cb(null, true);
-    } else {
-      cb(new Error('Only image files are allowed'));
-    }
-  }
+/** All that is kept of a reset link, so nobody can use one by reading the database. */
+const hashToken = (token: string) => createHash("sha256").update(token).digest("hex");
+
+function toSessionUser(user: Account): SessionUser {
+  const { password: _password, ...rest } = user;
+  return rest;
+}
+
+function signIn(req: Request, user: Account): Promise<void> {
+  return new Promise((resolve, reject) => req.login(toSessionUser(user), (err) => (err ? reject(err) : resolve())));
+}
+
+/** Ends this session and its live connections. The next person on this device must not get their notifications. */
+async function signOut(req: Request, endpoint?: string): Promise<void> {
+  if (!req.user) return; // Nothing to end, and what follows would write down a new session for anyone who asks.
+  if (endpoint) await storage.deletePushSubscription(req.user.id, endpoint);
+  const { sessionID } = req; // Signing out replaces it.
+  await new Promise<void>((resolve, reject) => req.logout((err) => (err ? reject(err) : resolve())));
+  disconnectSession(sessionID);
+}
+
+/** Emails a link for choosing a new password, if this address has an account. */
+async function sendResetLink(email: string): Promise<void> {
+  const token = randomBytes(32).toString("base64url");
+  const user = await storage.createPasswordReset(email, hashToken(token), new Date(Date.now() + HOUR));
+  if (!user) return;
+  // Browsers keep what comes after a # to themselves, so the token never shows up in a request or a log.
+  const link = new URL(`/reset-password#${token}`, config.email!.appUrl);
+  await sendEmail(
+    user.email,
+    "Choose a new myRoommate password",
+    `Someone asked for a new password for your myRoommate account. To choose one, open this link within an hour:\n\n${link}\n\nIf you did not ask for this, ignore this email. Your password stays the same.`,
+  );
+}
+
+/** Tells someone that their password was changed, in case it was not them. Whoever did it can read their email. */
+function sendPasswordChanged(email: string): Promise<void> {
+  const link = new URL("/forgot-password", config.email!.appUrl);
+  return sendEmail(
+    email,
+    "Your myRoommate password was changed",
+    `The password of your myRoommate account was just changed. If that was you, there is nothing to do.\n\nIf it was not, someone else can read your email, so choose a new password there first and then ask for a new myRoommate link here:\n\n${link}`,
+  );
+}
+
+/** Lets roommates see a new name, photo or colour. */
+async function announceMe(userId: string) {
+  const membership = await storage.getUserHousehold(userId);
+  if (membership) announce(membership.householdId, "members");
+}
+
+// Against guessing a password, so only the wrong ones count.
+const signInLimit = limitTo(20, { skipSuccessfulRequests: true });
+// Each one that works takes time to check and stays for a week. Not for each account, or a stranger could lock someone out.
+const allSignInsLimit = limitTo(60);
+// Everyone gets a share of what the server does at once, so nobody may have any number of accounts.
+const signUpLimit = limitTo(20);
+const resetLimit = limitTo(20);
+const mailLimit = limitTo(20, aDay); // a mail plan can have as few as 100 a day, for everyone
+const photoLimit = limitTo(20); // each one is held in memory and keeps a line to the photo storage
+// Counts the address asked for, whether or not it has an account, so nobody's inbox can be flooded.
+const addressAsked = (req: Request) => forgotPasswordSchema.safeParse(req.body).data?.email;
+const inboxLimit = limitTo(5, {
+  windowMs: HOUR,
+  skip: (req) => !addressAsked(req), // Not an address, which the route says itself.
+  keyGenerator: (req) => addressAsked(req)!,
+  message: { message: "Too many tries for this address. Please wait an hour." },
 });
 
-export function setupAuth(app: Express) {
-  const sessionTtl = 7 * 24 * 60 * 60 * 1000; // 1 week
-  const pgStore = connectPg(session);
-  const sessionStore = new pgStore({
-    conString: process.env.DATABASE_URL,
-    createTableIfMissing: true,
-    ttl: sessionTtl,
-    tableName: "sessions",
-  });
-
-  const sessionSettings: session.SessionOptions = {
-    secret: process.env.SESSION_SECRET || "your-secret-key",
+/** Sets up sign-in and returns the session handler, which live updates also use. */
+export function setupAuth(app: Express, store: session.Store): RequestHandler {
+  const sessionMiddleware = session({
+    secret: config.sessionSecret,
     resave: false,
+    rolling: true, // The week starts again each time they use the app.
     saveUninitialized: false,
-    store: sessionStore,
-    name: "sessionId", // Custom session name for security
+    store,
+    name: "sessionId",
     cookie: {
       httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: process.env.NODE_ENV === "production" ? "strict" : "lax",
-      maxAge: sessionTtl,
+      secure: config.isProduction,
+      sameSite: config.isProduction ? "strict" : "lax",
+      maxAge: WEEK,
     },
-  };
-
-  app.set("trust proxy", 1);
-  app.use(session(sessionSettings));
+  });
+  app.use(sessionMiddleware);
   app.use(passport.initialize());
   app.use(passport.session());
 
   passport.use(
-    new LocalStrategy(
-      { usernameField: "email" },
-      async (email, password, done) => {
-        try {
-          const user = await storage.getUserByEmail(email);
-          if (!user || !(await comparePasswords(password, user.password))) {
-            return done(null, false, { message: "Invalid email or password" });
-          }
-          
-          // Skip email verification for now
-          // if (!user.verified) {
-          //   return done(null, false, { message: "Please verify your email address" });
-          // }
-          
-          // Don't return password in user object
-          const { password: _, ...userWithoutPassword } = user;
-          return done(null, userWithoutPassword as any);
-        } catch (error) {
-          return done(error);
+    new LocalStrategy({ usernameField: "email" }, async (email, password, done) => {
+      try {
+        const user = await storage.getUserByEmail(email);
+        if (!user || !(await comparePasswords(password, user.password))) {
+          return done(null, false, { message: "Invalid email or password" });
         }
+        return done(null, user);
+      } catch (error) {
+        return done(error);
       }
-    )
+    }),
   );
-
   passport.serializeUser((user, done) => done(null, user.id));
-  
   passport.deserializeUser(async (id: string, done) => {
     try {
       const user = await storage.getUser(id);
-      if (user) {
-        const { password: _, ...userWithoutPassword } = user;
-        done(null, userWithoutPassword as any);
-      } else {
-        done(null, false);
-      }
+      done(null, user ? toSessionUser(user) : false);
     } catch (error) {
       done(error);
     }
   });
 
-  // Register endpoint - support both POST (for app) and GET (for direct browser access)
-  const handleRegister = async (req: any, res: any, next: any) => {
-    // If it's a direct browser request (GET), redirect to auth page
-    if (req.method === 'GET') {
-      return res.redirect('/auth');
-    }
-    
-    // Handle POST register
-    try {
-      const validatedData = registerSchema.parse(req.body);
-      
-      // Check if user already exists
-      const existingUser = await storage.getUserByEmail(validatedData.email);
-      if (existingUser) {
-        return res.status(400).json({ message: "Email already registered" });
-      }
-
-      // Hash password and create user
-      const hashedPassword = await hashPassword(validatedData.password);
-      const verificationToken = nanoid(32);
-      
-      const user = await storage.createUser({
-        id: nanoid(),
-        email: validatedData.email,
-        password: hashedPassword,
-        firstName: validatedData.firstName,
-        lastName: validatedData.lastName,
-        phoneNumber: validatedData.phoneNumber || null,
-        dateOfBirth: validatedData.dateOfBirth || null,
-        verificationToken,
-        verified: true, // Auto-verify for now
-        idVerified: false,
-        profileImageUrl: null,
-        profileColor: 'blue', // Default avatar color
-        wasKickedFromHousehold: false,
-        createdAt: new Date(),
-        updatedAt: new Date(),
-      });
-
-      // Auto login after registration
-      req.login(user, (err: any) => {
-        if (err) return next(err);
-        
-        // Return JSON for API calls, redirect for browser requests
-        if (req.headers['content-type']?.includes('application/json') || req.headers['accept']?.includes('application/json')) {
-          const { password: _, ...userWithoutPassword } = user;
-          res.status(201).json(userWithoutPassword);
-        } else {
-          res.redirect('/');
-        }
-      });
-    } catch (error: any) {
-      if (error.name === "ZodError") {
-        return res.status(400).json({ message: error.errors[0].message });
-      }
-      console.error("Registration error:", error);
-      res.status(500).json({ message: "Registration failed. Please try again." });
-    }
-  };
-
-  app.post("/api/register", handleRegister);
-  app.get("/api/register", handleRegister);
-
-  // Login endpoint - support both POST (for app) and GET (for direct browser access)
-  const handleLogin = (req: any, res: any, next: any) => {
-    // If it's a direct browser request (GET), redirect to auth page
-    if (req.method === 'GET') {
-      return res.redirect('/auth');
-    }
-    
-    // Handle POST login
-    try {
-      loginSchema.parse(req.body);
-      
-      passport.authenticate("local", (err: any, user: any, info: any) => {
-        if (err) return next(err);
-        if (!user) {
-          return res.status(401).json({ message: info?.message || "Invalid credentials" });
-        }
-        
-        req.login(user, (err: any) => {
-          if (err) return next(err);
-          
-          // Return JSON for API calls, redirect for browser requests
-          if (req.headers['content-type']?.includes('application/json') || req.headers['accept']?.includes('application/json')) {
-            const { password: _, ...userWithoutPassword } = user;
-            res.status(200).json(userWithoutPassword);
-          } else {
-            res.redirect('/');
-          }
-        });
-      })(req, res, next);
-    } catch (error: any) {
-      if (error.name === "ZodError") {
-        return res.status(400).json({ message: error.errors[0].message });
-      }
-      next(error);
-    }
-  };
-
-  app.post("/api/login", handleLogin);
-  app.get("/api/login", handleLogin);
-
-  // Logout endpoint - support both POST (for app) and GET (for direct browser access)
-  const handleLogout = (req: any, res: any, next: any) => {
-    req.logout((err: any) => {
-      if (err) return next(err);
-      
-      // Return JSON for API calls, redirect for browser requests
-      if (req.headers['content-type']?.includes('application/json') || req.headers['accept']?.includes('application/json')) {
-        res.status(200).json({ message: "Logged out successfully" });
-      } else {
-        res.redirect('/');
-      }
+  app.post("/api/register", signUpLimit, route(async (req, res) => {
+    const data = registerSchema.parse(req.body);
+    const user = await storage.createUser({
+      id: nanoid(),
+      email: data.email,
+      password: await hashPassword(data.password),
+      firstName: data.firstName,
+      lastName: data.lastName,
+      profileColor: data.profileColor,
     });
+    if (!user) throw new HttpError(400, "Email already registered");
+    await signIn(req, user);
+    res.status(201).json(toSessionUser(user));
+  }));
+
+  app.post("/api/login", allSignInsLimit, signInLimit, (req, res, next) => {
+    const input = loginSchema.safeParse(req.body);
+    if (!input.success) return next(new HttpError(400, input.error.issues[0].message));
+    req.body = input.data;
+    passport.authenticate("local", (err: unknown, user: Account | false, info?: { message: string }) => {
+      if (err) return next(err);
+      if (!user) return next(new HttpError(401, info?.message || "Invalid email or password"));
+      finishLogin(req, user).then(() => res.json(toSessionUser(user)), next);
+    })(req, res, next);
+  });
+
+  const finishLogin = async (req: Request, user: Account) => {
+    await signIn(req, user);
+    // The password may have been changed while this one was being checked, and that signs everyone out.
+    if ((await storage.getUser(user.id))?.password === user.password) return;
+    await signOut(req);
+    throw new HttpError(401, "Invalid email or password");
   };
 
-  app.post("/api/logout", handleLogout);
-  app.get("/api/logout", handleLogout);
+  // Password reset. Both answers say nothing about who has an account.
+  const requireEmail: RequestHandler = (_req, _res, next) =>
+    next(config.email ? undefined : new HttpError(503, "This server cannot send emails, so passwords cannot be reset."));
 
-  // Get current user
-  app.get("/api/user", (req, res) => {
-    if (!req.isAuthenticated()) {
-      return res.status(401).json({ message: "Unauthorized" });
+  app.get("/api/forgot-password", (_req, res) => res.json({ available: !!config.email }));
+
+  app.post("/api/forgot-password", requireEmail, mailLimit, inboxLimit, route(async (req, res) => {
+    const { email } = forgotPasswordSchema.parse(req.body);
+    res.json({ success: true });
+    // Only looked up after the answer, so the time it takes gives nothing away either.
+    sendResetLink(email).catch((error) => console.error("Could not make a reset link:", error));
+  }));
+
+  app.post("/api/reset-password", requireEmail, resetLimit, route(async (req, res) => {
+    const { token, password, endpoint } = resetPasswordSchema.parse(req.body);
+    const user = await storage.resetPassword(hashToken(token), await hashPassword(password));
+    if (!user) throw new HttpError(400, "This link does not work any more. It lasts an hour and can be used once.");
+    void sendPasswordChanged(user.email); // Saved by now, whatever happens next. Nobody waits for the email.
+    disconnectUser(user.id);
+    await signOut(req, endpoint); // Someone else may have been using this device.
+    await signIn(req, user);
+    res.json(toSessionUser(user));
+  }));
+
+  app.post("/api/logout", route(async (req, res) => {
+    const { endpoint } = z.object({ endpoint: z.string().optional() }).parse(req.body ?? {});
+    await signOut(req, endpoint);
+    res.json({ success: true });
+  }));
+
+  app.delete("/api/user", signInLimit, isAuthenticated, route(async (req, res) => {
+    const { password, isLastOne, debts } = deleteAccountSchema.parse(req.body);
+    const home = homeOnScreen(req);
+    const user = found(await storage.getUser(req.user!.id), "User");
+    if (!(await comparePasswords(password, user.password))) throw new HttpError(403, "That is not your password");
+    const { moved, addedBills } = await storage.deleteAccount(user, { home, isLastOne }, debts);
+    if (!moved) {
+      for (const bill of addedBills) billAdded(bill);
+      throw new HttpError(409, "What is still owed has changed since you opened this. Have a look and try again.");
     }
-    res.json(req.user);
-  });
+    movedOut(user.id, moved);
+    await signOut(req);
+    res.json({ success: true });
+  }));
 
-  // Update user profile
-  app.patch("/api/user", async (req, res) => {
-    if (!req.isAuthenticated()) {
-      return res.status(401).json({ message: "Unauthorized" });
-    }
+  app.get("/api/user/debts", isAuthenticated, route(async (req, res) => {
+    res.json(await storage.getDebts(req.user!.id));
+  }));
 
+  app.get("/api/user", isAuthenticated, (req, res) => res.json(req.user));
+
+  app.patch("/api/user", isAuthenticated, route(async (req, res) => {
+    const updates = updateUserSchema.parse(req.body);
+    if (Object.keys(updates).length === 0) throw new HttpError(400, "No valid fields to update");
+    const updated = found(await storage.updateUser(req.user!.id, updates), "User");
+    await announceMe(updated.id);
+    res.json(toSessionUser(updated));
+  }));
+
+  // Profile photos. The app only offers them when this server can keep them.
+  app.get("/api/user/profile-image", (_req, res) => res.json({ available: storesPhotos }));
+
+  app.post("/api/user/profile-image", photoLimit, isAuthenticated, takePhotos("profileImage", 1), route(async (req, res) => {
+    const [photo] = photosIn(req);
+    if (!photo) throw new HttpError(400, "No image file provided");
+    if (!storesPhotos) throw new HttpError(503, "This server cannot keep profile photos.");
+    const name = `profiles/${req.user!.id}-${nanoid()}.jpg`;
+    const url = photoAddress(name);
+    await storage.photoIsComing(url);
     try {
-      const user = req.user as Express.User;
-      const updateData: any = {};
-      
-      // Only allow specific fields to be updated - using explicit property access
-      if (req.body.firstName !== undefined) {
-        updateData.firstName = req.body.firstName;
-      }
-      if (req.body.lastName !== undefined) {
-        updateData.lastName = req.body.lastName;
-      }
-      if (req.body.profileColor !== undefined) {
-        updateData.profileColor = req.body.profileColor;
-      }
-
-      if (Object.keys(updateData).length === 0) {
-        return res.status(400).json({ message: "No valid fields to update" });
-      }
-
-      const updatedUser = await storage.updateUser(user.id, updateData);
-      
-      if (!updatedUser) {
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      const { password: _, ...userWithoutPassword } = updatedUser;
-      res.json(userWithoutPassword);
+      await uploadPhoto(name, photo);
     } catch (error) {
-      console.error("User update error:", error);
-      res.status(500).json({ message: "Failed to update user profile" });
+      console.error("Could not upload a photo:", (error as Error).message);
+      throw new HttpError(503, "The photo could not be saved. Please try again.");
     }
-  });
+    const updated = await storage.setProfilePhoto(req.user!.id, url);
+    if (!updated) throw new HttpError(401, "Please sign in again"); // The account was deleted while this was on its way.
+    await announceMe(updated.id);
+    res.json(toSessionUser(updated));
+  }));
 
-  // Profile image upload endpoint
-  app.post("/api/user/profile-image", upload.single('profileImage'), async (req, res) => {
-    if (!req.isAuthenticated()) return res.sendStatus(401);
-    
-    try {
-      if (!req.file) {
-        return res.status(400).json({ message: "No image file provided" });
-      }
+  app.delete("/api/user/profile-image", isAuthenticated, route(async (req, res) => {
+    const { photo } = deletePhotoSchema.parse(req.body);
+    const updated = found(await storage.setProfilePhoto(req.user!.id, null, photo), "User");
+    await announceMe(updated.id);
+    res.json(toSessionUser(updated));
+  }));
 
-      const user = req.user as Express.User;
-      
-      // Generate unique filename for Supabase storage
-      const ext = path.extname(req.file.originalname);
-      const fileName = `profiles/${user.id}-${nanoid()}${ext}`;
-      
-      // Upload to Supabase storage
-      const publicUrl = await uploadImage(req.file.buffer, fileName, req.file.mimetype);
-      
-      if (!publicUrl) {
-        return res.status(500).json({ message: "Failed to upload image to storage" });
-      }
-      
-      // Update user profile image in database
-      const updatedUser = await storage.updateUserProfileImage(user.id, publicUrl);
-      
-      if (!updatedUser) {
-        return res.status(404).json({ message: "User not found" });
-      }
+  app.post("/api/user/clear-kicked-flag", isAuthenticated, route(async (req, res) => {
+    await storage.clearKickedFlag(req.user!.id);
+    res.json({ success: true });
+  }));
 
-      // Remove old profile image from Supabase storage if it exists
-      if (user.profileImageUrl && user.profileImageUrl.includes('supabase')) {
-        try {
-          const urlParts = user.profileImageUrl.split('/');
-          const oldFileName = urlParts[urlParts.length - 1];
-          await deleteImage(`profiles/${oldFileName}`);
-        } catch (error) {
-          console.log('Could not remove old profile image from storage:', error);
-        }
-      }
-
-      const { password: _, ...userWithoutPassword } = updatedUser;
-      res.json(userWithoutPassword);
-    } catch (error) {
-      console.error("Profile image upload error:", error);
-      res.status(500).json({ message: "Failed to upload profile image" });
-    }
-  });
-
-  // Remove profile image endpoint
-  app.delete("/api/user/profile-image", async (req, res) => {
-    if (!req.isAuthenticated()) return res.sendStatus(401);
-    
-    try {
-      const user = req.user as Express.User;
-      
-      if (!user.profileImageUrl) {
-        return res.status(400).json({ message: "No profile image to remove" });
-      }
-
-      // Remove file from Supabase storage
-      if (user.profileImageUrl.includes('supabase')) {
-        try {
-          const urlParts = user.profileImageUrl.split('/');
-          const fileName = urlParts[urlParts.length - 1];
-          await deleteImage(`profiles/${fileName}`);
-        } catch (error) {
-          console.log('Could not remove profile image from storage:', error);
-        }
-      }
-
-      // Update user in database
-      const updatedUser = await storage.updateUserProfileImage(user.id, null);
-      
-      if (!updatedUser) {
-        return res.status(404).json({ message: "User not found" });
-      }
-
-      const { password: _, ...userWithoutPassword } = updatedUser;
-      res.json(userWithoutPassword);
-    } catch (error) {
-      console.error("Profile image removal error:", error);
-      res.status(500).json({ message: "Failed to remove profile image" });
-    }
-  });
-
-  // Check if user was kicked from household
-  app.get("/api/user/kicked-status", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ message: "Unauthorized" });
-    
-    try {
-      const user = req.user as Express.User;
-      const freshUser = await storage.getUser(user.id);
-      res.json({ wasKicked: freshUser?.wasKickedFromHousehold || false });
-    } catch (error) {
-      console.error("Failed to get kicked status:", error);
-      res.status(500).json({ message: "Failed to get kicked status" });
-    }
-  });
-
-  // Clear kicked flag
-  app.post("/api/user/clear-kicked-flag", async (req, res) => {
-    if (!req.isAuthenticated()) return res.status(401).json({ message: "Unauthorized" });
-    
-    try {
-      const user = req.user as Express.User;
-      await storage.setUserKickedFlag(user.id, false);
-      res.json({ message: "Kicked flag cleared" });
-    } catch (error) {
-      console.error("Failed to clear kicked flag:", error);
-      res.status(500).json({ message: "Failed to clear kicked flag" });
-    }
-  });
+  return sessionMiddleware;
 }
-
-export const isAuthenticated = (req: any, res: any, next: any) => {
-  if (!req.isAuthenticated()) {
-    return res.status(401).json({ message: "Unauthorized" });
-  }
-  next();
-};

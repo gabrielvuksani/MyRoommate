@@ -1,102 +1,53 @@
-import { createClient } from '@supabase/supabase-js';
+import { createClient } from "@supabase/supabase-js";
+import { MAX_PHOTO_BYTES } from "@shared/schema";
+import { config } from "./config";
 
-if (!process.env.SUPABASE_URL) {
-  throw new Error('SUPABASE_URL environment variable is required');
-}
+const BUCKET = "roommate-images";
+const LIMIT = 8_000; // like a push, so a server that is told to stop is done in time
 
-if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
-  throw new Error('SUPABASE_SERVICE_ROLE_KEY environment variable is required');
-}
+// Profile photos need Supabase. Everything else works without it.
+const supabase =
+  config.photos &&
+  createClient(config.photos.url, config.photos.key, {
+    auth: { autoRefreshToken: false, persistSession: false },
+    // It has no time limit of its own, and the timer waits for it.
+    global: { fetch: (address, init) => fetch(address, { ...init, signal: AbortSignal.timeout(LIMIT) }) },
+  });
 
-// Server-side client with service role key for admin operations
-export const supabaseAdmin = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_SERVICE_ROLE_KEY,
-  {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false
-    }
-  }
-);
+export const storesPhotos = supabase !== null;
 
-// Client with anon key for public operations
-export const supabase = createClient(
-  process.env.SUPABASE_URL,
-  process.env.SUPABASE_ANON_KEY!
-);
-
-// Storage bucket name for roommate listing images
-export const STORAGE_BUCKET = 'roommate-images';
-
-// Initialize storage bucket
 export async function initializeStorage() {
-  try {
-    // Check if bucket exists
-    const { data: buckets } = await supabaseAdmin.storage.listBuckets();
-    const bucketExists = buckets?.some(bucket => bucket.name === STORAGE_BUCKET);
-    
-    if (!bucketExists) {
-      // Create the bucket with public access
-      const { error: bucketError } = await supabaseAdmin.storage.createBucket(STORAGE_BUCKET, {
-        public: true,
-        allowedMimeTypes: ['image/jpeg', 'image/jpg', 'image/png', 'image/webp', 'image/svg+xml'],
-        fileSizeLimit: 5242880, // 5MB
-      });
-      
-      if (bucketError) {
-        console.error('Error creating storage bucket:', bucketError);
-      } else {
-        console.log(`Created storage bucket: ${STORAGE_BUCKET}`);
-      }
-    }
-  } catch (error) {
-    console.error('Error initializing storage:', error);
+  if (!supabase) {
+    console.log("Profile photos are off: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are not set");
+    return;
   }
+  const { data: buckets, error } = await supabase.storage.listBuckets();
+  if (error) {
+    console.error("Could not reach photo storage:", error.message);
+    return;
+  }
+  if (buckets.some((bucket) => bucket.name === BUCKET)) return;
+  const created = await supabase.storage.createBucket(BUCKET, { public: true, allowedMimeTypes: ["image/jpeg"], fileSizeLimit: MAX_PHOTO_BYTES });
+  if (created.error) console.error("Could not create photo storage:", created.error.message);
 }
 
-// Upload image to Supabase storage
-export async function uploadImage(file: Buffer, fileName: string, contentType: string): Promise<string | null> {
-  try {
-    const { data, error } = await supabaseAdmin.storage
-      .from(STORAGE_BUCKET)
-      .upload(fileName, file, {
-        contentType,
-        upsert: true
-      });
+const files = () => {
+  if (!supabase) throw new Error("Photo storage is off");
+  return supabase.storage.from(BUCKET);
+};
 
-    if (error) {
-      console.error('Error uploading image:', error);
-      return null;
-    }
+/** The public address a photo has, or will have once it is uploaded. */
+export const photoAddress = (name: string): string => files().getPublicUrl(name).data.publicUrl;
 
-    // Get public URL
-    const { data: urlData } = supabaseAdmin.storage
-      .from(STORAGE_BUCKET)
-      .getPublicUrl(data.path);
-
-    return urlData.publicUrl;
-  } catch (error) {
-    console.error('Error uploading image:', error);
-    return null;
-  }
+export async function uploadPhoto(name: string, photo: Buffer): Promise<void> {
+  const { error } = await files().upload(name, photo, { contentType: "image/jpeg" });
+  if (error) throw error;
 }
 
-// Delete image from Supabase storage
-export async function deleteImage(fileName: string): Promise<boolean> {
-  try {
-    const { error } = await supabaseAdmin.storage
-      .from(STORAGE_BUCKET)
-      .remove([fileName]);
-
-    if (error) {
-      console.error('Error deleting image:', error);
-      return false;
-    }
-
-    return true;
-  } catch (error) {
-    console.error('Error deleting image:', error);
-    return false;
-  }
+/** Removes a photo, given its public address. One that is gone already is fine, and one that is not ours is left alone. */
+export async function removePhoto(url: string): Promise<void> {
+  const [before, name] = url.split(photoAddress(""));
+  if (before || !name) return;
+  const { error } = await files().remove([name]);
+  if (error) throw error;
 }

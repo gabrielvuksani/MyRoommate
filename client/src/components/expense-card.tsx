@@ -1,292 +1,233 @@
-import { useState } from "react";
-import { DollarSign, Calendar, Users, Repeat, CheckCircle, Clock, Trash2, ChevronDown, TrendingUp, TrendingDown, FileText, Receipt, Image } from "lucide-react";
+import { useId, useState } from "react";
+import { Calendar, CheckCircle, ChevronDown, FileText, Repeat, Trash2, Users } from "lucide-react";
+import type { DeleteExpenseRequest, ExpenseDetails, Sent } from "@shared/schema";
+import { isOwed, isSettled, owedOn, showMoney, toCents, totalsFor } from "@shared/money";
 import { useAuth } from "@/hooks/use-auth";
 import { Card, CardContent } from "@/components/ui/card";
+import { expenseCategory } from "@/lib/categories";
+import { useHomeTime } from "@/hooks/use-household";
+import { pastLabel, repeatText, writeDate } from "@/lib/dates";
+import { Fleeting } from "@/lib/focus";
+import { Confirm } from "./confirm";
 
 interface ExpenseCardProps {
-  expense: any;
-  onSettleExpense?: (params: { splitId: string; settled: boolean }) => void;
-  onDeleteExpense?: (id: string) => void;
-  showSettlement?: boolean;
+  expense: Sent<ExpenseDetails>;
+  /** What to call each person on it. */
+  nameOf: (id: string) => string;
+  onSettle: (change: { splitId: string; settled: boolean }) => void;
+  onStopRepeating: (id: string) => void;
+  onDelete: (bill: { id: string } & DeleteExpenseRequest) => void;
 }
 
-export default function ExpenseCard({ expense, onSettleExpense, onDeleteExpense, showSettlement = true }: ExpenseCardProps) {
+export default function ExpenseCard({ expense, nameOf, onSettle, onStopRepeating, onDelete }: ExpenseCardProps) {
   const [isExpanded, setIsExpanded] = useState(false);
+  const detailsId = useId();
   const { user } = useAuth();
-  
-  const getCategoryConfig = (category: string) => {
-    const configs: { [key: string]: { emoji: string; color: string; bg: string } } = {
-      groceries: { emoji: '🛒', color: '#10b981', bg: 'rgba(16, 185, 129, 0.08)' },
-      food: { emoji: '🍕', color: '#10b981', bg: 'rgba(16, 185, 129, 0.08)' },
-      utilities: { emoji: '⚡', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)' },
-      electric: { emoji: '💡', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)' },
-      gas: { emoji: '🔥', color: '#3b82f6', bg: 'rgba(59, 130, 246, 0.08)' },
-      rent: { emoji: '🏠', color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.08)' },
-      internet: { emoji: '📶', color: '#06b6d4', bg: 'rgba(6, 182, 212, 0.08)' },
-      transportation: { emoji: '🚗', color: '#f59e0b', bg: 'rgba(245, 158, 11, 0.08)' },
-      dining: { emoji: '🍽️', color: '#ec4899', bg: 'rgba(236, 72, 153, 0.08)' },
-      entertainment: { emoji: '🎬', color: '#f97316', bg: 'rgba(249, 115, 22, 0.08)' },
-      cleaning: { emoji: '🧹', color: '#06b6d4', bg: 'rgba(6, 182, 212, 0.08)' },
-      maintenance: { emoji: '🔧', color: '#6b7280', bg: 'rgba(107, 114, 128, 0.08)' },
-      other: { emoji: '💰', color: '#6b7280', bg: 'rgba(107, 114, 128, 0.08)' }
-    };
-    
-    return configs[category?.toLowerCase()] || configs.other;
-  };
+  const { today } = useHomeTime();
 
-  const categoryConfig = getCategoryConfig(expense.category);
-  const splits = expense.splits || [];
-  const totalSettled = splits.filter((split: any) => split.settled).length;
-  const totalSplits = splits.length;
-  const isFullySettled = totalSplits > 0 && totalSettled === totalSplits;
-  const settlementPercentage = totalSplits > 0 ? (totalSettled / totalSplits) * 100 : 0;
-
-  const formatAmount = (amount: string | number) => {
-    return parseFloat(amount.toString()).toFixed(2);
-  };
-
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    const now = new Date();
-    const diffDays = Math.floor((now.getTime() - date.getTime()) / (1000 * 60 * 60 * 24));
-    
-    if (diffDays === 0) return 'Today';
-    if (diffDays === 1) return 'Yesterday';
-    if (diffDays < 7) return `${diffDays} days ago`;
-    
-    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-  };
-
-  const currentUserId = user?.id;
-  const mySplit = splits.find((split: any) => split.userId === currentUserId);
-  const didIPay = expense.paidBy === currentUserId;
-  
-  // Calculate what I owe or what others owe me
-  let myOwedAmount = 0;
-  let myOwingAmount = 0;
-  
-  if (didIPay) {
-    // I paid, so others owe me their unsettled portions
-    myOwedAmount = splits
-      .filter((split: any) => split.userId !== currentUserId && !split.settled)
-      .reduce((sum: number, split: any) => sum + parseFloat(split.amount), 0);
-  } else if (mySplit && !mySplit.settled) {
-    // Someone else paid, I owe my portion
-    myOwingAmount = parseFloat(mySplit.amount);
-  }
+  const category = expenseCategory(expense.category);
+  const { paidBy, splits } = expense;
+  const debts = splits.filter((split) => isOwed({ ...split, settled: false }, paidBy));
+  const open = debts.filter((split) => isOwed(split, paidBy));
+  const settled = isSettled(expense);
+  const owed = owedOn(expense);
+  const percentSettled = settled ? 100 : Math.round((1 - open.length / debts.length) * 100);
+  const { owedToYouCents, youOweCents } = totalsFor([expense], user!.id);
 
   return (
-    <Card 
-      className="glass-card relative overflow-hidden transition-all duration-300 cursor-pointer"
-      onClick={() => setIsExpanded(!isExpanded)}
-    >
-      {/* Settlement progress bar */}
-      {settlementPercentage > 0 && settlementPercentage < 100 && (
+    <Fleeting as={Card} className="glass-card relative overflow-hidden">
+      {percentSettled > 0 && !settled && (
         <div className="absolute top-0 left-0 w-full h-0.5 bg-gray-200 dark:bg-gray-700">
-          <div 
-            className="h-full transition-all duration-500 bg-green-500"
-            style={{ width: `${settlementPercentage}%` }}
-          />
+          <div className="h-full bg-green-500" style={{ width: `${percentSettled}%` }} />
         </div>
       )}
-      
-      <CardContent className="p-4">
-        {/* Header */}
-        <div className="flex items-start justify-between gap-3 mb-3">
-          <div className="flex items-start gap-3 flex-1">
-            {/* Category icon */}
-            <div 
-              className="p-2 rounded-xl flex-shrink-0"
-              style={{
-                background: categoryConfig.bg,
-                color: categoryConfig.color
-              }}
-            >
-              <span className="text-lg">{categoryConfig.emoji}</span>
-            </div>
-            
-            {/* Expense info */}
-            <div className="flex-1 min-w-0">
-              <h3 className="text-sm font-semibold text-gray-900 dark:text-white">
-                {expense.title.charAt(0).toUpperCase() + expense.title.slice(1)}
-              </h3>
-              
-              <div className="flex items-center gap-3 mt-1 text-xs text-gray-600 dark:text-gray-400">
-                <div className="flex items-center gap-1">
-                  <Users size={12} />
-                  <span>{expense.paidByUser?.firstName || 'Unknown'}</span>
-                </div>
-                <div className="flex items-center gap-1">
-                  <Calendar size={12} />
-                  <span>{formatDate(expense.createdAt)}</span>
-                </div>
-                {expense.isRecurring && (
-                  <div className="flex items-center gap-1">
-                    <Repeat size={12} />
-                    <span className="capitalize">{expense.recurrenceFrequency}</span>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-          
-          {/* Amount and status */}
-          <div className="flex items-start gap-2">
-            <div className="text-right">
-              <div className="text-lg font-bold text-gray-900 dark:text-white">
-                ${formatAmount(expense.amount)}
-              </div>
-              {isFullySettled ? (
-                <div className="flex items-center gap-1 text-xs text-green-600 dark:text-green-400 mt-0.5">
-                  <CheckCircle size={12} />
-                  <span>Settled</span>
-                </div>
-              ) : settlementPercentage > 0 ? (
-                <div className="text-xs text-gray-600 dark:text-gray-400 mt-0.5">
-                  {Math.round(settlementPercentage)}% settled
-                </div>
-              ) : null}
-            </div>
-            <ChevronDown 
-              size={20} 
-              className={`text-gray-400 transition-transform duration-200 ${isExpanded ? 'rotate-180' : ''}`}
-            />
-          </div>
-        </div>
-        
-        {/* Quick split info */}
-        {!isExpanded && splits.length > 0 && (
-          <div className="ml-11 space-y-1">
-            {myOwingAmount > 0 && (
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-red-600 dark:text-red-400 font-medium">You owe</span>
-                <span className="text-red-600 dark:text-red-400 font-bold">${formatAmount(myOwingAmount)}</span>
-              </div>
-            )}
-            {myOwedAmount > 0 && (
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-green-600 dark:text-green-400 font-medium">Others owe you</span>
-                <span className="text-green-600 dark:text-green-400 font-bold">
-                  ${formatAmount(myOwedAmount)}
+
+      <CardContent className="p-0">
+        <h3>
+          <button
+            type="button"
+            onClick={() => setIsExpanded(!isExpanded)}
+            aria-expanded={isExpanded}
+            aria-controls={detailsId}
+            className="focus-inset w-full p-4 text-left rounded-[20px]"
+          >
+            <span className="flex items-start justify-between gap-3">
+              <span className="flex items-start gap-3 flex-1 min-w-0">
+                <span className="p-2 rounded-xl flex-shrink-0" style={{ background: `${category.color}1f`, color: category.color }}>
+                  <category.Icon size={20} aria-hidden />
                 </span>
-              </div>
+                <span className="flex-1 min-w-0">
+                  <span className="block text-sm font-semibold break-words text-gray-900 dark:text-white">{expense.title}</span>
+                  <span className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-xs text-gray-600 dark:text-gray-400">
+                    <span className="flex items-center gap-1">
+                      <Users size={12} className="shrink-0" aria-hidden />
+                      {nameOf(paidBy)} paid
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <Calendar size={12} aria-hidden />
+                      {pastLabel(expense.date, today)}
+                    </span>
+                    {expense.repeats && (
+                      <span className="flex items-center gap-1" style={expense.nextOn ? undefined : { color: "var(--negative)" }}>
+                        <Repeat size={12} className="shrink-0" aria-hidden />
+                        {expense.nextOn ? `${repeatText(expense.repeats)}, next on ${writeDate(expense.nextOn, today)}` : "Stopped repeating"}
+                      </span>
+                    )}
+                  </span>
+                </span>
+              </span>
+
+              <span className="flex items-start gap-2">
+                <span className="text-right">
+                  <span className="block text-lg font-bold text-gray-900 dark:text-white">{showMoney(toCents(expense.amount))}</span>
+                  {settled ? (
+                    <span className="flex items-center justify-end gap-1 text-xs mt-0.5" style={{ color: "var(--positive)" }}>
+                      <CheckCircle size={12} aria-hidden />
+                      Settled
+                    </span>
+                  ) : (
+                    percentSettled > 0 && (
+                      <span className="block text-xs text-gray-600 dark:text-gray-400 mt-0.5">{percentSettled}% settled</span>
+                    )
+                  )}
+                </span>
+                <ChevronDown
+                  size={20}
+                  aria-hidden
+                  className={`text-gray-400 transition-transform duration-200 ${isExpanded ? "rotate-180" : ""}`}
+                />
+              </span>
+            </span>
+
+            {!isExpanded && youOweCents > 0 && (
+              <span className="ml-12 mt-2 flex justify-between text-xs" style={{ color: "var(--negative)" }}>
+                <span className="font-medium">You owe</span>
+                <span className="font-bold">{showMoney(youOweCents)}</span>
+              </span>
             )}
-          </div>
-        )}
-        
-        {/* Expanded content */}
+            {!isExpanded && owedToYouCents > 0 && (
+              <span className="ml-12 mt-2 flex justify-between text-xs" style={{ color: "var(--positive)" }}>
+                <span className="font-medium">Others owe you</span>
+                <span className="font-bold">{showMoney(owedToYouCents)}</span>
+              </span>
+            )}
+          </button>
+        </h3>
+
         {isExpanded && (
-          <div className="mt-4 pt-4 border-t border-gray-200 dark:border-gray-700/50 animate-fade-in">
-            {expense.description && (
-              <p className="text-xs text-gray-600 dark:text-gray-400 mb-4">
-                {expense.description}
+          <div id={detailsId} className="mx-4 mb-4 pt-4 border-t border-gray-200 dark:border-gray-700/50 animate-fade-in">
+            {expense.repeats && !expense.nextOn && (
+              <p className="mb-4 text-xs" style={{ color: "var(--text-secondary)" }}>
+                Someone on this bill moved out, so no new ones are added. To keep it going, add it again.
               </p>
             )}
-            
-            {/* Notes */}
-            {expense.notes && expense.notes.trim() !== '' && (
+            {expense.notes?.trim() && (
               <div className="mb-4">
                 <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1 flex items-center gap-1">
-                  <FileText size={12} />
+                  <FileText size={12} aria-hidden />
                   Notes
                 </h4>
-                <p className="text-xs text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg">
+                <p className="text-xs break-words whitespace-pre-wrap text-gray-600 dark:text-gray-400 bg-gray-50 dark:bg-gray-800/50 p-3 rounded-lg">
                   {expense.notes}
                 </p>
               </div>
             )}
-            
-            {/* Receipt */}
-            {expense.receiptUrl && (
-              <div className="mb-4">
-                <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-1 flex items-center gap-1">
-                  <Receipt size={12} />
-                  Receipt
-                </h4>
-                <a 
-                  href={expense.receiptUrl} 
-                  target="_blank" 
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="inline-flex items-center gap-2 text-xs text-blue-600 dark:text-blue-400 hover:underline"
-                >
-                  <Image size={14} />
-                  View Receipt
-                </a>
-              </div>
-            )}
-            
-            {/* Split details */}
-            <div className="space-y-2">
-              <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-3">
-                Split Details
-              </h4>
-              {splits.map((split: any) => (
-                <div 
-                  key={split.id}
-                  className="flex items-center justify-between p-3 rounded-xl"
-                  style={{
-                    background: split.settled 
-                      ? 'rgba(16, 185, 129, 0.05)' 
-                      : 'var(--surface-secondary)'
-                  }}
-                >
-                  <div className="flex items-center gap-3">
-                    <div className={`
-                      w-8 h-8 rounded-lg flex items-center justify-center text-xs font-bold
-                      ${split.settled ? 'bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300' : 'bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300'}
-                    `}>
-                      {split.user?.firstName?.charAt(0) || '?'}
+
+            <h4 className="text-xs font-medium text-gray-700 dark:text-gray-300 uppercase tracking-wider mb-3">Shares</h4>
+            <ul className="space-y-2">
+              {splits.map((split) => {
+                const name = nameOf(split.userId);
+                const isDebt = debts.includes(split);
+                const isPaid = isDebt && split.settled;
+                return (
+                  <li
+                    key={split.id}
+                    className="flex items-center justify-between gap-3 p-3 rounded-xl"
+                    style={{ background: "var(--surface-secondary)" }}
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        aria-hidden
+                        className={`w-8 h-8 shrink-0 rounded-lg flex items-center justify-center text-xs font-bold ${
+                          isPaid
+                            ? "bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-300"
+                            : "bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-300"
+                        }`}
+                      >
+                        {name[0]}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium break-words text-gray-900 dark:text-white">{name}</p>
+                        <p className="text-xs text-gray-600 dark:text-gray-400">
+                          {split.userId === paidBy
+                            ? `Own share ${showMoney(toCents(split.amount))}`
+                            : !isDebt
+                              ? "Nothing to pay"
+                              : `${isPaid ? "Paid back" : "Owes"} ${showMoney(toCents(split.amount))}`}
+                        </p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-medium text-gray-900 dark:text-white">
-                        {split.user?.firstName || 'Unknown'}
-                      </p>
-                      <p className="text-xs text-gray-600 dark:text-gray-400">
-                        {split.userId === expense.paidBy ? 'Paid' : 'Owes'} ${formatAmount(split.amount)}
-                      </p>
-                    </div>
-                  </div>
-                  
-                  {showSettlement && !split.settled && split.userId !== expense.paidBy && (
+
+                    {isDebt && (
+                      <button
+                        type="button"
+                        onClick={() => onSettle({ splitId: split.id, settled: !split.settled })}
+                        aria-label={split.settled ? `Undo ${name}'s payment` : `Settle ${name}'s share`}
+                        className={`shrink-0 min-h-11 min-w-11 px-4 rounded-lg text-xs font-semibold ${split.settled ? "" : "bg-green-700 text-white"}`}
+                        style={split.settled ? { color: "var(--text-secondary)", border: "1px solid var(--border-strong)" } : undefined}
+                      >
+                        {split.settled ? "Undo" : "Settle"}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+
+            <div className="flex items-center justify-end gap-3 mt-4 pt-2 border-t border-gray-200 dark:border-gray-700/50">
+              {expense.nextOn && (
+                <Confirm
+                  trigger={
                     <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSettleExpense?.({ splitId: split.id, settled: true });
-                      }}
-                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-green-500 text-white hover:bg-green-600 transition-all hover:scale-105 active:scale-95"
+                      type="button"
+                      aria-label={`Stop repeating ${expense.title}`}
+                      className="mr-auto min-h-11 px-4 rounded-lg text-xs font-semibold"
+                      style={{ color: "var(--text-secondary)", border: "1px solid var(--border-strong)" }}
                     >
-                      Settle
+                      Stop repeating
                     </button>
-                  )}
-                  
-                  {split.settled && (
-                    <div className="flex items-center gap-1 text-xs text-green-600 dark:text-green-400">
-                      <CheckCircle size={12} />
-                      <span>Settled</span>
-                    </div>
-                  )}
-                </div>
-              ))}
+                  }
+                  title={`Stop repeating “${expense.title}”?`}
+                  description="No new bills are added. This one and the earlier ones stay."
+                  action="Stop repeating"
+                  onConfirm={() => onStopRepeating(expense.id)}
+                />
+              )}
+              <Confirm
+                trigger={
+                  <button
+                    type="button"
+                    aria-label={`Delete ${expense.title}`}
+                    className="h-11 w-11 flex items-center justify-center rounded-lg"
+                    style={{ color: "var(--negative)" }}
+                  >
+                    <Trash2 size={18} aria-hidden />
+                  </button>
+                }
+                title={`Delete “${expense.title}”?`}
+                description={
+                  (settled
+                    ? "It goes away for everyone in the household."
+                    : `It goes away for everyone, along with the ${showMoney(owed)} still owed.`) +
+                  (expense.nextOn ? " It also stops repeating." : "")
+                }
+                action="Delete bill"
+                onConfirm={() => onDelete({ id: expense.id, repeats: !!expense.nextOn, owed })}
+              />
             </div>
-            
-            {/* Actions */}
-            {!isFullySettled && onDeleteExpense && (
-              <div className="flex justify-end mt-4 pt-4 border-t border-gray-200 dark:border-gray-700/50">
-                <button
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onDeleteExpense(expense.id);
-                  }}
-                  className="p-2 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 transition-all"
-                >
-                  <Trash2 size={16} />
-                </button>
-              </div>
-            )}
           </div>
         )}
       </CardContent>
-    </Card>
+    </Fleeting>
   );
 }
