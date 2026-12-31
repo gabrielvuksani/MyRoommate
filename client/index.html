@@ -19,6 +19,21 @@
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
     
+    <!-- Here, so a dark page is dark before the app has loaded. lib/ThemeProvider.tsx calls it again when the choice changes. -->
+    <style>
+      html.dark { background: #000; color-scheme: dark; }
+    </style>
+    <script>
+      function showTheme(choice) {
+        const isDark = choice === "dark" || (choice !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", isDark);
+        document.documentElement.classList.toggle("light", !isDark);
+        document.querySelector("meta[name=theme-color]").content = isDark ? "#1c1c1e" : "#f7f8fa";
+        document.querySelector("meta[name=apple-mobile-web-app-status-bar-style]").content = isDark ? "black-translucent" : "default";
+      }
+      showTheme(localStorage.getItem("theme"));
+    </script>
+
     <meta name="description" content="Chores, bills, calendar and chat for the people you live with." />
     <title>myRoommate</title>
   </head>

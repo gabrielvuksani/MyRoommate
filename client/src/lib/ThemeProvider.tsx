@@ -8,61 +8,35 @@ interface ThemeContextType {
   setTheme: (theme: Theme) => void;
 }
 
+declare global {
+  interface Window {
+    /** Makes the page light or dark. It is in index.html. */
+    showTheme: (theme: Theme) => void;
+  }
+}
+
 const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
+const systemIsDark = window.matchMedia("(prefers-color-scheme: dark)");
+const themeOfSystem = () => (systemIsDark.matches ? "dark" : "light");
+
+function savedTheme(): Theme {
+  const saved = localStorage.getItem("theme");
+  return saved === "light" || saved === "dark" ? saved : "auto";
+}
+
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [theme, setTheme] = useState<Theme>("auto");
-  const [effectiveTheme, setEffectiveTheme] = useState<"light" | "dark">("light");
+  const [theme, setTheme] = useState(savedTheme);
+  const [effectiveTheme, setEffectiveTheme] = useState<"light" | "dark">(themeOfSystem);
 
   useEffect(() => {
-    // Initialize theme from localStorage or default to auto
-    const saved = localStorage.getItem("theme") as Theme;
-    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
-    
-    if (saved && (saved === "light" || saved === "dark" || saved === "auto")) {
-      setTheme(saved);
-    } else {
-      setTheme("auto");
-    }
-
-    // Set initial effective theme
-    setEffectiveTheme(mediaQuery.matches ? "dark" : "light");
-
-    // Listen for system theme changes
-    const handleSystemThemeChange = (e: MediaQueryListEvent) => {
-      setEffectiveTheme(e.matches ? "dark" : "light");
-    };
-
-    mediaQuery.addEventListener('change', handleSystemThemeChange);
-    
-    return () => {
-      mediaQuery.removeEventListener('change', handleSystemThemeChange);
-    };
+    const follow = () => setEffectiveTheme(themeOfSystem());
+    systemIsDark.addEventListener("change", follow);
+    return () => systemIsDark.removeEventListener("change", follow);
   }, []);
 
   useEffect(() => {
-    const root = document.documentElement;
-    const appliedTheme = theme === 'auto' ? effectiveTheme : theme;
-    
-    // Remove both classes first
-    root.classList.remove("light", "dark");
-    
-    // Add the current theme class
-    root.classList.add(appliedTheme);
-    
-    // Update theme-color meta tag for iPhone status bar
-    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
-    if (themeColorMeta) {
-      themeColorMeta.setAttribute('content', appliedTheme === 'dark' ? '#1c1c1e' : '#f7f8fa');
-    }
-    
-    // Update apple-mobile-web-app-status-bar-style for iPhone
-    const statusBarMeta = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-    if (statusBarMeta) {
-      statusBarMeta.setAttribute('content', appliedTheme === 'dark' ? 'black-translucent' : 'default');
-    }
-    
-    // Save to localStorage
+    window.showTheme(theme);
     localStorage.setItem("theme", theme);
   }, [theme, effectiveTheme]);
 
