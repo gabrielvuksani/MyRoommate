@@ -224,7 +224,7 @@ export function setupAuth(app: Express, store: session.Store): RequestHandler {
     const home = homeOnScreen(req);
     const user = found(await storage.getUser(req.user!.id), "User");
     if (!(await comparePasswords(password, user.password))) throw new HttpError(403, "That is not your password");
-    const { moved, addedBills } = await storage.deleteAccount(user.id, { home, isLastOne }, debts);
+    const { moved, addedBills } = await storage.deleteAccount(user, { home, isLastOne }, debts);
     if (!moved) {
       for (const bill of addedBills) billAdded(bill);
       throw new HttpError(409, "What is still owed has changed since you opened this. Have a look and try again.");

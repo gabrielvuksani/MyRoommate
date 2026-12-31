@@ -250,9 +250,12 @@ export class DatabaseStorage {
    * Removes everything about someone except their part in what the household shares. If something else is owed by
    * now than they were shown, they stay, and so do the bills that were due and are part of it.
    */
-  async deleteAccount(userId: string, move: Move, shown: DeleteAccountRequest["debts"]): Promise<{ moved: Moved | null; addedBills: Expense[] }> {
+  async deleteAccount({ id: userId, password }: Pick<Account, "id" | "password">, move: Move, shown: DeleteAccountRequest["debts"]): Promise<{ moved: Moved | null; addedBills: Expense[] }> {
     return db.transaction(async (tx) => {
       const started = await this.startMove(tx, move, userId);
+      // A new password signs everyone out, also someone who is just doing this with the old one.
+      const [now] = await tx.select({ password: users.password }).from(users).where(eq(users.id, userId));
+      if (now.password !== password) throw signedOut();
       const { addedBills } = started;
       if (!sameDebts(shown, await this.debtsOf(userId, tx))) return { moved: null, addedBills }; // An error would take those bills back.
       const moved = await this.finishMove(tx, started);

@@ -145,6 +145,12 @@ describe("deleting an account", () => {
     expect((await get(ben, "user")).email).toBe(ben.email);
   });
 
+  it("does not go on with a password that was changed while it was being checked", async () => {
+    const { householdId: home } = (await storage.getUserHousehold(ben.id))!;
+    await expect(storage.deleteAccount({ id: ben.id, password: "the one before" }, { home, isLastOne: false }, [])).rejects.toMatchObject({ status: 401 });
+    expect((await get(ben, "user")).email).toBe(ben.email);
+  });
+
   it("hands on the admin role, stops their bills, and ends their connections", async () => {
     await ana.agent.post("/api/expenses").send(bill(ana.id, { [ben.id]: 5 }, { repeats: "monthly" })).expect(200);
     const [mine, theirs] = [connect(port, { Cookie: ana.cookie }), connect(port, { Cookie: ben.cookie })];
